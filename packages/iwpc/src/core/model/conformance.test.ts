@@ -189,7 +189,7 @@ const DEEP_CONFIGS: readonly {
       childCalls: 1,
       maxFreezes: 2
     },
-    tlc: { states: 0, depth: 0 }
+    tlc: { states: 2_905_336, depth: 30 }
   }
 ];
 

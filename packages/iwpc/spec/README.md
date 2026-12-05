@@ -155,7 +155,13 @@ Mutants use `IwpcCalls.cfg`'s bounds unless their config says otherwise.
 Larger bounds in `deep/`, run nightly by CI (`.github/workflows/model-deep.yml`)
 and on demand. Every one must pass.
 
-DEEP_TABLE
+| config                             | what it raises                                     | MaxEpoch | MaxParentEpoch | MaxAttempts | MaxSends | ParentCalls | ChildCalls | MaxFaults | MaxFreezes | distinct states | depth | TLC time |
+| ---------------------------------- | -------------------------------------------------- | -------- | -------------- | ----------- | -------- | ----------- | ---------- | --------- | ---------- | --------------- | ----- | -------- |
+| `deep/IwpcDeepEpochs.cfg`          | three child page loads                             | 3        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | DE_S | DE_D | DE_T |
+| `deep/IwpcDeepCalls.cfg`           | two concurrent calls per side, with a fault        | 1        | 1              | 1           | 1        | 2           | 2          | 1         | 0          | DC_S | DC_D | DC_T |
+| `deep/IwpcDeepParentReload.cfg`    | parent reload with calls both ways                 | 1        | 2              | 2           | 2        | 1           | 1          | 0         | 0          | DP_S | DP_D | DP_T |
+| `deep/IwpcDeepParentReloadFaults.cfg` | parent reload with a lost or duplicated message | 1        | 2              | 2           | 2        | 0           | 0          | 1         | 0          | DF_S | DF_D | DF_T |
+| `deep/IwpcDeepBfcache.cfg`         | two freezes with calls both ways                   | 1        | 1              | 3           | 1        | 1           | 1          | 0         | 2          | 2,905,336 | 30 | 664 s |
 
 ## Properties
 
