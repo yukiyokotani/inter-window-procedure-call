@@ -151,9 +151,86 @@ export const api = defineContract({
 
 - **The receiver validates.** The window that gets a request validates `params` before the handler runs, and the handler receives the schema's _output_ type (defaults and transforms applied). The window that made the call validates `result` and gets the schema's output type. The sender passes the _input_ type and does not validate, so a buggy or malicious peer cannot get past the receiver.
 - A request with invalid params is answered with `-32602`; the caller rejects with `IwpcInvalidParamsError`, whose `issues` are the schema's messages and paths (plain data, never a remote stack). An invalid result rejects with `IwpcInvalidResultError`. A notification with invalid params is dropped and reported to `onProtocolError`.
-- `params` must accept an object or an array (JSON-RPC by-name or by-position). Procedures without input omit `params`. Method names may not start with `$/` (reserved).
+- `params` must accept an object or an array (JSON-RPC by-name or by-position); a schema whose input is `any`, `unknown` or a function is rejected. Procedures without input omit `params`.
+- Method names must be strings, and not `''`, `'$/…'` (reserved), `'__proto__'`, `'then'` (a method named `then` would make `peer.call` a thenable, so `await peer.call` would send a request) or a name that reads as a number. A violation is a compile error where the types can see it and a `TypeError` from `defineContract` otherwise.
+- Only `defineContract` makes a contract. `implement`, `remote` and `bus` ask for its result, so a hand-written object is a compile error; reuse procedures from another contract by name (`defineContract({ add: other.add })`).
+- `implement` wants exactly the contract's handlers: a missing or an extra one is an error, also for a handlers object that is not a literal. A notification's handler may return anything (the value is ignored).
 - Schemas may validate asynchronously, and a schema that throws counts as a failed validation.
 - Values travel by [structured clone](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm), not JSON: `Map`, `Set`, `Date`, typed arrays and `ArrayBuffer` arrive as themselves, class instances arrive as plain objects, functions and DOM nodes cannot be sent (the call rejects with `IwpcTransportError`).
+
+### Generic code over contracts
+
+`Peer<C>`, `Implementation<C>` and the call types work in generic code, so helpers need no casts at their call sites. Constrain the contract with `ContractDefinition` (or to a specific contract), and take `Implementation<ContractDefinition>` for "any implementation". Looking a method up by a generic name (`peer.call[method]`) is the one thing the compiler cannot do for an unknown contract, so such a helper states the signature it uses, once.
+
+<!-- example: generic.ts -->
+
+```ts
+import { createIwpc, defineContract, implement } from '@silurus/iwpc';
+import type {
+  CallArgs,
+  CallOptions,
+  ContractDefinition,
+  Implementation,
+  IwpcOptions,
+  Peer,
+  RequestNames,
+  ResultOutput
+} from '@silurus/iwpc';
+import * as v from 'valibot';
+
+const api = defineContract({
+  add: {
+    params: v.object({ a: v.number(), b: v.number() }),
+    result: v.number()
+  },
+  log: { params: v.object({ line: v.string() }) }
+});
+
+// A peer of any contract that has `add`: members resolve on the constraint.
+export async function sum<C extends typeof api>(peer: Peer<C>) {
+  peer.notify.log({ line: 'adding' });
+  return peer.call.add({ a: 1, b: 2 }, { timeout: 1_000 });
+}
+
+// Generic over the method. The compiler cannot look up `peer.call[method]`
+// for an unknown contract, so the helper states the signature it relies on.
+type RequestFn<C extends ContractDefinition, M extends RequestNames<C>> = (
+  ...args: CallArgs<C, M, CallOptions>
+) => Promise<ResultOutput<C, M>>;
+
+export async function withRetry<
+  C extends ContractDefinition,
+  M extends RequestNames<C>
+>(
+  peer: Peer<C>,
+  method: M,
+  ...args: CallArgs<C, M, CallOptions>
+): Promise<ResultOutput<C, M>> {
+  const request = peer.call[method] as unknown as RequestFn<C, M>;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await request(...args);
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+  }
+}
+
+// `Implementation<C>` widens to `Implementation<ContractDefinition>`, so
+// helpers and wrappers can take any implementation.
+export function serveWithDefaults(
+  host: Window,
+  serve: Implementation<ContractDefinition>,
+  options: IwpcOptions = {}
+) {
+  return createIwpc(host, { timeout: 5_000, ...options, serve });
+}
+
+export const iwpc = serveWithDefaults(
+  window,
+  implement(api, { add: ({ a, b }) => a + b, log: () => {} })
+);
+```
 
 ## Connection modes
 
@@ -493,7 +570,9 @@ export function ThemeSync() {
 }
 ```
 
-`serve` handlers run outside render, so they close over stable things (state setters, refs). The options of `useIwpc` are read once, when the component first renders. The hooks never close a peer when their component unmounts: the connection belongs to the `Iwpc` of the window, which the component that called `useIwpc` disposes.
+`serve` handlers run outside render, so they close over stable things (state setters, refs). The options of `useIwpc` are read once, when the component first renders.
+
+Hooks are robust to arguments that are new objects on every render, so you do not need `useMemo`: an inline `defineContract(…)` or options object is fine. What each hook does with them: `useIwpc` reads its options once (first render); `useParent` reads `remote` when it connects, and after a failed handshake retries only when a primitive option (`channel`, `origin`, a timeout) changes, never for a new object identity; `useBus` opens its bus for an `iwpc` and `name` (reopening when either changes, never rendering without a bus in between) and reads `contract` when it opens; `useBusListener` always calls the latest `listener`; `usePeerState` subscribes once per peer. The hooks never close a peer when their component unmounts: the connection belongs to the `Iwpc` of the window, which the component that called `useIwpc` disposes.
 
 ## Testing
 

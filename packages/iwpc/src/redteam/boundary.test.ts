@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { createIwpc, defineContract, implement } from '..';
 import type {
   ContractDefinition,
+  Handlers,
   Iwpc,
   IwpcOptions,
   StandardSchemaV1,
@@ -49,9 +50,7 @@ const noApi = defineContract({});
  * A real iwpc parent serving `api` on one end; the other end is driven by
  * the test as a hostile child that sends whatever it likes.
  */
-async function hostileChild(
-  handlers: Partial<Parameters<typeof implement<typeof api>>[1]> = {}
-) {
+async function hostileChild(handlers: Partial<Handlers<typeof api>> = {}) {
   const [parentEnd, raw] = createMemoryTransportPair();
   const seen: { method: string; params: unknown }[] = [];
   const protocolErrors: string[] = [];
