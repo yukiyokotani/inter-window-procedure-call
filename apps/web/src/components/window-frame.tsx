@@ -1,33 +1,35 @@
+import type { PeerStatus } from '@silurus/iwpc';
 import { AppWindow, Loader2, Wifi, WifiOff } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 
-type Status = 'connecting' | 'connected' | 'disconnected';
+/** A peer's state, or `idle` for a window that has no peer yet. */
+type Status = PeerStatus | 'idle';
+
+export type Session = 'MessagePort' | 'BroadcastChannel';
 
 type WindowFrameProps = {
   title: string;
   role: 'Parent' | 'Child';
-  transport: 'postMessage' | 'BroadcastChannel';
-  windowId?: string;
-  parentId?: string;
-  status?: Status;
+  /** The session this page demonstrates. */
+  session: Session;
+  /** `null` hides the pill (a window with several peers shows them itself). */
+  status?: Status | null;
   children: ReactNode;
 };
 
-const transportColor: Record<WindowFrameProps['transport'], string> = {
-  postMessage: 'bg-sky-500/15 text-sky-300 ring-sky-500/30',
+const sessionColor: Record<Session, string> = {
+  MessagePort: 'bg-sky-500/15 text-sky-300 ring-sky-500/30',
   BroadcastChannel: 'bg-violet-500/15 text-violet-300 ring-violet-500/30'
 };
 
 export function WindowFrame({
   title,
   role,
-  transport,
-  windowId,
-  parentId,
-  status = 'connecting',
+  session,
+  status = 'idle',
   children
 }: WindowFrameProps) {
   return (
@@ -43,7 +45,7 @@ export function WindowFrame({
                 {role} window
               </span>
             </div>
-            <ConnectionPill status={status} />
+            {status !== null && <ConnectionPill status={status} />}
           </div>
           <h1 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
             {title}
@@ -52,13 +54,11 @@ export function WindowFrame({
             <span
               className={cn(
                 'inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset',
-                transportColor[transport]
+                sessionColor[session]
               )}
             >
-              {transport}
+              {session}
             </span>
-            <IdChip label='windowId' value={windowId} />
-            {role === 'Child' && <IdChip label='parentId' value={parentId} />}
           </div>
         </header>
         <main className='flex flex-col gap-4'>{children}</main>
@@ -68,11 +68,22 @@ export function WindowFrame({
 }
 
 function ConnectionPill({ status }: { status: Status }) {
+  if (status === 'idle') {
+    return <Badge variant='secondary'>No peer yet</Badge>;
+  }
   if (status === 'connecting') {
     return (
       <Badge variant='secondary' className='gap-1.5'>
         <Loader2 className='size-3 animate-spin' />
         Connecting…
+      </Badge>
+    );
+  }
+  if (status === 'reconnecting') {
+    return (
+      <Badge variant='secondary' className='gap-1.5'>
+        <Loader2 className='size-3 animate-spin' />
+        Reconnecting…
       </Badge>
     );
   }
@@ -89,16 +100,5 @@ function ConnectionPill({ status }: { status: Status }) {
       <WifiOff className='size-3' />
       Disconnected
     </Badge>
-  );
-}
-
-function IdChip({ label, value }: { label: string; value?: string }) {
-  return (
-    <span className='inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-muted-foreground'>
-      <span className='text-muted-foreground/60'>{label}</span>
-      <span className='text-foreground/90'>
-        {value ?? <span className='text-muted-foreground'>—</span>}
-      </span>
-    </span>
   );
 }

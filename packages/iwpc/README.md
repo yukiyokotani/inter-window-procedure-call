@@ -1,41 +1,24 @@
-# IWPC — Inter-Window Procedure Call
+# @silurus/iwpc — Inter-Window Procedure Call
 
 [![npm](https://img.shields.io/npm/v/@silurus/iwpc.svg)](https://www.npmjs.com/package/@silurus/iwpc)
 [![npm downloads](https://img.shields.io/npm/dm/@silurus/iwpc.svg)](https://www.npmjs.com/package/@silurus/iwpc)
 [![bundle size](https://img.shields.io/bundlephobia/minzip/@silurus/iwpc?label=minzip)](https://bundlephobia.com/package/@silurus/iwpc)
-[![license](https://img.shields.io/npm/l/@silurus/iwpc.svg)](./LICENSE)
-[![CI](https://github.com/yukiyokotani/inter-window-procedure-call/actions/workflows/ci.yml/badge.svg)](https://github.com/yukiyokotani/inter-window-procedure-call/actions/workflows/ci.yml)
+[![license](https://img.shields.io/npm/l/@silurus/iwpc.svg)](https://github.com/yukiyokotani/inter-window-procedure-call/blob/main/LICENSE)
 
-Type-safe RPC between browser windows, tabs, and popups. Register a procedure on one side, `await invoke()` it from the other — with timeouts, `AbortSignal` cancellation, a typed error hierarchy, and a choice of `postMessage` or `BroadcastChannel` transport.
+Type-safe RPC between browser windows: popups, tabs, iframes and `noopener` windows. You write a **contract** once (schemas from zod, valibot, ArkType, or any [Standard Schema](https://standardschema.dev) library); both windows get typed calls, and every value that crosses the window boundary is validated. The wire format is JSON-RPC 2.0, and the connection protocol was model-checked in TLA+ before it was implemented.
 
-➡️ **[Live demo](https://iwpc.silurus.dev)** — counter sync, async return values (color picker / confirm / text input), and a broadcast-to-all fan-out, each running over both transports.
+➡️ **[Live demo](https://iwpc.silurus.dev)** — counter sync, async return values (color picker / confirm / text input, with call cancellation) and a fan-out to several windows, each in both connection modes.
 
 ## Why
 
-`window.postMessage` is fine for one-off events but doesn't scale to call/return:
+`window.postMessage` is fine for one-off events but does not scale to call/return:
 
-- No correlation between request and response — you wire that yourself.
-- No types — every payload is `unknown` until you narrow it.
-- `noopener` popups can't reach `window.opener`, so the parent has no handle on the child.
+- Nothing correlates a request with its response — you wire that yourself.
+- Every payload is `unknown` until you narrow it, and nothing checks it.
+- A reloaded or closed window leaves your promises hanging.
+- `noopener` windows have no `window.opener`, so there is nothing to post to.
 
-IWPC fills that gap. Use it when:
-
-- You spawn a popup or detached tab and want to call into it (or have it call back) without inventing a protocol.
-- You want the popup to run on its own event loop (`noopener`) so a busy parent doesn't freeze it.
-- You want compile-time guarantees that both sides agree on the procedure shape.
-
-## Features
-
-- **Two transports** for the initial handshake:
-  - `postMessage` (default): legacy `window.opener`-based.
-  - `broadcastChannel`: opener-less, child can be opened with `noopener`. Resilient to child reload — the parent re-acks automatically.
-- **Procedure invocation always over `BroadcastChannel`**, so request/response routing is uniform regardless of transport.
-- **Typed `register` / `invoke`** — share a procedure table type across windows.
-- **`broadcast()`** — fire a procedure call at every other window on the same `channelName` (fire-and-forget, no return).
-- **First-class error model**: `IwpcTimeoutError`, `IwpcAbortError`, `IwpcProcedureNotFoundError`, `IwpcRemoteError`, `IwpcDisposedError`, `IwpcHandshakeError`.
-- **AbortSignal**-aware invocations.
-- **Per-app `channelName`** to avoid cross-app collisions on the same origin.
-- **React hook** (`useIwpcWindow`) and **vanilla** (`new IwpcWindow(window)`) APIs.
+IWPC gives you `await child.call.greet({ name: 'Ada' })` with a result typed from the contract, timeouts, cancellation that reaches the other window, a typed error hierarchy, and a connection that survives the other window reloading.
 
 ## Install
 
@@ -43,449 +26,564 @@ IWPC fills that gap. Use it when:
 pnpm add @silurus/iwpc
 # or
 npm install @silurus/iwpc
-# or
-yarn add @silurus/iwpc
 ```
 
----
+There are no runtime dependencies. You bring a schema library (`valibot`, `zod` and `arktype` are used below; anything that implements Standard Schema works). React is only needed for the optional `@silurus/iwpc/react` entry point.
 
-## Usage
+| Entry point             | What it has                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------------- |
+| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No React.        |
+| `@silurus/iwpc/react`   | Hooks: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. React 18 and 19.     |
+| `@silurus/iwpc/testing` | `createMemoryTransportPair`: an in-memory pipe for testing code that uses iwpc without windows. |
 
-### JavaScript
+## 30-second example
 
-#### Parent Window
+A contract describes what each window offers. Both windows import it.
+
+<!-- example: contract.ts -->
 
 ```ts
-const iwpcWindow = new IwpcWindow(window, { debug: true });
+import { defineContract } from '@silurus/iwpc';
+import * as v from 'valibot';
 
-// Register procedures BEFORE initialize() so any peer that connects
-// immediately can already see them. See the Lifecycle section.
-iwpcWindow.register('INCREMENT_COUNTER', () => onIncrement());
-
-iwpcWindow.initialize();
-
-// Open a child window and invoke a procedure on it
-const childAgent = await iwpcWindow.open('./child', {
-  width: 600,
-  height: 200
+// What the child offers the parent. Any Standard Schema library works.
+export const childApi = defineContract({
+  greet: {
+    params: v.object({ name: v.string() }),
+    result: v.string()
+  }
 });
-childAgent.invoke('INCREMENT_COUNTER');
+
+// What the parent offers the child. No `result`: a notification.
+export const parentApi = defineContract({
+  log: { params: v.object({ line: v.string() }) }
+});
 ```
 
-#### Child Window
+The parent opens the child and calls it:
+
+<!-- example: parent.ts -->
 
 ```ts
-const iwpcWindow = new IwpcWindow(window, { debug: true });
+import { createIwpc, implement } from '@silurus/iwpc';
 
-iwpcWindow.register('INCREMENT_COUNTER', () => onIncrement());
+import { childApi, parentApi } from './contract';
 
-iwpcWindow.initialize();
+// One iwpc per window. `serve` is what this window offers to its peers.
+const iwpc = createIwpc(window, {
+  serve: implement(parentApi, {
+    log: ({ line }) => console.log(`child: ${line}`)
+  })
+});
 
-// Invoke a procedure on the parent
-iwpcWindow.parentIwpcWindow?.invoke('INCREMENT_COUNTER');
+async function openChild(): Promise<void> {
+  // Call it from a click: open() calls window.open() for you.
+  const child = await iwpc.open('/child/', { remote: childApi });
+  const greeting = await child.call.greet({ name: 'Ada' }); // string
+  console.log(greeting);
+}
 
-// Tear down when done. `close()` calls dispose() and then window.close().
-iwpcWindow.dispose();
+document.querySelector('button')?.addEventListener('click', () => {
+  void openChild();
+});
 ```
 
-### React
+The child serves its side and connects to whoever opened it:
 
-#### Parent Window
+<!-- example: child.ts -->
 
-```tsx
-'use client';
-import { IwpcWindowAgent, useIwpcWindow } from '@silurus/iwpc';
-import { useCallback, useEffect, useRef, useState } from 'react';
+```ts
+import { createIwpc, implement } from '@silurus/iwpc';
 
-const INCREMENT_COUNTER = 'INCREMENT_COUNTER';
+import { childApi, parentApi } from './contract';
 
-export default function ParentPage() {
-  const iwpcWindow = useIwpcWindow({ debug: true });
-  const [count, setCount] = useState(0);
-  const childRef = useRef<IwpcWindowAgent>();
+const iwpc = createIwpc(window, {
+  serve: implement(childApi, {
+    // `name` has been validated by the contract's schema.
+    greet: ({ name }) => `Hello, ${name}!`
+  })
+});
 
-  const increment = useCallback(() => setCount((c) => c + 1), []);
+// Finds the opener, the parent frame or the noopener channel by itself.
+const parent = await iwpc.parent({ remote: parentApi });
+parent.notify.log({ line: 'child is ready' });
+```
 
-  useEffect(() => {
-    iwpcWindow?.register(INCREMENT_COUNTER, increment);
-    return () => iwpcWindow?.unregister(INCREMENT_COUNTER);
-  }, [iwpcWindow, increment]);
+That is the whole API shape:
 
-  return (
-    <div>
-      <div>Count {count}</div>
-      <button
-        onClick={async () => {
-          childRef.current = await iwpcWindow?.open('./child', {
-            width: 600,
-            height: 200
-          });
-        }}
-      >
-        Open Child
-      </button>
-      <button onClick={() => childRef.current?.invoke(INCREMENT_COUNTER)}>
-        Increment Child
-      </button>
-    </div>
-  );
+- `defineContract` declares procedures. A procedure with a `result` is a **request** (`peer.call.name(params)` returns a promise); one without is a **notification** (`peer.notify.name(params)` returns nothing).
+- `implement(contract, handlers)` is the other side: handlers are checked against the contract, and receive already validated params.
+- `createIwpc(window, { serve })` is the entry point, one per window. `open` / `attach` / `connect` (parent side) and `parent` (child side) each resolve with a `Peer`, a typed handle on one connection.
+
+The handlers are given when the window is created, so a peer can call the moment it connects. There is no "register before initialize" race.
+
+## Contracts and validation
+
+<!-- example: schemas.ts -->
+
+```ts
+import { defineContract } from '@silurus/iwpc';
+import { type } from 'arktype';
+import * as v from 'valibot';
+import { z } from 'zod';
+
+// Valibot, zod and ArkType all implement Standard Schema, and may be mixed.
+export const api = defineContract({
+  add: {
+    params: z.object({ a: z.number(), b: z.number() }),
+    result: z.number()
+  },
+  rename: {
+    params: v.object({
+      id: v.string(),
+      name: v.pipe(v.string(), v.minLength(1))
+    }),
+    result: v.boolean()
+  },
+  tag: {
+    params: type({ label: 'string' }),
+    result: type('string[]')
+  },
+  // Procedures without `params` take no argument.
+  reset: {}
+});
+```
+
+- **The receiver validates.** The window that gets a request validates `params` before the handler runs, and the handler receives the schema's _output_ type (defaults and transforms applied). The window that made the call validates `result` and gets the schema's output type. The sender passes the _input_ type and does not validate, so a buggy or malicious peer cannot get past the receiver.
+- A request with invalid params is answered with `-32602`; the caller rejects with `IwpcInvalidParamsError`, whose `issues` are the schema's messages and paths (plain data, never a remote stack). An invalid result rejects with `IwpcInvalidResultError`. A notification with invalid params is dropped and reported to `onProtocolError`.
+- `params` must accept an object or an array (JSON-RPC by-name or by-position). Procedures without input omit `params`. Method names may not start with `$/` (reserved).
+- Schemas may validate asynchronously, and a schema that throws counts as a failed validation.
+- Values travel by [structured clone](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm), not JSON: `Map`, `Set`, `Date`, typed arrays and `ArrayBuffer` arrive as themselves, class instances arrive as plain objects, functions and DOM nodes cannot be sent (the call rejects with `IwpcTransportError`).
+
+## Connection modes
+
+<!-- example: modes.ts -->
+
+```ts
+import { createIwpc, messagePortTransport } from '@silurus/iwpc';
+
+import { childApi } from './contract';
+
+const iwpc = createIwpc(window);
+
+// Default: window.open() + a dedicated MessageChannel for this connection.
+export const popup = () => iwpc.open('/child/', { remote: childApi });
+
+// noopener: no window reference; the session runs over a BroadcastChannel.
+// Same origin only.
+export const detached = () =>
+  iwpc.open('/child/', { remote: childApi, noopener: true });
+
+// An iframe, possibly cross-origin: name the other side's exact origin.
+export function embed(frame: HTMLIFrameElement) {
+  return iwpc.attach(frame.contentWindow as Window, {
+    remote: childApi,
+    origin: 'https://embed.example'
+  });
+}
+
+// Any other pipe: give iwpc a Transport. Here, a dedicated worker.
+export function worker(url: URL) {
+  const { port1, port2 } = new MessageChannel();
+  const w = new Worker(url, { type: 'module' });
+  w.postMessage({ port: port2 }, [port2]);
+  return iwpc.connect(messagePortTransport(port1), {
+    remote: childApi,
+    role: 'parent'
+  });
 }
 ```
 
-#### Child Window
+| Mode             | Parent calls                                     | Child calls                                     | Notes                                                                                                                                                                                                         |
+| ---------------- | ------------------------------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Window (default) | `iwpc.open(url, …)` or `iwpc.attach(win, …)`     | `iwpc.parent(…)`                                | The child posts `$/connect` to `window.opener` / `window.parent`; the parent answers and transfers one end of a new `MessageChannel`. All later traffic uses that port. Works cross-origin (name the origin). |
+| `noopener`       | `iwpc.open(url, { noopener: true, … })`          | `iwpc.parent(…)`                                | No window reference exists, so parent and child find each other over a `BroadcastChannel` named by a one-time id the parent puts in the child's URL (`__iwpc`). Same origin only.                             |
+| Custom transport | `iwpc.connect(transport, { role: 'parent', … })` | `iwpc.connect(transport, { role: 'child', … })` | One transport carries one session; when it closes, the peer closes. Implement the small `Transport` interface (`send`, `onMessage`, `onClose`, `close`, `closed`) for a WebSocket, a worker, a test double.   |
 
-```tsx
-'use client';
-import { useIwpcWindow } from '@silurus/iwpc';
-import { useCallback, useEffect, useState } from 'react';
-
-const INCREMENT_COUNTER = 'INCREMENT_COUNTER';
-
-export default function ChildPage() {
-  const iwpcWindow = useIwpcWindow({ debug: true });
-  const [count, setCount] = useState(0);
-
-  const increment = useCallback(() => setCount((c) => c + 1), []);
-
-  useEffect(() => {
-    iwpcWindow?.register(INCREMENT_COUNTER, increment);
-    return () => iwpcWindow?.unregister(INCREMENT_COUNTER);
-  }, [iwpcWindow, increment]);
-
-  return (
-    <div>
-      <div>Count {count}</div>
-      <button
-        onClick={() => iwpcWindow?.parentIwpcWindow?.invoke(INCREMENT_COUNTER)}
-      >
-        Increment Parent
-      </button>
-      <button onClick={() => iwpcWindow?.dispose()}>Dispose</button>
-      <button onClick={() => iwpcWindow?.close()}>Close</button>
-    </div>
-  );
-}
-```
-
-> The `useIwpcWindow` hook constructs and initializes in a single effect, so procedures registered in a separate `useEffect` race with peers that invoke immediately after `open()`. If you need pre-init registration (typical for "open a popup as a dialog and await its return"), drop down to the imperative API — see [Lifecycle](#lifecycle).
-
----
-
-## Lifecycle
-
-An `IwpcWindow` moves through four stages:
-
-```
-new IwpcWindow(window, opts)
-  ↓
-register(...) procedures the peer may call
-  ↓
-initialize()      ← starts the window-id handshake
-  ↓
-await iwpc.ready  ← resolves when the handshake completes
-                    (rejects on timeout, disposal, etc.)
-```
-
-The handshake is what makes a window reachable from outside. Until you call `initialize()`, the window is invisible to its peers. After it resolves, the procedure map is consulted on every incoming `INVOKE` / `BROADCAST`.
-
-### Protocol view
-
-The sequence below traces a single `iwpc.open()` end-to-end for the `broadcastChannel` transport, including a follow-up `invoke()` so you can see where the handshake ends and procedure traffic begins.
+Whichever mode, the child always starts the handshake (only the child knows when its page is ready), and the child code is the same: `iwpc.parent()` picks the `noopener` channel named in the URL, else `window.opener`, else `window.parent`.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Parent
-    participant BC as BroadcastChannel<br/>(channelName)
-    participant Child
-
-    Note over Parent: new IwpcWindow(window)
-    Parent->>Parent: register('PROC', handler)
-    Parent->>Parent: initialize()
-
-    Parent->>Parent: const agent = iwpc.open(url, opts)
-    Note over Parent: generates childWindowId,<br/>appends ?__iwpcWindowId
-    Parent--)Child: window.open(url, noopener)
-
-    Note over Child: new IwpcWindow(window)
-    Child->>Child: register('PROC', handler)
-    Child->>Child: initialize()
-    Child->>BC: NOTIFY_WINDOW_ID { myWindowId }
-    BC->>Parent: NOTIFY_WINDOW_ID
-
-    Parent->>BC: RECEIVED_WINDOW_ID { yourWindowId, myWindowId }
-    BC->>Child: RECEIVED_WINDOW_ID
-
-    Note over Parent: open() resolves<br/>with the child agent
-    Note over Child: iwpc.ready resolves —<br/>parentIwpcWindow populated
-
-    Parent->>BC: INVOKE { targetWindowId, processId, iwpcTaskId, args }
-    BC->>Child: INVOKE
-    Child->>BC: RETURN { iwpcTaskId, returnValue }
-    BC->>Parent: RETURN
-    Note over Parent: invoke() resolves
+    participant P as Parent
+    participant C as Child
+    P->>C: window.open(url)
+    Note over C: page loads, createIwpc, iwpc.parent()
+    C->>P: $/connect {protocol, epoch} via postMessage to opener
+    Note over P: accepts only the window it opened, from the allowed origin
+    P-->>C: $/connect result + one end of a new MessageChannel
+    Note over P,C: both peers are now connected
+    P->>C: greet {name: "Ada"}
+    C-->>P: "Hello, Ada!"
 ```
 
-For the `postMessage` transport the shape is identical, but `NOTIFY_WINDOW_ID` and `RECEIVED_WINDOW_ID` travel over `window.opener.postMessage` / `childWindow.postMessage` instead of the BroadcastChannel. `INVOKE` / `RETURN` always travel over the BroadcastChannel regardless of transport.
+`open()` calls `window.open` synchronously, so call it from a user gesture or the browser blocks the popup (the promise then rejects with `IwpcHandshakeError`). `open`, `attach`, `connect` and `parent` resolve with the `Peer` once it is connected; they reject with `IwpcHandshakeError` when it does not connect in time (`handshakeTimeout`, default 10 s) or the window closes first, `IwpcAbortError` when their `signal` aborts, `IwpcDisposedError` after `dispose()`.
 
-### Register before initialize
+## Errors
 
-The peer fires `invoke()` the instant its `open()` resolves. If you register the handler **after** `initialize()` — say, in a later `useEffect` — the peer's INVOKE can land in a window with an empty procedure map and reject with `IwpcProcedureNotFoundError`.
+Every error iwpc produces extends `IwpcError`. Errors from the other window are rebuilt from the JSON-RPC error object: the class tells you what happened, you never get a remote stack.
 
-```ts
-// ✗ race-prone — the handshake may complete before register() runs
-const w = new IwpcWindow(window);
-w.initialize();
-// ...later, in some hook or callback:
-w.register('PICK_COLOR', handler);
+| Class                     | Rejects when                                                                                                                                    | Useful fields                           |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `IwpcTimeoutError`        | The call's `timeout` elapsed (default 30 s) before a response.                                                                                  | `method`, `timeout`                     |
+| `IwpcAbortError`          | The call's (or `open()`'s) `signal` aborted. The remote handler was told (`$/cancel`).                                                          | `method`, `cause` (the signal's reason) |
+| `IwpcConnectionLostError` | The session ended before the answer (the other window reloaded, closed or said goodbye), or the peer was not connected: calls are never queued. |                                         |
+| `IwpcDisposedError`       | The peer or the `createIwpc` instance was closed.                                                                                               |                                         |
+| `IwpcHandshakeError`      | The connection could not be established: timeout, popup blocked, window closed first.                                                           |                                         |
+| `IwpcMethodNotFoundError` | The other window does not serve that method.                                                                                                    | `method`                                |
+| `IwpcInvalidParamsError`  | The other window's schema rejected the params.                                                                                                  | `method`, `issues`                      |
+| `IwpcInvalidResultError`  | The result did not match the contract's `result` schema.                                                                                        | `method`, `issues`                      |
+| `IwpcRemoteError`         | The remote handler threw (`-32000`), or the other window answered with another error code.                                                      | `code`, `data`, `remoteName`            |
+| `IwpcTransportError`      | The request could not be sent (the payload cannot be structured-cloned, or the transport is closed). The session stays up.                      |                                         |
+| `IwpcProtocolError`       | Reported to `onProtocolError`, not thrown: a message that was dropped (malformed, unexpected, notification with invalid params).                | `reason`, `detail`                      |
 
-// ✓ safe — handler is in the map before the handshake completes
-const w = new IwpcWindow(window);
-w.register('PICK_COLOR', handler);
-w.initialize();
-```
-
-This only matters for procedures the peer can hit _immediately_ after `open()` resolves (the typical "open a popup as a dialog and await its return" pattern). For user-driven calls — e.g. a button on the parent that invokes the child later — registering after `initialize()` is fine.
-
-`initialize()` is idempotent; calling it twice is a no-op.
-
-### React: `useIwpcWindow` collapses construct + initialize
-
-The `useIwpcWindow` hook constructs the instance and calls `initialize()` for you in a single effect. That trades pre-init registration for ergonomics. If you need procedures registered before the handshake (popup whose parent invokes immediately), drop down to the imperative API:
-
-```tsx
-function ChildPage() {
-  const [iwpc, setIwpc] = useState<IwpcWindow>();
-  useEffect(() => {
-    const w = new IwpcWindow(window, { transport: 'broadcastChannel' });
-    w.register(
-      'PICK_COLOR',
-      () =>
-        new Promise<string | null>((resolve) => {
-          // resolve from a user interaction below
-        })
-    );
-    w.initialize(); // ← AFTER register
-    setIwpc(w);
-    return () => w.dispose();
-  }, []);
-  // ...
-}
-```
-
-### Waiting for ready in React
-
-`iwpc.ready` is a `Promise<boolean>`. The bundled `useIwpcReady` hook turns it into React state so components can react to handshake completion:
-
-```tsx
-import { useIwpcReady, useIwpcWindow } from '@silurus/iwpc';
-
-const iwpc = useIwpcWindow();
-const status = useIwpcReady(iwpc); // 'pending' | 'ready' | 'failed'
-```
-
-This is the right way to gate UI on "the peer is connected" — React does not observe imperative mutations on the `IwpcWindow` instance, so reading `iwpc.parentIwpcWindow` directly from render does not re-render when the handshake completes.
-
-### Teardown
-
-- `dispose()` — tears down subscriptions, rejects pending invocations, leaves the window open. Idempotent.
-- `close()` — calls `dispose()` and then `window.close()`.
-
-The `useIwpcWindow` hook calls `dispose()` automatically on unmount.
-
----
-
-## Transports
-
-IWPC supports two transports for the initial window-id handshake. Procedure invocation itself always uses `BroadcastChannel`.
-
-### `postMessage` (default)
-
-The child window posts its id to `window.opener`; the parent acknowledges with its own id. This requires the child window to be opened with an `opener` reference, which means the parent and child share the same agent cluster and event loop.
-
-```ts
-const iwpcWindow = new IwpcWindow(window); // transport defaults to 'postMessage'
-```
-
-### `broadcastChannel`
-
-The parent generates the child's id ahead of time, appends just that id to the child URL as a query parameter (`__iwpcWindowId`), and opens the popup with `noopener`. The child reads its own id from the URL, broadcasts a `NOTIFY_WINDOW_ID` message, and the parent replies with `RECEIVED_WINDOW_ID` carrying its own id. Both sides build their agents from the ack.
-
-```ts
-const iwpcWindow = new IwpcWindow(window, { transport: 'broadcastChannel' });
-```
-
-Because the child has no `opener` reference, the two windows run in independent agent clusters and event loops — avoiding the cross-window thread coupling that `postMessage`-via-opener can introduce.
-
-**Reload-tolerant.** If the child reloads, the parent re-acks automatically and the bond is re-established without reopening the popup. The parent's existing `IwpcWindowAgent` reference stays valid.
-
-**Note on `await iwpc.ready`.** With this transport, the child's `parentIwpcWindow` is populated after the handshake, not synchronously on construction. `await iwpc.ready` if you need it on first mount.
-
-The child window must be served from the same origin as the parent (a `BroadcastChannel` is same-origin only). Both windows must use the same transport setting.
-
-### Isolating from other apps on the same origin
-
-IWPC routes every procedure call through a `BroadcastChannel`, which delivers to **all** same-origin contexts listening on that channel name. The default channel name is `'IWPC'`, so two completely unrelated apps that both use this library will see each other's `INVOKE` / `RETURN` envelopes (the `targetWindowId` filter then drops them on the floor — but the args/return values were still serialized into the other app's tabs).
-
-Pin a channel name per app to avoid that:
-
-```ts
-const iwpcWindow = new IwpcWindow(window, {
-  channelName: 'myapp:iwpc' // any string; both windows must agree
-});
-```
-
-Both windows in a parent / child relationship must use the same `channelName`, otherwise no procedure call can succeed.
-
----
-
-## Typing your procedures
-
-`register` and `invoke` both accept type parameters that describe the call's input and output shape. They have no runtime effect — they exist so that the two windows can share a procedure-table type and stay in sync at compile time.
-
-Define the table once and import it from both windows:
-
-```ts
-// shared/api.ts
-export type AppProcedures = {
-  INCREMENT_COUNTER: { args: void; return: void };
-  GREET: { args: { name: string }; return: string };
-  FETCH_USER: { args: number; return: { id: number; name: string } };
-};
-
-export type ProcArgs<K extends keyof AppProcedures> = AppProcedures[K]['args'];
-export type ProcReturn<K extends keyof AppProcedures> =
-  AppProcedures[K]['return'];
-```
-
-Use it on the registering side:
-
-```ts
-import type { AppProcedures, ProcArgs, ProcReturn } from './shared/api';
-
-iwpcWindow.register<ProcArgs<'GREET'>, ProcReturn<'GREET'>>(
-  'GREET',
-  ({ name }) => `hello ${name}` // <- args is fully typed
-);
-```
-
-And on the invoking side:
-
-```ts
-const message = await agent.invoke<ProcArgs<'GREET'>, ProcReturn<'GREET'>>(
-  'GREET',
-  { name: 'world' }
-); // message is string
-```
-
-The library does not enforce a particular shape for your table — feel free to mix `Record`-of-procedures, discriminated unions, or per-procedure type aliases. Whatever you do, applying the same types on both sides is enough to catch mismatches at compile time.
-
----
-
-## Broadcasting to all windows
-
-`invoke()` targets a single window by id. For "tell every other window that something happened", use `broadcast()`:
-
-```ts
-// Sender (any window — root, parent, or child)
-iwpc.broadcast<{ reason: string }>('CONFIG_CHANGED', {
-  reason: 'pricing-flag'
-});
-
-// Every other window on the same channelName + origin runs its handler
-iwpc.register<{ reason: string }>('CONFIG_CHANGED', ({ reason }) => {
-  refetchConfig(reason);
-});
-```
-
-Semantics:
-
-- **Fan-out, fire-and-forget.** No return value, no timeout, no `AbortSignal`. Errors thrown by recipients are logged on the recipient side and otherwise swallowed.
-- **Sender is excluded.** The sender does not receive its own broadcast, even if it has the same procedure registered locally. Call the handler directly if you also want it to fire on this side.
-- **Channel-scoped.** `channelName` isolation applies — broadcasts on one channel are invisible to windows on another.
-- **Recipients without the procedure are silent.** If no window has `processId` registered, the broadcast is a no-op (no error).
-
-Reach for `invoke()` when you need a reply from one specific window. Reach for `broadcast()` when you want every window listening for an event to react.
-
----
-
-## Cancellation and error handling
-
-`invoke` accepts an `AbortSignal` and rejects with a discriminable error hierarchy.
+<!-- example: errors.ts -->
 
 ```ts
 import {
   IwpcAbortError,
-  IwpcError,
-  IwpcProcedureNotFoundError,
+  IwpcConnectionLostError,
+  IwpcInvalidParamsError,
   IwpcRemoteError,
-  IwpcTimeoutError
+  IwpcTimeoutError,
+  type Peer
 } from '@silurus/iwpc';
 
-const ac = new AbortController();
-setTimeout(() => ac.abort(), 1000); // cancel after 1s
+import type { childApi } from './contract';
 
-try {
-  const result = await agent.invoke(
-    'SLOW_FETCH',
-    { url },
-    {
-      signal: ac.signal,
-      timeout: 5000
+export async function greet(child: Peer<typeof childApi>): Promise<string> {
+  try {
+    return await child.call.greet({ name: 'Ada' });
+  } catch (error) {
+    if (error instanceof IwpcTimeoutError) return 'too slow';
+    if (error instanceof IwpcConnectionLostError) return 'child went away';
+    if (error instanceof IwpcInvalidParamsError) {
+      // What the other window's schema complained about.
+      return error.issues.map((issue) => issue.message).join('; ');
     }
-  );
-} catch (e) {
-  if (e instanceof IwpcAbortError) {
-    // local cancellation; remote procedure may still complete on its side
-  } else if (e instanceof IwpcTimeoutError) {
-    // no RETURN within options.timeout ms — e.processId / e.timeoutMs are set
-  } else if (e instanceof IwpcProcedureNotFoundError) {
-    // remote has no procedure with this id — e.processId is set
-  } else if (e instanceof IwpcRemoteError) {
-    // the remote procedure threw — e.message is the remote message,
-    // e.remoteName is the remote error's name (e.g. 'TypeError')
-  } else if (e instanceof IwpcError) {
-    // any other IWPC-level failure (disposed, handshake, ...)
-  } else {
-    throw e; // not an IWPC error
+    if (error instanceof IwpcRemoteError)
+      return `child threw ${error.remoteName}`;
+    if (error instanceof IwpcAbortError) return 'cancelled';
+    throw error;
   }
 }
 ```
 
-**`AbortSignal` cancels the local waiting promise only.** Once the INVOKE message has been published, the remote procedure runs to completion on the remote side — there is no way to cancel it after the fact. Use `signal` to let the caller move on, and design remote procedures to be idempotent or short enough that this is acceptable.
+## Cancellation and timeouts
 
-Enable `debug: true` on the `IwpcWindow` to log every envelope and lifecycle event to the console.
+<!-- example: cancellation.ts -->
 
----
+```ts
+import {
+  createIwpc,
+  defineContract,
+  implement,
+  type Peer
+} from '@silurus/iwpc';
+import * as v from 'valibot';
 
-## What can be passed across windows
+const api = defineContract({
+  search: {
+    params: v.object({ query: v.string() }),
+    result: v.array(v.string())
+  }
+});
 
-`invoke` arguments and return values are serialized with the [HTML structured clone algorithm](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm) before they cross the window boundary. This means:
+// The callee: `ctx.signal` aborts when the caller cancels or the session ends.
+export const iwpc = createIwpc(window, {
+  serve: implement(api, {
+    search: async ({ query }, { signal }) => {
+      const response = await fetch(`/search?q=${query}`, { signal });
+      return (await response.json()) as string[];
+    }
+  }),
+  timeout: 10_000 // default for every call of this window (30 s if omitted)
+});
 
-- Plain objects, arrays, `Map`, `Set`, `Date`, `RegExp`, typed arrays, and `ArrayBuffer` round-trip as expected.
-- **Class identity is lost.** A `Foo` instance sent through `invoke` arrives on the other side as a plain object with the same own enumerable properties; `instanceof Foo` is `false` and methods on the prototype are not available.
-- **Functions cannot be sent.** Pass a `processId` registered on the other window instead of a callback.
-- **DOM nodes cannot be sent.** A `Node` is bound to its `Document` and is not portable across windows. Pass a serializable description (e.g. an id or data object) and have the receiving window look it up locally.
-- `Error` instances round-trip with their `name` and `message` preserved, but the prototype chain (custom subclasses) is not.
-
----
-
-## Development
-
-This repository is a pnpm workspace. There is no extra build orchestrator — every script runs through `pnpm` directly.
-
-```sh
-pnpm install        # install dependencies (Node 26+, pnpm 12)
-
-pnpm dev            # run dev scripts in every package that has one
-pnpm dev:web        # just the Vite demo site
-
-pnpm build          # build the library (tsdown) and the demo site (Vite)
-pnpm test           # run the test suite (Vitest)
-pnpm typecheck      # tsc, including the *.test-d.ts type tests
-pnpm check:package  # publint + are-the-types-wrong on the packed library
-
-pnpm lint           # Oxlint (type-aware) + Oxfmt format check
-pnpm lint:fix
-pnpm format         # Oxfmt
+// The caller: a timeout and a signal, per call.
+export async function search(peer: Peer<typeof api>, query: string) {
+  const controller = new AbortController();
+  const results = peer.call.search(
+    { query },
+    { timeout: 2_000, signal: controller.signal }
+  );
+  // controller.abort() rejects `results` with IwpcAbortError *and* fires the
+  // signal of the handler running in the other window.
+  return { results, cancel: () => controller.abort() };
+}
 ```
+
+- Aborting a call rejects it locally with `IwpcAbortError` **and** sends `$/cancel`, so the remote handler's `ctx.signal` fires and it can stop its work. (In 0.x, abort only abandoned the local promise.) The handler is answered at once (`-32001`, which the caller ignores); whatever it does later is dropped.
+- `ctx.signal` also aborts when the session ends (the caller reloaded or closed), so handlers can release resources. For a notification handler it aborts only when the session ends.
+- Every call ends: through its response, its `timeout`, its `signal`, or the end of the session, whichever comes first. A peer that vanishes without a trace costs you at most the call's timeout. Turn on a heartbeat (`heartbeat: { interval, timeout }` on a connection) to notice a dead link sooner.
+- A handler's `ctx.peer` is the connection the call arrived on, so a window that serves several peers can tell them apart (compare it with the `Peer`s you hold).
+
+## Reload and reconnect
+
+The `Peer` you hold is the same object across reloads of the other window. When the child reloads, calls that were pending reject with `IwpcConnectionLostError`, handlers that were running are aborted, and the child — which always initiates — connects again with a new session. The parent's peer goes `connected → reconnecting → connected`; you do not reopen anything.
+
+<!-- example: reload.ts -->
+
+```ts
+import type { Peer } from '@silurus/iwpc';
+
+import type { childApi } from './contract';
+
+// The Peer object is the same across reloads of the other window.
+export function watch(child: Peer<typeof childApi>): void {
+  child.onStateChange((state, reason) => {
+    // 'connecting' → 'connected' ⇄ 'reconnecting' → 'closed'
+    console.log(state, reason);
+  });
+}
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> connecting
+    connecting --> connected: handshake done
+    connecting --> closed: handshake timeout
+    connected --> reconnecting: other window reloaded or said bye
+    reconnecting --> connected: other window is back
+    connected --> closed: close, dispose or window closed
+    reconnecting --> closed: close, dispose or window closed
+    closed --> [*]
+```
+
+`closed` is final. The close reason (second argument of the listener) is one of `disposed`, `bye`, `handshakeTimeout`, `attemptsExhausted`, `windowClosed` and `transportClosed`. When a parent holds a window reference (`open()` without `noopener`, `attach()`) it notices a closed window within 250 ms. In `noopener` mode there is no reference, so the parent learns that the child is gone from the child's goodbye (sent on `pagehide`), from the heartbeat, or from call timeouts. All peers say goodbye on `pagehide`, and `iwpc.dispose()` closes every peer and bus.
+
+## The bus
+
+For "tell every window of this app that something happened", without a connection per window: a bus is a validated, fire-and-forget broadcast over a named `BroadcastChannel`, same origin only. A contract for a bus holds notifications only.
+
+<!-- example: bus.ts -->
+
+```ts
+import { createIwpc, defineContract } from '@silurus/iwpc';
+import * as v from 'valibot';
+
+const events = defineContract({
+  themeChanged: { params: v.object({ theme: v.picklist(['light', 'dark']) }) }
+});
+
+const iwpc = createIwpc(window);
+
+// Every same-origin window that opens 'app-events' sees the notifications.
+const bus = iwpc.bus('app-events', events);
+
+bus.emit.themeChanged({ theme: 'dark' });
+const off = bus.on.themeChanged(({ theme }) => {
+  document.documentElement.dataset['theme'] = theme;
+});
+
+// Later:
+off();
+bus.close();
+```
+
+A bus does not receive its own emits; receivers validate and drop (and report) what does not match their contract. To fan out to windows you opened, loop over their peers instead (`for (const child of children) child.notify.increment()`); the demo's fan-out page does that.
+
+## React
+
+`@silurus/iwpc/react` has the hooks the demo needs, designed for React 19 and 18: StrictMode double mounting is safe (the instance for the discarded mount is disposed before the next is created), nothing updates state after unmount, and every hook renders on the server.
+
+| Hook                                    | Returns                                                                                                                                                        |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useIwpc(options?)`                     | The window's `Iwpc`, created after mount and disposed on unmount; `null` on the server and during the first render. Options are read once.                     |
+| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`: connects to the opener / parent frame / noopener channel. `state` follows the peer (`'connecting'` before, `'closed'` if it failed). |
+| `usePeerState(peer)`                    | The peer's state (`undefined` while there is no peer), re-rendering on every change.                                                                           |
+| `useBus(iwpc, name, contract)`          | A `Bus` while mounted, else `null`.                                                                                                                            |
+| `useBusListener(bus, method, listener)` | Subscribes to one bus notification; the latest `listener` is always called.                                                                                    |
+
+<!-- example: react.tsx -->
+
+```tsx
+import { implement } from '@silurus/iwpc';
+import { useIwpc, useParent } from '@silurus/iwpc/react';
+import { useState } from 'react';
+
+import { childApi, parentApi } from './contract';
+
+export function Child() {
+  const [lastLine, setLastLine] = useState('');
+
+  // One per window: created after mount, disposed on unmount (StrictMode safe).
+  const iwpc = useIwpc({
+    serve: implement(childApi, {
+      greet: ({ name }) => {
+        setLastLine(`greeted ${name}`);
+        return `Hello, ${name}!`;
+      }
+    })
+  });
+
+  // Connects to the opener / parent frame; `state` re-renders on every change.
+  const { peer: parent, state } = useParent(iwpc, { remote: parentApi });
+
+  return (
+    <button
+      disabled={state !== 'connected'}
+      onClick={() => parent?.notify.log({ line: 'clicked' })}
+    >
+      {state} {lastLine}
+    </button>
+  );
+}
+```
+
+The parent side opens windows from event handlers, so it keeps the peer in state:
+
+<!-- example: react-parent.tsx -->
+
+```tsx
+import type { Peer } from '@silurus/iwpc';
+import { useIwpc, usePeerState } from '@silurus/iwpc/react';
+import { useState } from 'react';
+
+import { childApi } from './contract';
+
+export function Parent() {
+  const iwpc = useIwpc();
+  const [child, setChild] = useState<Peer<typeof childApi> | null>(null);
+  const state = usePeerState(child); // undefined until there is a peer
+
+  const open = async () => {
+    if (iwpc !== null) {
+      setChild(await iwpc.open('/child/', { remote: childApi }));
+    }
+  };
+
+  return (
+    <button onClick={open}>
+      {state === undefined ? 'Open child' : `Child ${state}`}
+    </button>
+  );
+}
+```
+
+<!-- example: bus-react.tsx -->
+
+```tsx
+import { defineContract } from '@silurus/iwpc';
+import { useBus, useBusListener, useIwpc } from '@silurus/iwpc/react';
+import { useState } from 'react';
+import * as v from 'valibot';
+
+const events = defineContract({
+  themeChanged: { params: v.object({ theme: v.picklist(['light', 'dark']) }) }
+});
+
+export function ThemeSync() {
+  const iwpc = useIwpc();
+  const bus = useBus(iwpc, 'app-events', events);
+  const [theme, setTheme] = useState('light');
+  useBusListener(bus, 'themeChanged', ({ theme }) => setTheme(theme));
+
+  return (
+    <button onClick={() => bus?.emit.themeChanged({ theme: 'dark' })}>
+      {theme}
+    </button>
+  );
+}
+```
+
+`serve` handlers run outside render, so they close over stable things (state setters, refs). The options of `useIwpc` are read once, when the component first renders. The hooks never close a peer when their component unmounts: the connection belongs to the `Iwpc` of the window, which the component that called `useIwpc` disposes.
+
+## Testing
+
+`@silurus/iwpc/testing` has `createMemoryTransportPair()`: two ends of an in-memory pipe, with asynchronous ordered delivery, structured cloning like a real port, and a control handle to hold, drop or delay messages. Connect them with `iwpc.connect(…, { role })` and test your handlers and contracts without a browser window or a popup. This example is run by the package's test suite:
+
+<!-- example: testing.test.ts -->
+
+```ts
+import { createIwpc, defineContract, implement } from '@silurus/iwpc';
+import { createMemoryTransportPair } from '@silurus/iwpc/testing';
+import * as v from 'valibot';
+import { expect, test } from 'vitest';
+
+const api = defineContract({
+  add: {
+    params: v.object({ a: v.number(), b: v.number() }),
+    result: v.number()
+  }
+});
+const noApi = defineContract({});
+
+test('a handler is called through the contract, validation included', async () => {
+  // Two ends of an in-memory pipe: no windows, no timers to wait for.
+  const [parentEnd, childEnd] = createMemoryTransportPair();
+
+  const child = createIwpc(window, {
+    serve: implement(api, { add: ({ a, b }) => a + b })
+  });
+  const parent = createIwpc(window);
+
+  const [peer] = await Promise.all([
+    parent.connect(parentEnd, { remote: api, role: 'parent' }),
+    child.connect(childEnd, { remote: noApi, role: 'child' })
+  ]);
+
+  await expect(peer.call.add({ a: 1, b: 2 })).resolves.toBe(3);
+  // The receiver validates: the handler never sees this.
+  await expect(
+    peer.call.add({ a: 1, b: 'two' as unknown as number })
+  ).rejects.toMatchObject({ name: 'IwpcInvalidParamsError' });
+
+  parent.dispose();
+  child.dispose();
+});
+```
+
+`createIwpc` takes a `Window` (happy-dom or jsdom is enough; it is only used for `pagehide` and, in window modes, `postMessage`).
+
+## How the protocol is verified
+
+The connection handshake, reloads, and the lifecycle of every call and handler are specified as a TLA+ model ([`packages/iwpc/spec/`](https://github.com/yukiyokotani/inter-window-procedure-call/tree/main/packages/iwpc/spec)) and checked with TLC: every call settles exactly once, a stale or duplicate response never settles another call, a closed peer is quiet, the handshake converges after any number of reloads, and cancelling is safe. Each property has a mutant (a deliberately broken variant of the model) that the check catches. The implementation's core is a pure `step(state, event) → [state, effects]` function, and a test explores it against the model state for state (the same state counts as TLC). The [model's README](https://github.com/yukiyokotani/inter-window-procedure-call/blob/main/packages/iwpc/spec/README.md) lists the properties, the assumptions and the protocol rules the model established. The model proves the state machine, not the browser: the real-browser handshake tests in `packages/iwpc/browser/` and the demo's Playwright suite cover the rest.
+
+## Security notes
+
+- **Origins are exact.** `open()` defaults to the URL's origin, `attach()` and `parent()` to the window's own origin; for anything else pass `origin: 'https://other.example'`. The parent accepts a `$/connect` only if `event.source` is the window it opened or attached _and_ `event.origin` matches; the child posts to its parent with that explicit `targetOrigin`. `'*'` and opaque (`'null'`) origins are refused with a `TypeError`.
+- **Window modes use a dedicated `MessagePort`.** After the handshake nobody else can read or inject messages into the session, and a reload gets a new port.
+- **`noopener` mode is same-origin and not private.** The session runs on `BroadcastChannel`s, which every same-origin page can open. The channel names contain a random connection id and a per-session id, so a page has to learn them (the connection id is in the child's URL as `__iwpc`) before it can listen or inject messages. Treat every same-origin script as able to take part, as with any same-origin storage; do not use `noopener` mode for secrets that same-origin scripts must not see. The same goes for a bus: every same-origin window can open it.
+- **Validate, then trust.** Handlers receive validated params only. A handler's return value is not validated before it is sent; the caller validates the result.
+- Messages that are not JSON-RPC objects on the shared channels are ignored; a malformed message from a peer never throws into your code (it reaches `onProtocolError`).
+- Errors thrown by a handler reach the caller as `IwpcRemoteError` with the error's `name` and `message`. Do not put secrets in error messages.
+
+## Migrating from 0.x
+
+v1 is a rewrite with no backward compatibility. The concept is the same; the wire format, the API and the guarantees changed.
+
+| 0.x                                                                                                | v1                                                                                                                                                   |
+| -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new IwpcWindow(window, options)` + `initialize()`                                                 | `createIwpc(window, options)`: ready to use, no `initialize()` and no `ready`; connecting is `open()` / `parent()`.                                  |
+| `useIwpcWindow(options)`                                                                           | `useIwpc(options)` from `@silurus/iwpc/react`.                                                                                                       |
+| `useIwpcReady(iwpc)` (`'pending' \| 'ready' \| 'failed'`)                                          | `usePeerState(peer)` (`'connecting' \| 'connected' \| 'reconnecting' \| 'closed'`), or `useParent(…).state`.                                         |
+| `iwpc.register(id, handler)` / `unregister(id)`                                                    | `serve: implement(contract, handlers)` when you create the window. Handlers are typed and validated; there is nothing to register later or race.     |
+| `iwpc.open(url, { width, height, top, left })`                                                     | `iwpc.open(url, { remote, width, height, features })`, resolves with a `Peer<typeof remote>`.                                                        |
+| `agent.invoke(id, args, { timeout, signal })`                                                      | `peer.call.method(params, { timeout, signal })`: typed from the contract. Fire-and-forget: `peer.notify.method(params)`.                             |
+| `iwpc.parentIwpcWindow`                                                                            | `await iwpc.parent({ remote })` (or `useParent`).                                                                                                    |
+| `transport: 'broadcastChannel'`                                                                    | `open(url, { noopener: true })`. The child side needs no option. `'postMessage'` is the default window mode and now ends in a dedicated MessagePort. |
+| `channelName`                                                                                      | `open(url, { channel })` (noopener channel prefix) and the name passed to `iwpc.bus(name, contract)`.                                                |
+| `iwpc.broadcast(id, args)`                                                                         | `iwpc.bus(name, contract).emit.method(params)` for any same-origin window, or a loop over your peers.                                                |
+| `iwpc.dispose()` / `iwpc.close()`                                                                  | `iwpc.dispose()` (all peers and buses), `peer.close()` (one connection); `window.close()` is yours to call.                                          |
+| `debug: true`                                                                                      | `onProtocolError` on `createIwpc` reports dropped messages; there is no verbose log.                                                                 |
+| `IwpcProcedureNotFoundError`                                                                       | `IwpcMethodNotFoundError`.                                                                                                                           |
+| `IwpcTimeoutError`, `IwpcAbortError`, `IwpcRemoteError`, `IwpcDisposedError`, `IwpcHandshakeError` | Same names. New: `IwpcConnectionLostError`, `IwpcInvalidParamsError`, `IwpcInvalidResultError`, `IwpcTransportError`, `IwpcProtocolError`.           |
+| `IwpcWindowAgent`, window ids, `windowId`, `nanoid`                                                | Gone: a `Peer` is the handle, and ids are internal.                                                                                                  |
+| Unvalidated `invoke<TArgs, TReturn>` type parameters                                               | A contract with Standard Schema schemas, validated by the receiver.                                                                                  |
+| AbortSignal abandoned the local promise only                                                       | Aborting also cancels the remote handler (`ctx.signal`).                                                                                             |
+| Child reload over `postMessage`: parent → child calls timed out                                    | The same `Peer` reconnects; in-flight calls reject with `IwpcConnectionLostError`.                                                                   |
+
+Migrating a procedure usually means writing its contract entry and moving the handler into `implement`:
+
+```text
+// 0.x, for reference
+iwpc.register<{ name: string }, string>('GREET', ({ name }) => `hello ${name}`);
+const message = await agent.invoke<{ name: string }, string>('GREET', { name });
+```
+
+becomes `greet: { params: v.object({ name: v.string() }), result: v.string() }` in a shared contract, `implement(childApi, { greet: ({ name }) => … })` on the serving side, and `await child.call.greet({ name })` on the calling side (see the 30-second example).
+
+## License
+
+MIT

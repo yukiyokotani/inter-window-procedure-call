@@ -1,5 +1,5 @@
-import { createIwpc, implement } from '../../src/v1';
-import type { Peer } from '../../src/v1';
+import { createIwpc, implement } from '../../src';
+import type { Peer } from '../../src';
 import { childApi, parentApi } from './contracts';
 
 /** What the Playwright specs drive in the parent page (`window.t`). */

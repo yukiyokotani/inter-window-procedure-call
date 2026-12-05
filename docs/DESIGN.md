@@ -30,11 +30,13 @@ packages/iwpc/src/
   bus.ts       validated fire-and-forget broadcast over a shared channel
   errors.ts    error classes
   react/       hooks, published as the `@silurus/iwpc/react` subpath
+  index.ts     the public surface of `@silurus/iwpc`
+  testing.ts   `@silurus/iwpc/testing`: the in-memory transport for users' tests
 ```
 
 Dependencies point downward only. `wire`, `contract`, `transport` and `core`
 do not import each other, except that `core` imports `wire` types. Runtime
-dependencies: none (`nanoid` is dropped in favour of `crypto.randomUUID`).
+dependencies: none (ids come from `crypto.randomUUID`).
 
 Guards live at the boundary (`wire` parser, `contract` validation). Code
 behind them trusts its types.
@@ -448,6 +450,33 @@ Oxlint (type-aware) and Oxfmt config, one root `tsconfig.base.json`, tsdown for
 the library build, vitest for tests, and `publint` + `@arethetypeswrong/cli` on the packed
 library in CI.
 
+## React hooks
+
+`@silurus/iwpc/react` (`src/react/`, `react` an optional peer dependency; the
+main entry never imports it). Written for React 19 and safe under StrictMode,
+in SSR and after unmount:
+
+- `useIwpc(options?)` creates the window's `Iwpc` and disposes it on unmount.
+  The resource is held by a `useSyncExternalStore` store that creates it on
+  the first subscribe and releases it on the last unsubscribe, so StrictMode's
+  mount → unmount → mount disposes the first instance and creates a second, no
+  state is set in an effect, and render never sees a disposed instance. `null`
+  on the server and in the first render.
+- `useParent(iwpc, options)` → `{ peer, state, error }` over `iwpc.parent()`
+  (memoized, so StrictMode and re-renders are harmless).
+- `usePeerState(peer)` follows `onStateChange` (`undefined` without a peer).
+- `useBus` / `useBusListener` wrap `iwpc.bus()`.
+
+The hooks never close a peer on their own unmount: a connection belongs to the
+`Iwpc` of the window.
+
+## Public entry points
+
+`@silurus/iwpc` (`createIwpc`, contracts, `messagePortTransport`,
+`broadcastChannelTransport`, error classes, types), `@silurus/iwpc/react`,
+`@silurus/iwpc/testing` (`createMemoryTransportPair` and its types). Not
+exported: `core`, the wire parser, the `connect/` adapters, `validate`.
+
 ## Non-goals for v1
 
 - JSON-RPC batches.
@@ -459,6 +488,6 @@ library in CI.
 
 - TypeScript strict; no `any`; no non-null assertions in library code.
 - Tests are vitest, colocated as `*.test.ts`, and assert observable behaviour.
-- During the rewrite the old code (`src/iwpc-window`, `src/topic`,
-  `src/react-hooks`) stays in place and keeps building. New modules are added
-  beside it; the final wave switches `src/index.ts` and deletes the old code.
+- The 0.x code (`iwpc-window`, `topic`, `react-hooks`) is gone; `src/index.ts`
+  is the v1 surface. Every code sample in the READMEs is a file in
+  `packages/iwpc/examples/`, type-checked and compared with the README by a test.

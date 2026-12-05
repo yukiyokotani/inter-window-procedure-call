@@ -1,21 +1,25 @@
 import { mount } from '@/mount';
 import { CounterParentBody } from '@/components/counter-parent';
-import SNIPPET from '@/snippets/counter-broadcast.snippet.txt?highlight';
+import CONTRACT from '@/snippets/counter/contract.ts?highlight';
+import SNIPPET from '@/snippets/counter/parent.broadcast.tsx?highlight';
 
 function Page() {
   return (
     <CounterParentBody
-      transport='broadcastChannel'
-      transportLabel='BroadcastChannel'
+      noopener
+      session='BroadcastChannel'
+      contract={CONTRACT}
       snippet={SNIPPET}
       intro={
         <>
           Same counter demo. The child opens with{' '}
-          <code className='font-mono'>noopener</code> and runs on its{' '}
+          <code className='font-mono'>noopener</code>, so it has no reference to
+          this window and runs in its own browsing context group (usually its
+          own event loop). Each connection gets its own{' '}
           <strong className='font-semibold text-foreground'>
-            own event loop
-          </strong>{' '}
-          — a busy parent never freezes the child, and vice versa.
+            BroadcastChannel session
+          </strong>
+          , same-origin only.
         </>
       }
     />

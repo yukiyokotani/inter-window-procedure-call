@@ -1,16 +1,19 @@
-import { type IwpcOptions, useIwpcReady, useIwpcWindow } from '@silurus/iwpc';
+import { IwpcAbortError, type Peer } from '@silurus/iwpc';
+import { useIwpc, usePeerState } from '@silurus/iwpc/react';
 import {
   AlertTriangle,
+  Ban,
   Check,
   ExternalLink,
   Palette,
   TypeOutline,
   X
 } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
 import type { Highlighted } from '@/lib/highlight';
+import { Button } from '@/components/ui/button';
 import {
   Card,
   CardContent,
@@ -18,140 +21,160 @@ import {
   CardHeader,
   CardTitle
 } from '@/components/ui/card';
-import { WindowFrame } from '@/components/window-frame';
-import { PROCEDURES } from '@/lib/procedures';
-import { readinessToStatus } from '@/lib/readiness';
-
-type Transport = NonNullable<IwpcOptions['transport']>;
+import { WindowFrame, type Session } from '@/components/window-frame';
+import { dialogApi } from '@/snippets/dialog/contract';
 
 type Result =
   | { kind: 'color'; value: string | null }
   | { kind: 'confirm'; value: boolean }
   | { kind: 'text'; value: string | null }
+  | { kind: 'aborted' }
   | { kind: 'error'; value: string };
 
-const OPEN_OPTS = { width: 520, height: 540, top: 80, left: 720 } as const;
+type Kind = 'color' | 'confirm' | 'text';
+type Dialog = Peer<typeof dialogApi>;
+
 // Generous timeout so the user has time to interact with the popup.
 const DIALOG_TIMEOUT_MS = 5 * 60 * 1000;
 
 type Props = {
-  transport: Transport;
+  /** `noopener`: the popup runs over a BroadcastChannel session. */
+  noopener: boolean;
   childRoute: string;
-  /** Shown in the WindowFrame badge. */
-  transportLabel: 'postMessage' | 'BroadcastChannel';
+  session: Session;
   /** Single-paragraph description shown above the action buttons. */
   intro: React.ReactNode;
+  contractSnippet: Highlighted;
   parentSnippet: Highlighted;
   childSnippet: Highlighted;
 };
 
 export function ReturnValueParentBody({
-  transport,
+  noopener,
   childRoute,
-  transportLabel,
+  session,
   intro,
+  contractSnippet,
   parentSnippet,
   childSnippet
 }: Props) {
-  const iwpcWindow = useIwpcWindow({ debug: true, transport });
-  const readiness = useIwpcReady(iwpcWindow);
-  const [busy, setBusy] = useState<null | 'color' | 'confirm' | 'text'>(null);
+  const iwpc = useIwpc();
+  const [busy, setBusy] = useState<null | Kind>(null);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [abort, setAbort] = useState<AbortController | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+  const state = usePeerState(dialog);
 
-  const runRemote = useCallback(
-    async <T,>(
-      kind: 'color' | 'confirm' | 'text',
-      procedureId: string,
-      args: unknown
-    ): Promise<T | undefined> => {
-      if (!iwpcWindow) return undefined;
-      setBusy(kind);
-      setResult(null);
-      try {
-        const child = await iwpcWindow.open(
-          `${childRoute}?kind=${kind}`,
-          OPEN_OPTS
-        );
-        if (!child) {
-          setResult({ kind: 'error', value: 'Failed to open child window.' });
-          return undefined;
-        }
-        const value = await child.invoke<unknown, T>(procedureId, args, {
-          timeout: DIALOG_TIMEOUT_MS
-        });
-        return value;
-      } catch (e) {
-        setResult({
-          kind: 'error',
-          value: e instanceof Error ? e.message : String(e)
-        });
-        return undefined;
-      } finally {
-        setBusy(null);
-      }
-    },
-    [iwpcWindow, childRoute]
-  );
+  /** Opens a popup for `kind` and awaits the answer to `ask(dialog, options)`. */
+  const run = async <T,>(
+    kind: Kind,
+    ask: (
+      dialog: Dialog,
+      options: { timeout: number; signal: AbortSignal }
+    ) => Promise<T>
+  ): Promise<T | undefined> => {
+    if (iwpc === null) return undefined;
+    const controller = new AbortController();
+    setBusy(kind);
+    setAbort(controller);
+    setResult(null);
+    let opened: Dialog | undefined;
+    try {
+      opened = await iwpc.open(`${childRoute}?kind=${kind}`, {
+        remote: dialogApi,
+        noopener,
+        width: 520,
+        height: 540,
+        features: 'top=80,left=720',
+        signal: controller.signal
+      });
+      setDialog(opened);
+      return await ask(opened, {
+        timeout: DIALOG_TIMEOUT_MS,
+        signal: controller.signal
+      });
+    } catch (e) {
+      setResult(
+        e instanceof IwpcAbortError
+          ? { kind: 'aborted' }
+          : { kind: 'error', value: e instanceof Error ? e.message : String(e) }
+      );
+      return undefined;
+    } finally {
+      // The answer is in (or the call failed): this popup is done.
+      opened?.close();
+      setBusy(null);
+      setAbort(null);
+    }
+  };
 
   return (
     <WindowFrame
       title='Async return values'
       role='Parent'
-      transport={transportLabel}
-      windowId={iwpcWindow?.windowId}
-      status={readinessToStatus(readiness)}
+      session={session}
+      status={state ?? 'idle'}
     >
       <Card className='bg-card/60 backdrop-blur-sm'>
         <CardHeader>
           <CardTitle>The return-value pattern</CardTitle>
           <CardDescription>{intro}</CardDescription>
         </CardHeader>
-        <CardContent className='grid grid-cols-1 gap-3 md:grid-cols-3'>
-          <RemoteAction
-            label='Pick a color'
-            icon={<Palette className='size-4' />}
-            tone='violet'
-            disabled={!iwpcWindow || busy !== null}
-            busy={busy === 'color'}
-            onClick={async () => {
-              const value = await runRemote<string | null>(
-                'color',
-                PROCEDURES.PICK_COLOR,
-                undefined
-              );
-              if (value !== undefined) setResult({ kind: 'color', value });
-            }}
-          />
-          <RemoteAction
-            label='Confirm an action'
-            icon={<AlertTriangle className='size-4' />}
-            tone='amber'
-            disabled={!iwpcWindow || busy !== null}
-            busy={busy === 'confirm'}
-            onClick={async () => {
-              const value = await runRemote<boolean>(
-                'confirm',
-                PROCEDURES.CONFIRM_ACTION,
-                { message: 'Delete every file in /tmp?' }
-              );
-              if (value !== undefined) setResult({ kind: 'confirm', value });
-            }}
-          />
-          <RemoteAction
-            label='Enter your name'
-            icon={<TypeOutline className='size-4' />}
-            tone='sky'
-            disabled={!iwpcWindow || busy !== null}
-            busy={busy === 'text'}
-            onClick={async () => {
-              const value = await runRemote<string | null>(
-                'text',
-                PROCEDURES.ENTER_TEXT,
-                { prompt: 'What should we call you?' }
-              );
-              if (value !== undefined) setResult({ kind: 'text', value });
-            }}
-          />
+        <CardContent className='flex flex-col gap-4'>
+          <div className='grid grid-cols-1 gap-3 md:grid-cols-3'>
+            <RemoteAction
+              label='Pick a color'
+              icon={<Palette className='size-4' />}
+              tone='violet'
+              disabled={iwpc === null || busy !== null}
+              busy={busy === 'color'}
+              onClick={async () => {
+                const value = await run('color', (d, o) => d.call.pickColor(o));
+                if (value !== undefined) setResult({ kind: 'color', value });
+              }}
+            />
+            <RemoteAction
+              label='Confirm an action'
+              icon={<AlertTriangle className='size-4' />}
+              tone='amber'
+              disabled={iwpc === null || busy !== null}
+              busy={busy === 'confirm'}
+              onClick={async () => {
+                const value = await run('confirm', (d, o) =>
+                  d.call.confirm({ message: 'Delete every file in /tmp?' }, o)
+                );
+                if (value !== undefined) setResult({ kind: 'confirm', value });
+              }}
+            />
+            <RemoteAction
+              label='Enter your name'
+              icon={<TypeOutline className='size-4' />}
+              tone='sky'
+              disabled={iwpc === null || busy !== null}
+              busy={busy === 'text'}
+              onClick={async () => {
+                const value = await run('text', (d, o) =>
+                  d.call.enterText({ prompt: 'What should we call you?' }, o)
+                );
+                if (value !== undefined) setResult({ kind: 'text', value });
+              }}
+            />
+          </div>
+          <div className='flex items-center gap-3'>
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={() => abort?.abort()}
+              disabled={abort === null}
+            >
+              <Ban className='size-4' />
+              Abort the call
+            </Button>
+            <span className='text-xs text-muted-foreground'>
+              Aborting rejects the call here and tells the dialog&apos;s handler
+              (<code className='font-mono'>ctx.signal</code>).
+            </span>
+          </div>
         </CardContent>
       </Card>
 
@@ -176,6 +199,7 @@ export function ReturnValueParentBody({
           </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-col gap-3'>
+          <CodeBlock snippet={contractSnippet} filename='contract.ts' />
           <CodeBlock snippet={parentSnippet} filename='parent.tsx' />
           <CodeBlock snippet={childSnippet} filename='child.tsx' />
         </CardContent>
@@ -222,7 +246,7 @@ function RemoteAction({
         <ExternalLink className='size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5' />
       </div>
       <span className='font-mono text-[10px] uppercase tracking-widest text-muted-foreground'>
-        {busy ? 'awaiting…' : 'await invoke()'}
+        {busy ? 'awaiting…' : 'await call()'}
       </span>
     </button>
   );
@@ -234,6 +258,16 @@ function ResultDisplay({ result }: { result: Result | null }) {
       <p className='font-mono text-sm text-muted-foreground'>
         // no result yet
       </p>
+    );
+  }
+  if (result.kind === 'aborted') {
+    return (
+      <div className='flex items-center gap-3 rounded-lg border border-border bg-background/50 p-4'>
+        <Ban className='size-5 text-muted-foreground' />
+        <span className='font-mono text-sm text-muted-foreground'>
+          IwpcAbortError — the call was aborted
+        </span>
+      </div>
     );
   }
   if (result.kind === 'error') {
