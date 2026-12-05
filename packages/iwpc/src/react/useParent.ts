@@ -25,11 +25,13 @@ export interface ParentConnection<R extends ContractDefinition> {
  * has connected and stays the same object across reloads of either window;
  * `state` follows its connection state.
  *
- * `iwpc.parent()` is memoized per `iwpc`, so only the options of the first
- * call take effect, and `options` is read once, when `iwpc` becomes
- * available: write the object (and an inline `defineContract(...)`) in the
- * component body without memoising. A later change to `options` neither
- * reconnects nor re-renders. Safe under StrictMode.
+ * Write `options` (and an inline `defineContract(...)`) in the component
+ * body without memoising: `remote` is read when the connection is made and
+ * object identities never reconnect. `iwpc.parent()` is memoized per `iwpc`
+ * while it is connecting or connected, so changing options then has no
+ * effect; after a failed handshake a change of `origin`, `channel`, `timeout`,
+ * `handshakeTimeout` or the heartbeat numbers tries again. Safe under
+ * StrictMode.
  *
  * The connection ends when `iwpc` is disposed (when the component that
  * called `useIwpc` unmounts), not when this component does.
@@ -47,6 +49,13 @@ export function useParent<R extends ContractDefinition>(
   useEffect(() => {
     latestOptions.current = options;
   });
+  // The primitive options re-run the effect: once a handshake has failed,
+  // `parent()` connects anew, so a corrected `channel` or timeout is tried.
+  // `remote` (usually an inline object) and the `heartbeat` object are not
+  // dependencies: a changed identity must not reconnect.
+  const { origin, channel, timeout, handshakeTimeout } = options;
+  const heartbeatInterval = options.heartbeat?.interval;
+  const heartbeatTimeout = options.heartbeat?.timeout;
 
   useEffect(() => {
     if (iwpc === null) return;
@@ -76,7 +85,15 @@ export function useParent<R extends ContractDefinition>(
     return () => {
       active = false;
     };
-  }, [iwpc]);
+  }, [
+    iwpc,
+    origin,
+    channel,
+    timeout,
+    handshakeTimeout,
+    heartbeatInterval,
+    heartbeatTimeout
+  ]);
 
   // A result belongs to the `iwpc` that produced it.
   const current = result !== null && result.iwpc === iwpc ? result : null;
