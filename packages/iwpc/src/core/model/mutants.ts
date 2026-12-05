@@ -400,6 +400,21 @@ export const MUTANTS: readonly Mutant[] = [
     machine: childOnly(sharedIdSpace),
     smallBounds: SHARED_ID_SPACE,
     bounds: SHARED_ID_SPACE
+  },
+  {
+    name: 'MutantTimeoutNoCancel',
+    property: 'GiveUpReachesHandler',
+    machine: both(
+      filterEffects(
+        (event) => event.type === 'timer' && event.timer.kind === 'call',
+        (e) =>
+          e.type === 'send' &&
+          'method' in e.message &&
+          e.message.method === ReservedMethod.Cancel
+      )
+    ),
+    smallBounds: { ...CALLS, maxEpoch: 1 },
+    bounds: { ...CALLS, maxEpoch: 1 }
   }
 ];
 
@@ -407,6 +422,7 @@ export const MUTANTS: readonly Mutant[] = [
 export function mutantRun(mutant: Mutant, bounds: Bounds): ExploreOptions {
   const liveness =
     mutant.property === 'EventualSettle' ||
+    mutant.property === 'GiveUpReachesHandler' ||
     mutant.property === 'HandshakeConverges';
   return {
     bounds,

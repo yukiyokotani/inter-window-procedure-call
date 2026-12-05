@@ -84,7 +84,11 @@ export const INVARIANTS = [
   /** The code agrees with itself and with the model's abstractions (timers, effects vs state). */
   'Conformance'
 ] as const;
-export const LIVENESS = ['EventualSettle', 'HandshakeConverges'] as const;
+export const LIVENESS = [
+  'EventualSettle',
+  'HandshakeConverges',
+  'GiveUpReachesHandler'
+] as const;
 
 export type Property = (typeof INVARIANTS)[number] | (typeof LIVENESS)[number];
 
@@ -1167,6 +1171,32 @@ export function explore(options: ExploreOptions): Report {
     );
   }
 
+  /**
+   * For `GiveUpReachesHandler`, per call uid: [`~Q`, `GaveUp`]. `~Q`: a
+   * handler for the call runs unaborted, the child page is live and
+   * neither page is frozen. `GaveUp`: its caller settled it by timeout or
+   * abort.
+   */
+  function lingering(w: World): [number, number] {
+    let gaveUp = 0;
+    for (const c of [...w.calls[PARENT], ...w.calls[CHILD]]) {
+      if (c.st === 'settled' && (c.how === 'timeout' || c.how === 'abort'))
+        gaveUp |= 1 << (c.uid - 1);
+    }
+    if (!w.alive || w.frozen[PARENT] || w.frozen[CHILD]) return [0, gaveUp];
+    let running = 0;
+    for (const r of ROLES) {
+      const state = stateOf(w, r);
+      if (state.conn.status !== 'connected') continue;
+      for (const h of state.conn.session.handlers) {
+        if (h.aborted) continue;
+        const uid = w.handlers[r].find((x) => x.ref === h.ref)?.uid ?? 0;
+        if (uid > 0) running |= 1 << (uid - 1);
+      }
+    }
+    return [running, gaveUp];
+  }
+
   // --- search ------------------------------------------------------------
 
   const ids = new Map<string, number>();
@@ -1177,6 +1207,10 @@ export function explore(options: ExploreOptions): Report {
   const depthOf: number[] = [];
   const unconverged: boolean[] = [];
   const pendingBits: number[] = [];
+  /** Per world, bit `u - 1`: a handler for call `u` runs unaborted, both pages live and not frozen (`~Q`). */
+  const lingerBits: number[] = [];
+  /** Per world, bit `u - 1`: the caller gave up on call `u` (`GaveUp`). */
+  const gaveUpBits: number[] = [];
   const graph = new Graph();
   const violations = new Map<Property, Violation>();
   let complete = true;
@@ -1221,6 +1255,7 @@ export function explore(options: ExploreOptions): Report {
       if (c.st === 'pending') bits |= 1 << k;
     });
     pendingBits[id] = bits;
+    [lingerBits[id], gaveUpBits[id]] = lingering(w);
     const stutterIssues: Issue[] = [];
     const succ = successors(w, stutterIssues);
     for (const issue of stutterIssues) record(issue, id);
@@ -1266,6 +1301,30 @@ export function explore(options: ExploreOptions): Report {
           s,
           '(fair cycle or fair stuttering here)'
         );
+      }
+    }
+    if (checked.has('GiveUpReachesHandler') && bounds.maxFaults === 0) {
+      for (let u = 1; u <= maxUid; u++) {
+        const bit = (bits: number[], x: number): boolean =>
+          (((bits[x] ?? 0) >> (u - 1)) & 1) === 1;
+        const notQ = (x: number): boolean => bit(lingerBits, x);
+        const after = graph.reachableWithin(
+          (x) => bit(gaveUpBits, x) && notQ(x),
+          notQ
+        );
+        const inside = (x: number): boolean => after[x] === 1;
+        const s = graph.findFairCycle(GROUPS, inside, inside);
+        if (s >= 0) {
+          record(
+            [
+              'GiveUpReachesHandler',
+              `the handler of call ${u} runs unaborted forever after its caller gave up`
+            ],
+            s,
+            '(fair cycle or fair stuttering here)'
+          );
+          break;
+        }
       }
     }
     if (checked.has('EventualSettle')) {

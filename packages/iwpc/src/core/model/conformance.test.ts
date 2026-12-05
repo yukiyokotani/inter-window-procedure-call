@@ -37,25 +37,25 @@ const CONFIGS: readonly {
   {
     name: 'Iwpc.cfg',
     bounds: BASE,
-    tlc: { states: 103_336, depth: 28 },
+    tlc: { states: 120_390, depth: 28 },
     fast: false
   },
   {
     name: 'IwpcChildCalls.cfg',
     bounds: { ...BASE, parentCalls: 0, childCalls: 1 },
-    tlc: { states: 218_048, depth: 33 },
+    tlc: { states: 270_368, depth: 33 },
     fast: false
   },
   {
     name: 'IwpcCalls.cfg',
     bounds: { ...BASE, maxAttempts: 1, maxSends: 1, childCalls: 1 },
-    tlc: { states: 338_624, depth: 28 },
+    tlc: { states: 494_996, depth: 28 },
     fast: false
   },
   {
     name: 'IwpcHeartbeat.cfg',
     bounds: { ...BASE, maxSends: 1, heartbeat: true },
-    tlc: { states: 42_292, depth: 25 },
+    tlc: { states: 50_224, depth: 25 },
     fast: true
   },
   {
@@ -67,13 +67,13 @@ const CONFIGS: readonly {
       childCalls: 1,
       heartbeat: true
     },
-    tlc: { states: 154_527, depth: 29 },
+    tlc: { states: 193_267, depth: 29 },
     fast: false
   },
   {
     name: 'IwpcFaults.cfg',
     bounds: { ...BASE, maxFaults: 1 },
-    tlc: { states: 261_051, depth: 29 },
+    tlc: { states: 316_237, depth: 29 },
     fast: false
   },
   {
@@ -85,13 +85,13 @@ const CONFIGS: readonly {
       childCalls: 1,
       maxFaults: 1
     },
-    tlc: { states: 41_014, depth: 27 },
+    tlc: { states: 51_172, depth: 27 },
     fast: true
   },
   {
     name: 'IwpcParentReload.cfg',
     bounds: { ...BASE, maxEpoch: 1, maxParentEpoch: 2 },
-    tlc: { states: 32_720, depth: 27 },
+    tlc: { states: 38_120, depth: 27 },
     fast: true
   },
   {
@@ -103,7 +103,7 @@ const CONFIGS: readonly {
       maxSends: 1,
       heartbeat: true
     },
-    tlc: { states: 10_900, depth: 23 },
+    tlc: { states: 13_190, depth: 23 },
     fast: true
   },
   {
@@ -115,7 +115,7 @@ const CONFIGS: readonly {
       maxSends: 1,
       maxFreezes: 2
     },
-    tlc: { states: 55_434, depth: 24 },
+    tlc: { states: 67_688, depth: 24 },
     fast: false
   },
   {
@@ -129,13 +129,13 @@ const CONFIGS: readonly {
       childCalls: 1,
       maxFreezes: 2
     },
-    tlc: { states: 47_356, depth: 24 },
+    tlc: { states: 59_158, depth: 24 },
     fast: false
   },
   {
     name: 'IwpcPinned.cfg',
     bounds: { ...BASE, maxSends: 1, maxFreezes: 1, pin: true },
-    tlc: { states: 31_041, depth: 21 },
+    tlc: { states: 36_032, depth: 21 },
     fast: true
   }
 ];
@@ -230,11 +230,13 @@ describe('explorer on the spec configs', () => {
   test.runIf(LARGE)(
     'heartbeat timeout only when the peer is away = the model before spurious timeouts',
     () => {
-      // TLC's counts for IwpcHeartbeat / IwpcHeartbeatChild before commit
-      // "spec: let the heartbeat timeout fire spuriously while connected".
+      // TLC's counts for IwpcHeartbeat / IwpcHeartbeatChild with
+      // `HeartbeatTimeout(r)` guarded by `PeerAway(r)`, as it was before
+      // "spec: let the heartbeat timeout fire spuriously while connected"
+      // (recounted for R17).
       for (const [name, states] of [
-        ['IwpcHeartbeat.cfg', 33_677],
-        ['IwpcHeartbeatChild.cfg', 41_454]
+        ['IwpcHeartbeat.cfg', 39_175],
+        ['IwpcHeartbeatChild.cfg', 49_448]
       ] as const) {
         const config = CONFIGS.find((c) => c.name === name);
         if (config === undefined) throw new Error(name);

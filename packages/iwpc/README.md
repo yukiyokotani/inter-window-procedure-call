@@ -314,6 +314,7 @@ export async function search(peer: Peer<typeof api>, query: string) {
 ```
 
 - Aborting a call rejects it locally with `IwpcAbortError` **and** sends `$/cancel`, so the remote handler's `ctx.signal` fires and it can stop its work. (In 0.x, abort only abandoned the local promise.) The handler is answered at once (`-32001`, which the caller ignores); whatever it does later is dropped.
+- A call that times out does the same: it rejects with `IwpcTimeoutError` and sends `$/cancel`, so a handler the caller gave up on does not run on until the session ends.
 - `ctx.signal` also aborts when the session ends (the caller reloaded or closed), so handlers can release resources. For a notification handler it aborts only when the session ends.
 - Every call ends: through its response, its `timeout`, its `signal`, or the end of the session, whichever comes first. A peer that vanishes without a trace costs you at most the call's timeout. Turn on a heartbeat (`heartbeat: { interval, timeout }` on a connection) to notice a dead link sooner.
 - A handler's `ctx.peer` is the connection the call arrived on, so a window that serves several peers can tell them apart (compare it with the `Peer`s you hold).
