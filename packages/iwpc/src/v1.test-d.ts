@@ -141,3 +141,6 @@ createIwpc(window, {
     reset: () => {}
   })
 });
+
+// `CallerPeer` (declared in `contract`) states the peer's states itself.
+assertType<Equal<HandlerContext['peer']['state'], PeerStatus>>();
