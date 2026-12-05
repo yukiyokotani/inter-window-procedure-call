@@ -152,9 +152,10 @@ nothing about JSON-RPC. Built in:
 
 - `messagePortTransport(port)` — default. One dedicated `MessageChannel` per
   connection; nobody else can observe the traffic; works cross-origin.
-- `broadcastChannelTransport(name)` — one `BroadcastChannel` per connection,
-  named `<channelName>:<connectionId>`. Same-origin only. Used when the child
-  is opened with `noopener` and no window reference exists.
+- `broadcastChannelTransport(name)` — one `BroadcastChannel` per **session**
+  (per accepted `$/connect`, rule R1), named
+  `<channelName>:<connectionId>:<$/connect id>`. Same-origin only. Used when
+  the child is opened with `noopener` and no window reference exists.
 - `createMemoryTransportPair()` — for tests; delivery is asynchronous
   (microtask) and ordered, and can be made to drop or delay messages.
 
@@ -174,8 +175,44 @@ All later traffic uses the port.
 
 **Broadcast handshake (`noopener`).** The parent generates a connection id and
 adds it to the child URL as the `__iwpc` query parameter. Both sides open the
-per-connection `BroadcastChannel`; the child sends `$/connect` on it and the
-same channel carries the session.
+handshake channel `<channelName>:<connectionId>`, which carries only
+`$/connect` and its result. Each accepted `$/connect` gets its own session
+channel (R1).
+
+**Protocol rules established by the model.** `packages/iwpc/spec/` is
+authoritative; its README gives the counterexample behind each rule.
+
+- **R1** A new session transport per accepted `$/connect` (a new
+  `MessageChannel`, or a new `BroadcastChannel` named with the `$/connect` id).
+  A channel shared across reloads delivers the old page's traffic into the new
+  session.
+- **R2** `step` acts on a session message only if it came from the current
+  transport and the peer is `connected`; everything else is dropped. Events
+  carry their transport.
+- **R3** The child retries `$/connect` with the same id (`<epoch>:<attempt>`)
+  until a result arrives or its handshake timer fires. The parent ignores a
+  `$/connect` whose id is the one it accepted last.
+- **R4** The parent has a handshake timeout too; `open()` / `attach()` reject
+  with `IwpcHandshakeError`.
+- **R5** A call made while not `connected` rejects at once
+  (`IwpcConnectionLostError`, or `IwpcDisposedError` when closed). Nothing is
+  queued.
+- **R6** A callee sends exactly one response per request, when the handler
+  settles (`-32001` if it was cancelled). `$/cancel` itself sends nothing; a
+  handler aborted because its session ended sends nothing.
+- **R7** Healing: the child keeps listening on the handshake path while
+  connected. A `$/connect` result that is not for its current attempt means
+  the parent moved to another transport; the child ends its session and starts
+  a new attempt with a new id.
+- **R8** Every accepted `$/connect` ends the previous session: pending calls
+  reject with `IwpcConnectionLostError`, handlers are aborted, the previous
+  transport is closed before the new one opens.
+- **R9** `$/bye` from the child puts the parent in `reconnecting`; `$/bye` from
+  the parent closes the child.
+- **R10** Reconnect is child-initiated. A child that loses its transport goes
+  to `reconnecting` and starts a new attempt; a parent in `reconnecting` waits.
+- **R11** A handler's signal aborts at most once; `$/cancel` for an unknown,
+  finished or already-aborted id is a no-op.
 
 **Reload.** A reloaded child has a new `epoch` and sends `$/connect` again.
 The parent keeps the same `Peer` object, rejects every pending outbound call
