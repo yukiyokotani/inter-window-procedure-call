@@ -5,8 +5,8 @@ import { defineContract, implement } from '../contract';
 import type { ContractDefinition, Implementation } from '../contract';
 import { createIwpc } from '../iwpc';
 import { flush } from '../test-helpers/scripted';
-import { createMemoryTransportPair } from '../transport';
 import { connectRequest, scripted } from '../test-helpers/scripted';
+import { createMemoryTransportPair } from '../transport';
 
 const api = defineContract({
   add: {
