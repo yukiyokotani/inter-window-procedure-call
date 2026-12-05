@@ -4,7 +4,6 @@ import { AlertTriangle, Ban, Check, Send, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
-import type { Highlighted } from '@/lib/highlight';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -15,6 +14,7 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { WindowFrame, type Session } from '@/components/window-frame';
+import type { Highlighted } from '@/lib/highlight';
 import { dialogApi, parentApi } from '@/snippets/dialog/contract';
 
 type Kind = 'color' | 'confirm' | 'text';
