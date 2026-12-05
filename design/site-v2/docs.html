@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title data-en="Cancellation and timeouts · iwpc" data-ja="キャンセルとタイムアウト · iwpc">Cancellation and timeouts · iwpc</title>
+    <meta name="description" content="How iwpc calls end: abort that reaches the remote handler, timeouts, and the heartbeat." />
+    <meta property="og:title" content="Cancellation and timeouts · iwpc" />
+    <meta property="og:description" content="Type-safe RPC between browser windows. Every reachable state of the protocol was model-checked." />
+    <meta property="og:image" content="og.png" />
+    <meta name="theme-color" content="#f4f5f6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#090a0d" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <script>
+      (function () {
+        var d = document.documentElement, l = null, t = null;
+        try { l = localStorage.getItem('iwpc-lang'); t = localStorage.getItem('iwpc-theme'); } catch (e) {}
+        if (location.hash === '#ja' || location.hash === '#en') l = location.hash.slice(1);
+        if (l === 'ja' || l === 'en') d.lang = l;
+        if (t === 'dark' || t === 'light') d.setAttribute('data-theme', t);
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Geist+Mono:wght@100..900&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="assets/site.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main"><span lang="en">Skip to content</span><span lang="ja">本文へ移動</span></a>
+
+    <header class="nav">
+      <div class="wrap">
+        <a class="brand" href="index.html" aria-label="iwpc home">
+          <svg viewBox="0 0 26 12" aria-hidden="true"><rect x="0" y="2" width="8" height="8" fill="currentColor" /><rect x="10" y="5" width="2" height="2" fill="var(--accent)" /><rect x="14" y="5" width="2" height="2" fill="var(--accent)" /><rect x="18" y="2" width="8" height="8" fill="currentColor" /></svg>
+          iwpc <span class="v">1.0</span>
+        </a>
+        <nav class="nav-links" id="nav-links" aria-label="Site">
+          <a href="docs.html" aria-current="page"><span lang="en">Docs</span><span lang="ja">ドキュメント</span></a>
+          <a href="demo.html"><span lang="en">Demos</span><span lang="ja">デモ</span></a>
+          <a href="index.html#verification"><span lang="en">Verification</span><span lang="ja">検証</span></a>
+        </nav>
+        <div class="nav-tools">
+          <a class="gh" href="https://github.com/yukiyokotani/inter-window-procedure-call">GitHub</a>
+          <div class="seg seg--lang" role="group" aria-label="Language">
+            <button type="button" data-set-lang="en" lang="en" aria-pressed="true">EN</button>
+            <button type="button" data-set-lang="ja" lang="ja" aria-pressed="false">日本語</button>
+          </div>
+          <button type="button" class="icon-btn" data-theme-toggle aria-label="Switch between light and dark">
+            <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M9 2.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor" /></svg>
+          </button>
+          <button type="button" class="icon-btn menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="nav-links">
+            <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="5.25" width="14" height="1.5" fill="currentColor" /><rect x="2" y="11.25" width="14" height="1.5" fill="currentColor" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="wrap docs">
+      <div>
+        <button type="button" class="side-toggle" aria-expanded="false" aria-controls="side"><span><span lang="en">Documentation menu</span><span lang="ja">ドキュメントの目次</span></span><span class="chev" aria-hidden="true"></span></button>
+        <nav class="side" id="side" aria-label="Documentation">
+          <h2 class="label"><span lang="en">Start</span><span lang="ja">はじめる</span></h2>
+          <ul>
+            <li><a href="docs.html"><span lang="en">Getting started</span><span lang="ja">はじめに</span></a></li>
+            <li><a href="docs.html"><span lang="en">Contracts and validation</span><span lang="ja">コントラクトと検証</span></a></li>
+            <li><a href="docs.html"><span lang="en">Connection modes</span><span lang="ja">接続モード</span></a></li>
+          </ul>
+          <h2 class="label"><span lang="en">Behaviour</span><span lang="ja">ふるまい</span></h2>
+          <ul>
+            <li><a href="docs.html"><span lang="en">Errors</span><span lang="ja">エラー</span></a></li>
+            <li><a href="docs.html" aria-current="page"><span lang="en">Cancellation and timeouts</span><span lang="ja">キャンセルとタイムアウト</span></a></li>
+            <li><a href="docs.html"><span lang="en">Reload and reconnect</span><span lang="ja">リロードと再接続</span></a></li>
+          </ul>
+          <h2 class="label"><span lang="en">More</span><span lang="ja">その他</span></h2>
+          <ul>
+            <li><a href="docs.html"><span lang="en">The bus</span><span lang="ja">バス</span></a></li>
+            <li><a href="docs.html">React</a></li>
+            <li><a href="docs.html"><span lang="en">Testing</span><span lang="ja">テスト</span></a></li>
+            <li><a href="docs.html"><span lang="en">Security</span><span lang="ja">セキュリティ</span></a></li>
+          </ul>
+          <h2 class="label"><span lang="en">Reference</span><span lang="ja">リファレンス</span></h2>
+          <ul>
+            <li><a href="docs.html"><span lang="en">API reference</span><span lang="ja">API リファレンス</span></a></li>
+            <li><a href="docs.html"><span lang="en">How it is verified</span><span lang="ja">検証のしくみ</span></a></li>
+            <li><a href="docs.html"><span lang="en">Migrating from 0.x</span><span lang="ja">0.x からの移行</span></a></li>
+            <li><a href="docs.html"><span lang="en">Changelog</span><span lang="ja">変更履歴</span></a></li>
+          </ul>
+        </nav>
+      </div>
+
+      <main id="main" class="article">
+        <p class="label crumbs"><span><span lang="en">Docs</span><span lang="ja">ドキュメント</span></span><span class="sep" aria-hidden="true">/</span><span><span lang="en">Behaviour</span><span lang="ja">ふるまい</span></span></p>
+        <h1><span lang="en">Cancellation and timeouts</span><span lang="ja"><span class="nb">キャンセルと</span><span class="nb">タイムアウト</span></span></h1>
+        <p class="lede" lang="en">Every call ends. It ends through its response, its timeout, its signal or the end of the session, whichever comes first, and an abort reaches the handler running in the other window.</p>
+        <p class="lede" lang="ja">すべての呼び出しは必ず終わります。応答、タイムアウト、シグナル、セッションの終了のうち、いちばん早いもので決着し、中断は相手のウィンドウで動いているハンドラまで届きます。</p>
+
+        <div class="backed">
+          <span class="label"><span lang="en">Backed by the model</span><span lang="ja">モデルによる裏づけ</span></span>
+          <a href="index.html#verification"><span class="prop">EventualSettle</span></a>
+          <a href="index.html#verification"><span class="prop">SettleOnce</span></a>
+          <a href="index.html#verification"><span class="prop">CancelIsSafe</span></a>
+          <a href="index.html#verification"><span class="prop">AnswerOnce</span></a>
+        </div>
+
+        <div class="prose">
+          <h2 id="aborting"><span lang="en">Aborting a call</span><span lang="ja">呼び出しを中断する</span></h2>
+          <p lang="en">Pass an <code>AbortSignal</code> with the call. Aborting it rejects the promise locally with <code>IwpcAbortError</code> <strong>and</strong> sends <code>$/cancel</code>, so the remote handler's <code>ctx.signal</code> fires and it can stop its work.</p>
+          <p lang="ja">呼び出しに <code>AbortSignal</code> を渡します。abort すると、手元の Promise が <code>IwpcAbortError</code> で reject されると<strong>同時に</strong> <code>$/cancel</code> が送られ、相手側ハンドラの <code>ctx.signal</code> が発火して、処理を止められます。</p>
+
+          <div class="code">
+            <div class="code-head"><span class="file">cancellation.ts</span><button type="button" class="copy" data-copy><span lang="en">Copy</span><span lang="ja">コピー</span></button></div>
+            <pre tabindex="0" role="region" aria-label="cancellation.ts"><code data-hl="ts">import {
+  createIwpc,
+  defineContract,
+  implement,
+  type Peer
+} from '@silurus/iwpc';
+import * as v from 'valibot';
+
+const api = defineContract({
+  search: {
+    params: v.object({ query: v.string() }),
+    result: v.array(v.string())
+  }
+});
+
+// The callee: `ctx.signal` aborts when the caller cancels or the session ends.
+export const iwpc = createIwpc(window, {
+  serve: implement(api, {
+    search: async ({ query }, { signal }) =&gt; {
+      const response = await fetch(`/search?q=${query}`, { signal });
+      return (await response.json()) as string[];
+    }
+  }),
+  timeout: 10_000 // default for every call of this window (30 s if omitted)
+});
+
+// The caller: a timeout and a signal, per call.
+export async function search(peer: Peer&lt;typeof api&gt;, query: string) {
+  const controller = new AbortController();
+  const results = peer.call.search(
+    { query },
+    { timeout: 2_000, signal: controller.signal }
+  );
+  // controller.abort() rejects `results` with IwpcAbortError *and* fires the
+  // signal of the handler running in the other window.
+  return { results, cancel: () =&gt; controller.abort() };
+}</code></pre>
+          </div>
+
+          <figure class="seq">
+            <div class="seq-stage">
+              <div class="end"><b><span lang="en">Caller</span><span lang="ja">呼び出し側</span></b><span lang="en">aborts</span><span lang="ja">中断する</span></div>
+              <div class="seq-lanes">
+                <canvas id="seq" aria-hidden="true"></canvas>
+                <span style="top: 32%">search { query }</span>
+                <span style="top: 59%">$/cancel</span>
+                <span style="top: 86%" class="settle rev">-32001</span>
+              </div>
+              <div class="end"><b><span lang="en">Callee</span><span lang="ja">呼ばれる側</span></b><span lang="en">handler running</span><span lang="ja">ハンドラ実行中</span></div>
+            </div>
+            <figcaption lang="en"><span class="label">Fig. 1</span>The request goes out; the abort sends <code>$/cancel</code>; the callee answers once, with <code>-32001</code>, which the caller ignores because the promise has already rejected.</figcaption>
+            <figcaption lang="ja"><span class="label">Fig. 1</span>リクエストが出ていき、abort で <code>$/cancel</code> が送られます。呼ばれた側は <code>-32001</code> を 1 回だけ返しますが、Promise はすでに reject 済みなので、呼び出し側はこれを無視します。</figcaption>
+          </figure>
+
+          <div class="callout">
+            <span class="label"><span lang="en">Changed in v1</span><span lang="ja">v1 での変更</span></span>
+            <p lang="en">In 0.x an abort only abandoned the local promise, and the handler in the other window kept running.</p>
+            <p lang="ja">0.x では、abort しても手元の Promise を捨てるだけで、相手のウィンドウのハンドラは動き続けていました。</p>
+          </div>
+
+          <h2 id="handler"><span lang="en">In the handler</span><span lang="ja">ハンドラの側では</span></h2>
+          <p lang="en">A handler receives its validated params and a context. <code>ctx.signal</code> is a plain <code>AbortSignal</code>: hand it to <code>fetch</code>, or listen for <code>abort</code> and release what you hold.</p>
+          <p lang="ja">ハンドラは、検証済みの params とコンテキストを受け取ります。<code>ctx.signal</code> はふつうの <code>AbortSignal</code> です。<code>fetch</code> にそのまま渡すか、<code>abort</code> イベントを待ち受けて、確保しているものを解放してください。</p>
+          <ul>
+            <li lang="en">It aborts when the caller cancels, and also when the session ends because the caller reloaded or closed.</li>
+            <li lang="ja">呼び出し側がキャンセルしたときに加えて、呼び出し側のリロードやクローズでセッションが終わったときにも abort します。</li>
+            <li lang="en">For a notification handler it aborts only when the session ends.</li>
+            <li lang="ja">通知のハンドラでは、セッションが終わったときにだけ abort します。</li>
+            <li lang="en">A cancelled handler is answered at once with <code>-32001</code>; whatever it returns later is dropped.</li>
+            <li lang="ja">キャンセルされたハンドラには、すぐに <code>-32001</code> が返されます。そのあとでハンドラが何を返しても破棄されます。</li>
+            <li lang="en"><code>ctx.peer</code> is the connection the call arrived on, so a window that serves several peers can tell them apart.</li>
+            <li lang="ja"><code>ctx.peer</code> は、その呼び出しが届いた接続です。複数の Peer に応じるウィンドウでも、相手を区別できます。</li>
+          </ul>
+
+          <h2 id="timeouts"><span lang="en">Timeouts</span><span lang="ja">タイムアウト</span></h2>
+          <p lang="en">Every call has a timeout: 30 seconds unless you say otherwise. Set a default for the window with <code>timeout</code> on <code>createIwpc</code>, and override it per call. When it elapses before a response, the call rejects with <code>IwpcTimeoutError</code>, which carries the <code>method</code> and the <code>timeout</code>.</p>
+          <p lang="ja">どの呼び出しにもタイムアウトがあり、指定しなければ 30 秒です。ウィンドウ全体の既定値は <code>createIwpc</code> の <code>timeout</code> で、呼び出しごとの値は呼び出し時のオプションで指定します。応答より先に時間が切れると、呼び出しは <code>IwpcTimeoutError</code> で reject されます。このエラーは <code>method</code> と <code>timeout</code> を持ちます。</p>
+
+          <h2 id="ends"><span lang="en">How a call ends</span><span lang="ja">呼び出しの終わり方</span></h2>
+          <p lang="en">Calls are never queued, and none of them hangs. A peer that vanishes without a trace costs you at most the call's timeout.</p>
+          <p lang="ja">呼び出しはキューに積まれず、宙に浮いたままになることもありません。相手が何も言わずに消えた場合でも、待つのは長くてその呼び出しのタイムアウトまでです。</p>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="How a call ends">
+            <table style="min-width: 34rem">
+              <thead>
+                <tr><th scope="col"><span lang="en">Ends through</span><span lang="ja">終わり方</span></th><th scope="col"><span lang="en">The promise</span><span lang="ja">Promise</span></th><th scope="col"><span lang="en">Useful fields</span><span lang="ja">主なフィールド</span></th></tr>
+              </thead>
+              <tbody>
+                <tr><td><span lang="en">Its response</span><span lang="ja">応答</span></td><td><span lang="en">resolves with the validated result, or rejects with the class for the error</span><span lang="ja">検証済みの結果で resolve、またはエラーに応じたクラスで reject</span></td><td>&nbsp;</td></tr>
+                <tr><td><span lang="en">Its <code>timeout</code></span><span lang="ja"><code>timeout</code></span></td><td><code>IwpcTimeoutError</code></td><td><code>method</code>, <code>timeout</code></td></tr>
+                <tr><td><span lang="en">Its <code>signal</code></span><span lang="ja"><code>signal</code></span></td><td><code>IwpcAbortError</code><span lang="en">; the remote handler is told</span><span lang="ja">。相手側ハンドラにも伝わる</span></td><td><code>method</code>, <code>cause</code></td></tr>
+                <tr><td><span lang="en">The end of the session</span><span lang="ja">セッションの終了</span></td><td><code>IwpcConnectionLostError</code></td><td>&nbsp;</td></tr>
+                <tr><td><code>close()</code> / <code>dispose()</code></td><td><code>IwpcDisposedError</code></td><td>&nbsp;</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout callout--model">
+            <span class="label">EventualSettle</span>
+            <p lang="en">The model checks that every pending call eventually settles, including when the child page vanishes without saying goodbye. The mutant with no timer, <code>MutantNoTimeout</code>, fails that check.</p>
+            <p lang="ja">保留中の呼び出しがいつか必ず決着することを、子ページが何も言わずに消える場合も含めて、モデルで検査しています。タイマーを取り除いたミュータント <code>MutantNoTimeout</code> は、この検査に落ちます。</p>
+          </div>
+
+          <h2 id="heartbeat"><span lang="en">Noticing a dead link sooner</span><span lang="ja">切れた接続に早く気づく</span></h2>
+          <p lang="en">Browsers do not reliably report a <code>MessagePort</code> closing, and nobody is told when a <code>BroadcastChannel</code> peer goes away. Turn on a heartbeat with <code>heartbeat: { interval, timeout }</code> on a connection to learn that the other side is gone before your calls time out.</p>
+          <p lang="ja">ブラウザは <code>MessagePort</code> が閉じたことを確実には知らせてくれず、<code>BroadcastChannel</code> の相手がいなくなっても誰にも通知されません。接続のオプションに <code>heartbeat: { interval, timeout }</code> を指定してハートビートを有効にすると、呼び出しがタイムアウトするより前に、相手がいなくなったことを知ることができます。</p>
+        </div>
+
+        <nav class="pager" aria-label="Previous and next page">
+          <a href="docs.html"><span class="label"><span lang="en">Previous</span><span lang="ja">前へ</span></span><span class="t"><span lang="en">Errors</span><span lang="ja">エラー</span></span></a>
+          <a href="docs.html"><span class="label"><span lang="en">Next</span><span lang="ja">次へ</span></span><span class="t"><span lang="en">Reload and reconnect</span><span lang="ja">リロードと再接続</span></span></a>
+        </nav>
+        <p class="edit"><a class="link" href="https://github.com/yukiyokotani/inter-window-procedure-call"><span lang="en">Edit this page on GitHub</span><span lang="ja">このページを GitHub で編集</span></a></p>
+      </main>
+
+      <nav class="toc" aria-labelledby="toc-h">
+        <h2 class="label" id="toc-h"><span lang="en">On this page</span><span lang="ja">このページの内容</span></h2>
+        <ul>
+          <li><a href="#aborting"><span lang="en">Aborting a call</span><span lang="ja">呼び出しを中断する</span></a></li>
+          <li><a href="#handler"><span lang="en">In the handler</span><span lang="ja">ハンドラの側では</span></a></li>
+          <li><a href="#timeouts"><span lang="en">Timeouts</span><span lang="ja">タイムアウト</span></a></li>
+          <li><a href="#ends"><span lang="en">How a call ends</span><span lang="ja">呼び出しの終わり方</span></a></li>
+          <li><a href="#heartbeat"><span lang="en">Noticing a dead link sooner</span><span lang="ja">切れた接続に早く気づく</span></a></li>
+        </ul>
+      </nav>
+    </div>
+
+    <footer class="foot">
+      <div class="wrap">
+        <div class="about">
+          <a class="brand" href="index.html" aria-label="iwpc home">
+            <svg viewBox="0 0 26 12" aria-hidden="true"><rect x="0" y="2" width="8" height="8" fill="currentColor" /><rect x="10" y="5" width="2" height="2" fill="var(--accent)" /><rect x="14" y="5" width="2" height="2" fill="var(--accent)" /><rect x="18" y="2" width="8" height="8" fill="currentColor" /></svg>
+            iwpc
+          </a>
+          <p lang="en">Type-safe RPC between browser windows. MIT licence. v1 is a rewrite of 0.x; the migration guide lists every change.</p>
+          <p lang="ja">ブラウザのウィンドウ間の型安全な RPC。MIT ライセンス。v1 は 0.x からの書き直しで、移行ガイドにすべての変更点をまとめています。</p>
+        </div>
+        <nav aria-labelledby="f-docs">
+          <h2 class="label" id="f-docs"><span lang="en">Docs</span><span lang="ja">ドキュメント</span></h2>
+          <ul>
+            <li><a href="docs.html"><span lang="en">Getting started</span><span lang="ja">はじめに</span></a></li>
+            <li><a href="docs.html"><span lang="en">Cancellation</span><span lang="ja">キャンセル</span></a></li>
+            <li><a href="docs.html"><span lang="en">Migrating from 0.x</span><span lang="ja">0.x からの移行</span></a></li>
+          </ul>
+        </nav>
+        <nav aria-labelledby="f-proj">
+          <h2 class="label" id="f-proj"><span lang="en">Project</span><span lang="ja">プロジェクト</span></h2>
+          <ul>
+            <li><a href="https://github.com/yukiyokotani/inter-window-procedure-call">GitHub</a></li>
+            <li><a href="https://www.npmjs.com/package/@silurus/iwpc">npm</a></li>
+            <li><a href="docs.html"><span lang="en">Changelog</span><span lang="ja">変更履歴</span></a></li>
+          </ul>
+        </nav>
+        <nav aria-labelledby="f-proof">
+          <h2 class="label" id="f-proof"><span lang="en">Proof</span><span lang="ja">証明</span></h2>
+          <ul>
+            <li><a href="https://github.com/yukiyokotani/inter-window-procedure-call/tree/main/packages/iwpc/spec"><span lang="en">TLA+ model</span><span lang="ja">TLA+ モデル</span></a></li>
+            <li><a href="index.html#verification"><span lang="en">Properties</span><span lang="ja">性質</span></a></li>
+            <li><a href="docs.html"><span lang="en">Rules R1 to R11</span><span lang="ja">規則 R1〜R11</span></a></li>
+          </ul>
+        </nav>
+      </div>
+    </footer>
+
+    <script src="assets/field.js"></script>
+    <script src="assets/site.js"></script>
+    <script>
+      (function () {
+        var steps = [{ lane: 0 }, { lane: 1 }, { lane: 2, rev: true, accent: true }];
+        window.IwpcField.wire(document.getElementById('seq'), {
+          lanes: [0.32, 0.59, 0.86].map(function (y) { return { a: [0.06, y], b: [0.94, y] }; }),
+          script: steps
+        });
+      })();
+    </script>
+  </body>
+</html>

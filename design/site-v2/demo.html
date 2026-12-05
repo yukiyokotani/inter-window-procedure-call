@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title data-en="Async return values · iwpc demo" data-ja="非同期の戻り値 · iwpc デモ">Async return values · iwpc demo</title>
+    <meta name="description" content="A popup as a dialog the parent awaits, with cancellation." />
+    <meta property="og:title" content="Async return values · iwpc demo" />
+    <meta property="og:description" content="Type-safe RPC between browser windows. Every reachable state of the protocol was model-checked." />
+    <meta property="og:image" content="og.png" />
+    <meta name="theme-color" content="#f4f5f6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#090a0d" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <script>
+      (function () {
+        var d = document.documentElement, l = null, t = null;
+        try { l = localStorage.getItem('iwpc-lang'); t = localStorage.getItem('iwpc-theme'); } catch (e) {}
+        if (location.hash === '#ja' || location.hash === '#en') l = location.hash.slice(1);
+        if (l === 'ja' || l === 'en') d.lang = l;
+        if (t === 'dark' || t === 'light') d.setAttribute('data-theme', t);
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Geist+Mono:wght@100..900&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="assets/site.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main"><span lang="en">Skip to content</span><span lang="ja">本文へ移動</span></a>
+
+    <header class="nav">
+      <div class="wrap">
+        <a class="brand" href="index.html" aria-label="iwpc home">
+          <svg viewBox="0 0 26 12" aria-hidden="true"><rect x="0" y="2" width="8" height="8" fill="currentColor" /><rect x="10" y="5" width="2" height="2" fill="var(--accent)" /><rect x="14" y="5" width="2" height="2" fill="var(--accent)" /><rect x="18" y="2" width="8" height="8" fill="currentColor" /></svg>
+          iwpc <span class="v">1.0</span>
+        </a>
+        <nav class="nav-links" id="nav-links" aria-label="Site">
+          <a href="docs.html"><span lang="en">Docs</span><span lang="ja">ドキュメント</span></a>
+          <a href="demo.html" aria-current="page"><span lang="en">Demos</span><span lang="ja">デモ</span></a>
+          <a href="index.html#verification"><span lang="en">Verification</span><span lang="ja">検証</span></a>
+        </nav>
+        <div class="nav-tools">
+          <a class="gh" href="https://github.com/yukiyokotani/inter-window-procedure-call">GitHub</a>
+          <div class="seg seg--lang" role="group" aria-label="Language">
+            <button type="button" data-set-lang="en" lang="en" aria-pressed="true">EN</button>
+            <button type="button" data-set-lang="ja" lang="ja" aria-pressed="false">日本語</button>
+          </div>
+          <button type="button" class="icon-btn" data-theme-toggle aria-label="Switch between light and dark">
+            <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M9 2.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor" /></svg>
+          </button>
+          <button type="button" class="icon-btn menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="nav-links">
+            <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="5.25" width="14" height="1.5" fill="currentColor" /><rect x="2" y="11.25" width="14" height="1.5" fill="currentColor" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <div class="wrap demo-head">
+        <p class="label crumbs"><span><span lang="en">Demos</span><span lang="ja">デモ</span></span><span class="sep" aria-hidden="true">/</span><span>02</span></p>
+        <div class="row">
+          <div>
+            <h1><span lang="en">Async return values</span><span lang="ja">非同期の戻り値</span></h1>
+            <p class="lede" lang="en">A popup as a dialog the parent awaits. The call stays pending for as long as the person takes to answer; abort it and the dialog goes away.</p>
+            <p class="lede" lang="ja">親が await するダイアログとしてのポップアップ。相手が答えるまで、呼び出しは保留のまま待ち続けます。中断すれば、ダイアログも閉じます。</p>
+          </div>
+          <div class="mode">
+            <span class="label"><span lang="en">Connection mode</span><span lang="ja">接続モード</span></span>
+            <div class="seg">
+              <a href="demo.html" aria-current="true"><span>window</span><span class="via">MessagePort</span></a>
+              <a href="demo.html"><span>noopener</span><span class="via">BroadcastChannel</span></a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="wrap">
+        <div class="stage">
+          <section class="win" aria-labelledby="w-parent">
+            <div class="win-bar"><b id="w-parent"><span lang="en">This window</span><span lang="ja">このウィンドウ</span></b><span class="url">parent</span><span class="state" id="peer-state" data-s="closed">no peer</span></div>
+            <div class="win-body">
+              <h2><span lang="en">Ask the dialog a question</span><span lang="ja">ダイアログに質問する</span></h2>
+              <p lang="en">Each button opens the dialog window and awaits one call from the contract below.</p>
+              <p lang="ja">どのボタンもダイアログのウィンドウを開き、下のコントラクトの呼び出しを 1 つ await します。</p>
+              <div class="actions">
+                <button type="button" class="btn btn--solid" id="ask">confirm()</button>
+                <button type="button" class="btn btn--line" disabled>pickColor()</button>
+                <button type="button" class="btn btn--line" disabled>enterText()</button>
+              </div>
+              <div class="actions">
+                <button type="button" class="btn btn--line" id="abort" disabled><span lang="en">Abort the call</span><span lang="ja">呼び出しを中断</span></button>
+              </div>
+              <div class="result">
+                <span class="label"><span lang="en">Result</span><span lang="ja">結果</span></span>
+                <output id="out" for="ask abort">&nbsp;</output>
+              </div>
+            </div>
+          </section>
+          <div class="stage-wire">
+            <canvas id="wire" aria-hidden="true"></canvas>
+            <span class="label" id="wire-label">MessagePort</span>
+          </div>
+          <section class="win" aria-labelledby="w-child">
+            <div class="win-bar"><b id="w-child"><span lang="en">Dialog window</span><span lang="ja">ダイアログのウィンドウ</span></b><span class="url">./child/</span></div>
+            <div class="win-body" id="child-body">
+              <p class="idle" id="idle"><span lang="en">Not open. On the real page this is a popup window.</span><span lang="ja">まだ開いていません。実際のページでは、ここがポップアップウィンドウになります。</span></p>
+              <div class="dialog" id="dialog" hidden>
+                <p>Delete every file in /tmp?</p>
+                <div class="actions">
+                  <button type="button" class="btn btn--line" id="no"><span lang="en">Cancel</span><span lang="ja">キャンセル</span></button>
+                  <button type="button" class="btn btn--solid" id="yes"><span lang="en">Confirm</span><span lang="ja">確認</span></button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <section class="log" aria-labelledby="log-h">
+          <div class="log-head"><h2 class="label" id="log-h"><span lang="en">Messages on the wire</span><span lang="ja">流れたメッセージ</span></h2><button type="button" class="copy" id="clear"><span lang="en">Clear</span><span lang="ja">消去</span></button></div>
+          <ol id="log" tabindex="0" aria-live="polite"></ol>
+        </section>
+        <p class="mock-note" lang="en">Design mockup: the messages above are simulated in this page. The real demo opens a popup and runs iwpc.</p>
+        <p class="mock-note" lang="ja">デザインモックアップ:上のメッセージはこのページ内でのシミュレーションです。実際のデモはポップアップを開き、iwpc を動かします。</p>
+      </div>
+
+      <section class="section" aria-labelledby="src-h">
+        <div class="wrap">
+          <header class="sec-head">
+            <p class="label"><span lang="en">Source</span><span lang="ja">ソース</span></p>
+            <h2 id="src-h"><span lang="en">The contract, and the parent that awaits it.</span><span lang="ja"><span class="nb">コントラクトと、</span><span class="nb">それを await する親。</span></span></h2>
+          </header>
+          <div class="demo-src">
+            <div class="code">
+              <div class="code-head"><span class="file">contract.ts</span><button type="button" class="copy" data-copy><span lang="en">Copy</span><span lang="ja">コピー</span></button></div>
+              <pre tabindex="0" role="region" aria-label="contract.ts"><code data-hl="ts">import { defineContract } from '@silurus/iwpc';
+import * as v from 'valibot';
+
+// The popup is a dialog the parent awaits. The parent offers nothing.
+export const parentApi = defineContract({});
+
+export const dialogApi = defineContract({
+  pickColor: { result: v.nullable(v.pipe(v.string(), v.hexColor())) },
+  confirm: {
+    params: v.object({ message: v.string() }),
+    result: v.boolean()
+  },
+  enterText: {
+    params: v.object({ prompt: v.string() }),
+    result: v.nullable(v.string())
+  }
+});</code></pre>
+            </div>
+            <div class="code">
+              <div class="code-head"><span class="file">parent.tsx</span><button type="button" class="copy" data-copy><span lang="en">Copy</span><span lang="ja">コピー</span></button></div>
+              <pre tabindex="0" role="region" aria-label="parent.tsx"><code data-hl="ts">const controller = new AbortController(); // call controller.abort() to cancel
+const dialog = await iwpc.open('./child/', {
+  remote: dialogApi,
+  width: 520,
+  height: 540
+});
+try {
+  // Typed from the contract; the child's handler can run for minutes.
+  const ok = await dialog.call.confirm(
+    { message: 'Delete every file in /tmp?' },
+    { timeout: 300_000, signal: controller.signal }
+  );
+  setAnswer(ok ? 'confirmed' : 'cancelled');
+} catch (error) {
+  // Aborting also tells the child's handler (`ctx.signal`).
+  setAnswer(error instanceof IwpcAbortError ? 'aborted' : String(error));
+} finally {
+  dialog.close();
+}</code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="wrap">
+        <div class="about">
+          <a class="brand" href="index.html" aria-label="iwpc home">
+            <svg viewBox="0 0 26 12" aria-hidden="true"><rect x="0" y="2" width="8" height="8" fill="currentColor" /><rect x="10" y="5" width="2" height="2" fill="var(--accent)" /><rect x="14" y="5" width="2" height="2" fill="var(--accent)" /><rect x="18" y="2" width="8" height="8" fill="currentColor" /></svg>
+            iwpc
+          </a>
+          <p lang="en">Type-safe RPC between browser windows. MIT licence. v1 is a rewrite of 0.x; the migration guide lists every change.</p>
+          <p lang="ja">ブラウザのウィンドウ間の型安全な RPC。MIT ライセンス。v1 は 0.x からの書き直しで、移行ガイドにすべての変更点をまとめています。</p>
+        </div>
+        <nav aria-labelledby="f-docs">
+          <h2 class="label" id="f-docs"><span lang="en">Docs</span><span lang="ja">ドキュメント</span></h2>
+          <ul>
+            <li><a href="docs.html"><span lang="en">Getting started</span><span lang="ja">はじめに</span></a></li>
+            <li><a href="docs.html"><span lang="en">Cancellation</span><span lang="ja">キャンセル</span></a></li>
+            <li><a href="docs.html"><span lang="en">Migrating from 0.x</span><span lang="ja">0.x からの移行</span></a></li>
+          </ul>
+        </nav>
+        <nav aria-labelledby="f-proj">
+          <h2 class="label" id="f-proj"><span lang="en">Project</span><span lang="ja">プロジェクト</span></h2>
+          <ul>
+            <li><a href="https://github.com/yukiyokotani/inter-window-procedure-call">GitHub</a></li>
+            <li><a href="https://www.npmjs.com/package/@silurus/iwpc">npm</a></li>
+            <li><a href="docs.html"><span lang="en">Changelog</span><span lang="ja">変更履歴</span></a></li>
+          </ul>
+        </nav>
+        <nav aria-labelledby="f-proof">
+          <h2 class="label" id="f-proof"><span lang="en">Proof</span><span lang="ja">証明</span></h2>
+          <ul>
+            <li><a href="https://github.com/yukiyokotani/inter-window-procedure-call/tree/main/packages/iwpc/spec"><span lang="en">TLA+ model</span><span lang="ja">TLA+ モデル</span></a></li>
+            <li><a href="index.html#verification"><span lang="en">Properties</span><span lang="ja">性質</span></a></li>
+            <li><a href="docs.html"><span lang="en">Rules R1 to R11</span><span lang="ja">規則 R1〜R11</span></a></li>
+          </ul>
+        </nav>
+      </div>
+    </footer>
+
+    <script src="assets/field.js"></script>
+    <script src="assets/site.js"></script>
+    <script>
+      // Mockup only: a scripted stand-in for the real demo, to show how the page behaves.
+      (function () {
+        var $ = function (id) { return document.getElementById(id); };
+        var canvas = $('wire');
+        var horizontal = function () { var r = canvas.getBoundingClientRect(); return r.height < 140; };
+        var lanes = function () {
+          return horizontal()
+            ? [{ a: [0.04, 0.34], b: [0.96, 0.34] }, { a: [0.04, 0.66], b: [0.96, 0.66] }]
+            : [{ a: [0.1, 0.4], b: [0.9, 0.4] }, { a: [0.1, 0.56], b: [0.9, 0.56] }];
+        };
+        var set = lanes();
+        var wire = window.IwpcField.wire(canvas, { lanes: set, script: [{ lane: 0 }, { lane: 1, rev: true, accent: true }], play: 'manual', travel: 700 });
+        window.addEventListener('resize', function () { lanes().forEach(function (l, i) { set[i].a = l.a; set[i].b = l.b; }); });
+
+        var t0 = performance.now();
+        var log = $('log');
+        var line = function (dir, msg, settle) {
+          var li = document.createElement('li');
+          if (settle) li.className = 'settle';
+          var s = ((performance.now() - t0) / 1000).toFixed(3);
+          [['t', s + ' s'], ['d', dir], ['m', msg]].forEach(function (p) {
+            var span = document.createElement('span');
+            span.className = p[0];
+            span.textContent = p[1];
+            li.appendChild(span);
+          });
+          log.appendChild(li);
+          log.scrollTop = log.scrollHeight;
+        };
+        var state = function (s) { $('peer-state').setAttribute('data-s', s); $('peer-state').textContent = s; };
+        var busy = false;
+        var pending = null;
+        var toParent = function (msg, settle) { line('child → parent', msg, settle); return wire.send({ lane: 1, rev: true, accent: settle }); };
+        var toChild = function (msg) { line('parent → child', msg); return wire.send({ lane: 0 }); };
+        var finish = function (answer) {
+          $('dialog').hidden = true;
+          $('idle').hidden = false;
+          $('abort').disabled = true;
+          $('out').textContent = answer;
+          toChild('$/bye').then(function () { state('closed'); $('ask').disabled = false; busy = false; });
+        };
+        $('ask').addEventListener('click', function () {
+          if (busy) return;
+          busy = true;
+          $('ask').disabled = true;
+          $('out').textContent = ' ';
+          state('connecting');
+          $('idle').hidden = true;
+          toParent('$/connect { protocol, epoch }')
+            .then(function () { return toChild('result + one end of a MessageChannel'); })
+            .then(function () { state('connected'); return toChild('confirm { message: "Delete every file in /tmp?" }'); })
+            .then(function () { $('dialog').hidden = false; $('abort').disabled = false; pending = true; });
+        });
+        var answer = function (ok) {
+          if (!pending) return;
+          pending = null;
+          toParent(String(ok), true).then(function () { finish(ok ? 'confirmed' : 'cancelled'); });
+        };
+        $('yes').addEventListener('click', function () { answer(true); });
+        $('no').addEventListener('click', function () { answer(false); });
+        $('abort').addEventListener('click', function () {
+          if (!pending) return;
+          pending = null;
+          $('out').textContent = 'aborted';
+          $('abort').disabled = true;
+          toChild('$/cancel')
+            .then(function () { $('dialog').hidden = true; return toParent('error -32001 (ignored: the call already rejected)'); })
+            .then(function () { finish('aborted'); });
+        });
+        $('clear').addEventListener('click', function () { log.textContent = ''; });
+      })();
+    </script>
+  </body>
+</html>

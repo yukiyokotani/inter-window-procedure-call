@@ -1,0 +1,594 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title data-en="iwpc: typed calls between windows" data-ja="iwpc: ウィンドウをまたぐ型安全な呼び出し">iwpc: typed calls between windows</title>
+    <meta name="description" content="Type-safe RPC between browser windows, tabs, popups and iframes. Contracts validated at runtime; a protocol model-checked in TLA+ before it was implemented." />
+    <meta property="og:title" content="iwpc: typed calls between windows" />
+    <meta property="og:description" content="Type-safe RPC between browser windows. Every reachable state of the protocol was model-checked." />
+    <meta property="og:image" content="og.png" />
+    <meta name="theme-color" content="#f4f5f6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#090a0d" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <script>
+      (function () {
+        var d = document.documentElement, l = null, t = null;
+        try { l = localStorage.getItem('iwpc-lang'); t = localStorage.getItem('iwpc-theme'); } catch (e) {}
+        if (location.hash === '#ja' || location.hash === '#en') l = location.hash.slice(1);
+        if (l === 'ja' || l === 'en') d.lang = l;
+        if (t === 'dark' || t === 'light') d.setAttribute('data-theme', t);
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Geist+Mono:wght@100..900&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="assets/site.css" />
+    <style>
+      .hero-plate { --plot-x0: 0.34; --plot-x1: 0.985; --plot-cy: 0.52; --plot-hh: 0.37; --depths: 29; }
+      .plate-axis i, .plate-axis b { left: calc((var(--plot-x0) + (var(--d) + 0.5) / var(--depths) * (var(--plot-x1) - var(--plot-x0))) * 100%); }
+      @media (max-width: 860px) { .hero-plate { --plot-x0: 0.04; --plot-x1: 0.96; --plot-cy: 0.47; --plot-hh: 0.43; } }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main"><span lang="en">Skip to content</span><span lang="ja">本文へ移動</span></a>
+
+    <header class="nav">
+      <div class="wrap">
+        <a class="brand" href="index.html" aria-label="iwpc home">
+          <svg viewBox="0 0 26 12" aria-hidden="true"><rect x="0" y="2" width="8" height="8" fill="currentColor" /><rect x="10" y="5" width="2" height="2" fill="var(--accent)" /><rect x="14" y="5" width="2" height="2" fill="var(--accent)" /><rect x="18" y="2" width="8" height="8" fill="currentColor" /></svg>
+          iwpc <span class="v">1.0</span>
+        </a>
+        <nav class="nav-links" id="nav-links" aria-label="Site">
+          <a href="docs.html"><span lang="en">Docs</span><span lang="ja">ドキュメント</span></a>
+          <a href="demo.html"><span lang="en">Demos</span><span lang="ja">デモ</span></a>
+          <a href="#verification"><span lang="en">Verification</span><span lang="ja">検証</span></a>
+        </nav>
+        <div class="nav-tools">
+          <a class="gh" href="https://github.com/yukiyokotani/inter-window-procedure-call">GitHub</a>
+          <div class="seg seg--lang" role="group" aria-label="Language">
+            <button type="button" data-set-lang="en" lang="en" aria-pressed="true">EN</button>
+            <button type="button" data-set-lang="ja" lang="ja" aria-pressed="false">日本語</button>
+          </div>
+          <button type="button" class="icon-btn" data-theme-toggle aria-label="Switch between light and dark">
+            <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M9 2.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor" /></svg>
+          </button>
+          <button type="button" class="icon-btn menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="nav-links">
+            <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="5.25" width="14" height="1.5" fill="currentColor" /><rect x="2" y="11.25" width="14" height="1.5" fill="currentColor" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- ============================================================ hero -->
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="wrap hero-in">
+          <div>
+            <p class="label"><span>@silurus/iwpc 1.0</span><span>Inter-Window Procedure Call</span></p>
+            <h1 id="hero-title">
+              <span lang="en">Typed calls between windows. <span class="proof">Every reachable state checked.</span></span>
+              <span lang="ja"><span class="nb">ウィンドウをまたぐ、</span><span class="nb">型安全な呼び出し。</span><span class="proof"><span class="nb">到達しうる状態は、</span><span class="nb">すべて検査済み。</span></span></span>
+            </h1>
+          </div>
+          <div class="hero-foot">
+            <p lang="en">RPC for popups, tabs, iframes and <code>noopener</code> windows. Write a contract once: both sides get typed calls, and every value that crosses the boundary is validated. The connection protocol was specified in TLA+ and model-checked before it was implemented.</p>
+            <p lang="ja">ポップアップ、タブ、iframe、<code>noopener</code> ウィンドウのための RPC。コントラクトを一度書けば、両側の呼び出しに型が付き、境界を越える値はすべて検証されます。接続プロトコルは TLA+ で仕様化し、実装より先にモデル検査しました。</p>
+            <div class="install">
+              <span class="prompt" aria-hidden="true">$</span><code id="cmd-hero">pnpm add @silurus/iwpc</code>
+              <button type="button" class="copy" data-copy="#cmd-hero"><span lang="en">Copy</span><span lang="ja">コピー</span></button>
+            </div>
+            <div class="hero-cta">
+              <a class="btn btn--solid" href="docs.html"><span lang="en">Get started</span><span lang="ja">はじめる</span><span class="go" aria-hidden="true"></span></a>
+              <a class="btn btn--line" href="#verification"><span lang="en">How it is verified</span><span lang="ja">検証のしくみ</span></a>
+            </div>
+          </div>
+        </div>
+        <div class="hero-plate" id="plate">
+          <canvas id="field" role="img" aria-label="A cloud of 134,844 grains, one per reachable state of the protocol model, spreading from a single initial state on the left to depth 28 on the right."></canvas>
+          <div class="plate-axis" aria-hidden="true">
+            <i style="--d:0"></i><b style="--d:0">0</b>
+            <i style="--d:5"></i><b style="--d:5">5</b>
+            <i style="--d:10"></i><b style="--d:10">10</b>
+            <i style="--d:15"></i><b style="--d:15">15</b>
+            <i style="--d:20"></i><b style="--d:20">20</b>
+            <i style="--d:25"></i><b style="--d:25">25</b>
+            <i style="--d:28"></i><b style="--d:28">28</b>
+          </div>
+        </div>
+      </section>
+      <div class="figcap">
+        <div class="wrap">
+          <p lang="en"><span class="label">Fig. 1 &nbsp;Every state the model can reach</span>The 134,844 reachable states of <code>Iwpc.cfg</code>, drawn from the explorer's output<span data-per-en></span>. Left to right is the number of steps from the initial state, 0 to 28.</p>
+          <p lang="ja"><span class="label">Fig. 1 &nbsp;モデルが到達しうる全状態</span><code>Iwpc.cfg</code> の到達可能な 134,844 状態を、探索器の出力からそのまま描いています<span data-per-ja></span>。左から右へ、初期状態からのステップ数 0〜28。</p>
+          <ul class="legend">
+            <li><span class="sw sw--conn"></span><span><span lang="en">both windows connected</span><span lang="ja">両ウィンドウが接続済み</span> <span class="n">2,064</span></span></li>
+            <li><span class="sw sw--way"></span><span><span lang="en">connecting or reconnecting</span><span lang="ja">接続中・再接続中</span> <span class="n">10,878</span></span></li>
+            <li><span class="sw sw--ended"></span><span><span lang="en">a side closed</span><span lang="ja">どちらかが終了</span> <span class="n">121,902</span></span></li>
+          </ul>
+          <p class="readout" id="readout" aria-live="off">
+            <span lang="en" data-idle>Point at the plate to read one depth.</span>
+            <span lang="ja" data-idle>図にポインタを重ねると、その深さの状態数を表示します。</span>
+          </p>
+        </div>
+      </div>
+
+      <!-- ============================================================ numbers -->
+      <section class="stats" aria-label="Verification in numbers">
+        <div class="wrap">
+          <div class="stat">
+            <span class="num">1,248,242</span>
+            <p lang="en">distinct states explored by TLC across the model's seven configurations. No property fails in any of them.</p>
+            <p lang="ja">モデルの 7 つの構成で TLC が探索した状態の総数。どの構成でも、性質はひとつも破れません。</p>
+          </div>
+          <div class="stat">
+            <span class="num">9<small>/</small>9</span>
+            <p lang="en">properties hold, and each has a mutant: a deliberately broken model the checker must catch.</p>
+            <p lang="ja">9 つの性質がすべて成立。各性質には、わざと壊したモデル(ミュータント)があり、検査器が必ず検出します。</p>
+          </div>
+          <div class="stat">
+            <span class="num">7<small>/</small>7</span>
+            <p lang="en">configurations where the real <code>step()</code> reaches exactly TLC's state count and depth.</p>
+            <p lang="ja">実装の <code>step()</code> が TLC と同じ状態数・同じ深さに到達した構成の数。</p>
+          </div>
+          <div class="stat">
+            <span class="num">11</span>
+            <p lang="en">protocol rules, R1 to R11, that the model added to the design before any code existed.</p>
+            <p lang="ja">コードを書く前に、モデルが設計に追加したプロトコル規則(R1〜R11)。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ api -->
+      <section class="section" id="api" aria-labelledby="api-title">
+        <div class="wrap">
+          <header class="sec-head">
+            <p class="label">API</p>
+            <h2 id="api-title"><span lang="en">A contract, a parent, a child. That is the whole shape.</span><span lang="ja"><span class="nb">コントラクト、親、子。</span><span class="nb">API はこれで全部です。</span></span></h2>
+            <p class="intro" lang="en"><code>window.postMessage</code> does not pair a request with its response, type its payload, or notice that a window reloaded. iwpc gives you <code>await child.call.greet()</code> with a result typed from the contract, timeouts, and cancellation that reaches the other window.</p>
+            <p class="intro" lang="ja"><code>window.postMessage</code> は、リクエストとレスポンスを対応づけず、ペイロードに型を付けず、相手のリロードにも気づきません。iwpc なら、コントラクトから型の付いた <code>await child.call.greet()</code> と、タイムアウト、相手のウィンドウまで届くキャンセルが手に入ります。</p>
+          </header>
+          <div class="triptych">
+            <div class="code code--contract">
+              <div class="code-head"><span class="file">contract.ts<span class="who"><span lang="en">both windows import it</span><span lang="ja">両方のウィンドウが import</span></span></span><button type="button" class="copy" data-copy><span lang="en">Copy</span><span lang="ja">コピー</span></button></div>
+              <pre tabindex="0" role="region" aria-label="contract.ts"><code data-hl="ts">import { defineContract } from '@silurus/iwpc';
+import * as v from 'valibot';
+
+// What the child offers the parent. Any Standard Schema library works.
+export const childApi = defineContract({
+  greet: {
+    params: v.object({ name: v.string() }),
+    result: v.string()
+  }
+});
+
+// What the parent offers the child. No `result`: a notification.
+export const parentApi = defineContract({
+  log: { params: v.object({ line: v.string() }) }
+});</code></pre>
+            </div>
+            <div class="code code--parent">
+              <div class="code-head"><span class="file">parent.ts<span class="who"><span lang="en">opens the child and calls it</span><span lang="ja">子を開いて呼び出す</span></span></span><button type="button" class="copy" data-copy><span lang="en">Copy</span><span lang="ja">コピー</span></button></div>
+              <pre tabindex="0" role="region" aria-label="parent.ts"><code data-hl="ts">import { createIwpc, implement } from '@silurus/iwpc';
+
+import { childApi, parentApi } from './contract';
+
+// One iwpc per window. `serve` is what this window offers to its peers.
+const iwpc = createIwpc(window, {
+  serve: implement(parentApi, {
+    log: ({ line }) =&gt; console.log(`child: ${line}`)
+  })
+});
+
+async function openChild(): Promise&lt;void&gt; {
+  // Call it from a click: open() calls window.open() for you.
+  const child = await iwpc.open('/child/', { remote: childApi });
+  const greeting = await child.call.greet({ name: 'Ada' }); // string
+  console.log(greeting);
+}
+
+document.querySelector('button')?.addEventListener('click', () =&gt; {
+  void openChild();
+});</code></pre>
+            </div>
+            <div class="wire" aria-hidden="true"><canvas id="wire-api"></canvas></div>
+            <div class="code code--child">
+              <div class="code-head"><span class="file">child.ts<span class="who"><span lang="en">serves, then finds its parent</span><span lang="ja">提供し、親に接続する</span></span></span><button type="button" class="copy" data-copy><span lang="en">Copy</span><span lang="ja">コピー</span></button></div>
+              <pre tabindex="0" role="region" aria-label="child.ts"><code data-hl="ts">import { createIwpc, implement } from '@silurus/iwpc';
+
+import { childApi, parentApi } from './contract';
+
+const iwpc = createIwpc(window, {
+  serve: implement(childApi, {
+    // `name` has been validated by the contract's schema.
+    greet: ({ name }) =&gt; `Hello, ${name}!`
+  })
+});
+
+// Finds the opener, the parent frame or the noopener channel by itself.
+const parent = await iwpc.parent({ remote: parentApi });
+parent.notify.log({ line: 'child is ready' });</code></pre>
+            </div>
+            <p class="wire-cap" id="wire-cap">
+              <span lang="en" data-idle>Between the two files: the handshake, one notification, one call and its answer.</span>
+              <span lang="ja" data-idle>2 つのファイルのあいだを流れるもの:ハンドシェイク、通知 1 件、呼び出し 1 件とその応答。</span>
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ guarantees -->
+      <section class="section" id="guarantees" aria-labelledby="g-title">
+        <div class="wrap">
+          <header class="sec-head">
+            <p class="label"><span lang="en">Guarantees</span><span lang="ja">保証すること</span></p>
+            <h2 id="g-title"><span lang="en">What holds when a window reloads, closes or races.</span><span lang="ja"><span class="nb">リロードしても、</span><span class="nb">閉じても、</span><span class="nb">競合しても、</span><span class="nb">成り立つこと。</span></span></h2>
+          </header>
+          <div class="grid6">
+            <article class="g">
+              <p class="label">contract</p>
+              <h3><span lang="en">Validated where it lands</span><span lang="ja">届いた側で検証する</span></h3>
+              <p lang="en">The receiving window validates <code>params</code> before the handler runs; the caller validates the <code>result</code>. Schemas come from zod, valibot, ArkType or any Standard Schema library, and the types are inferred from them.</p>
+              <p lang="ja">受け取った側のウィンドウが、ハンドラの実行前に <code>params</code> を検証し、呼び出し側が <code>result</code> を検証します。スキーマは zod、valibot、ArkType など Standard Schema 対応のライブラリで書き、型はそこから推論されます。</p>
+            </article>
+            <article class="g">
+              <p class="label">wire</p>
+              <h3><span lang="en">JSON-RPC 2.0 on the wire</span><span lang="ja">通信は JSON-RPC 2.0</span></h3>
+              <p lang="en">Requests, notifications and error objects follow JSON-RPC 2.0. Values travel by structured clone, so <code>Map</code>, <code>Set</code>, <code>Date</code> and typed arrays arrive as themselves.</p>
+              <p lang="ja">リクエスト、通知、エラーオブジェクトは JSON-RPC 2.0 に従います。値は structured clone で運ばれるので、<code>Map</code>、<code>Set</code>、<code>Date</code>、型付き配列はそのままの姿で届きます。</p>
+            </article>
+            <article class="g">
+              <p class="label">transport</p>
+              <h3><span lang="en">A private port by default</span><span lang="ja">既定は専用のポート</span></h3>
+              <p lang="en">Each connection gets a dedicated <code>MessagePort</code>. <code>noopener</code> windows use a <code>BroadcastChannel</code> per session, and any other pipe plugs in through the five-member <code>Transport</code> interface.</p>
+              <p lang="ja">接続ごとに専用の <code>MessagePort</code> を割り当てます。<code>noopener</code> のウィンドウはセッションごとの <code>BroadcastChannel</code> を使い、それ以外の経路も、メンバー 5 つの <code>Transport</code> インターフェースを実装すればつなげます。</p>
+            </article>
+            <article class="g">
+              <p class="label">cancel</p>
+              <h3><span lang="en">Abort reaches the handler</span><span lang="ja">中断はハンドラまで届く</span></h3>
+              <p lang="en">Aborting a call rejects it locally and sends <code>$/cancel</code>, so the remote handler's <code>ctx.signal</code> fires and it can stop its work.</p>
+              <p lang="ja">呼び出しを中断すると、手元の Promise が reject されると同時に <code>$/cancel</code> が送られます。相手側ハンドラの <code>ctx.signal</code> が発火し、処理を止められます。</p>
+            </article>
+            <article class="g">
+              <p class="label">reload</p>
+              <h3><span lang="en">The same Peer after a reload</span><span lang="ja">リロード後も同じ Peer</span></h3>
+              <p lang="en">When the other window reloads, pending calls reject with <code>IwpcConnectionLostError</code> and the peer goes <code>connected</code>, <code>reconnecting</code>, <code>connected</code>. You do not reopen anything.</p>
+              <p lang="ja">相手のウィンドウがリロードすると、保留中の呼び出しは <code>IwpcConnectionLostError</code> で reject され、Peer は <code>connected</code>、<code>reconnecting</code>、<code>connected</code> と遷移します。開き直す必要はありません。</p>
+            </article>
+            <article class="g">
+              <p class="label">settle</p>
+              <h3><span lang="en">Every call ends</span><span lang="ja">すべての呼び出しは終わる</span></h3>
+              <p lang="en">Through its response, its timeout, its signal or the end of the session, whichever comes first. Calls are never queued, and a window that vanishes costs you at most the timeout.</p>
+              <p lang="ja">応答、タイムアウト、シグナル、セッションの終了のうち、いちばん早いもので必ず決着します。呼び出しはキューに積まれず、相手が黙って消えても、待つのは長くてタイムアウトまでです。</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ verification -->
+      <section class="section" id="verification" aria-labelledby="v-title">
+        <div class="wrap">
+          <header class="sec-head">
+            <p class="label"><span lang="en">Verification</span><span lang="ja">検証</span></p>
+            <h2 id="v-title"><span lang="en">Specified in TLA+ first. Checked again on every pull request.</span><span lang="ja"><span class="nb">まず TLA+ で仕様化。</span><span class="nb">プルリクエストのたびに</span><span class="nb">再検査。</span></span></h2>
+            <p class="intro" lang="en">The handshake, reloads, and the life of every call and handler are a TLA+ model. TLC visits every state the model can reach. The implementation's core is a pure <code>step(state, event)</code> function, and a test explores it against the model, state for state.</p>
+            <p class="intro" lang="ja">ハンドシェイク、リロード、すべての呼び出しとハンドラのライフサイクルを TLA+ のモデルとして記述し、TLC がモデルの到達しうる状態をすべて訪れます。実装の中核は純粋関数 <code>step(state, event)</code> で、テストがこれをモデルと状態ひとつずつ突き合わせて探索します。</p>
+          </header>
+          <div class="sec-body">
+            <div class="full">
+              <div class="multiples" id="multiples">
+                <figure><canvas role="img" aria-label="State cloud of Iwpc.cfg"></canvas><figcaption><span class="cfg">Iwpc.cfg</span><span class="cnt">134,844</span><span class="dep"><span lang="en">depth 29</span><span lang="ja">深さ 29</span></span></figcaption></figure>
+                <figure><canvas role="img" aria-label="State cloud of IwpcChildCalls.cfg"></canvas><figcaption><span class="cfg">IwpcChildCalls.cfg</span><span class="cnt">271,533</span><span class="dep"><span lang="en">depth 33</span><span lang="ja">深さ 33</span></span></figcaption></figure>
+                <figure><canvas role="img" aria-label="State cloud of IwpcCalls.cfg"></canvas><figcaption><span class="cfg">IwpcCalls.cfg</span><span class="cnt">327,526</span><span class="dep"><span lang="en">depth 28</span><span lang="ja">深さ 28</span></span></figcaption></figure>
+                <figure><canvas role="img" aria-label="State cloud of IwpcHeartbeat.cfg"></canvas><figcaption><span class="cfg">IwpcHeartbeat.cfg</span><span class="cnt">39,195</span><span class="dep"><span lang="en">depth 25</span><span lang="ja">深さ 25</span></span></figcaption></figure>
+                <figure><canvas role="img" aria-label="State cloud of IwpcHeartbeatChild.cfg"></canvas><figcaption><span class="cfg">IwpcHeartbeat&#8203;Child.cfg</span><span class="cnt">143,597</span><span class="dep"><span lang="en">depth 29</span><span lang="ja">深さ 29</span></span></figcaption></figure>
+                <figure><canvas role="img" aria-label="State cloud of IwpcFaults.cfg"></canvas><figcaption><span class="cfg">IwpcFaults.cfg</span><span class="cnt">300,452</span><span class="dep"><span lang="en">depth 30</span><span lang="ja">深さ 30</span></span></figcaption></figure>
+                <figure><canvas role="img" aria-label="State cloud of IwpcFaultsChild.cfg"></canvas><figcaption><span class="cfg">IwpcFaults&#8203;Child.cfg</span><span class="cnt">31,095</span><span class="dep"><span lang="en">depth 27</span><span lang="ja">深さ 27</span></span></figcaption></figure>
+                <div class="fill" aria-hidden="true"></div>
+              </div>
+              <p class="fignote" lang="en"><span class="label">Fig. 2 &nbsp;Seven configurations, one scale</span>One grain stands for 40 states; depth runs left to right as in Fig. 1. Calls in both directions with the full handshake bounds exceed five million states, so the configurations split by concern: calls from each side, the heartbeat, and injected faults.</p>
+              <p class="fignote" lang="ja"><span class="label">Fig. 2 &nbsp;7 つの構成を同じ縮尺で</span>粒 1 つが 40 状態。深さは Fig. 1 と同じく左から右へ。双方向の呼び出しとハンドシェイクの上限をすべて組み合わせると 500 万状態を超えるため、構成は関心ごとに分けています(各側からの呼び出し、ハートビート、障害の注入)。</p>
+
+              <div class="props stack">
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col"><span lang="en">Property</span><span lang="ja">性質</span></th>
+                        <th scope="col"><span lang="en">Says</span><span lang="ja">内容</span></th>
+                        <th scope="col"><span lang="en">The mutant the checker catches</span><span lang="ja">検査器が検出するミュータント</span></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><span class="prop">SettleOnce</span></td>
+                        <td><span lang="en">Every call settles at most once.</span><span lang="ja">どの呼び出しも、決着するのは多くて 1 回。</span></td>
+                        <td><code>MutantNoPendingGuard</code><span lang="en">: a response settles a call that already timed out.</span><span lang="ja">:タイムアウト済みの呼び出しを、応答がもう一度決着させる。</span></td>
+                      </tr>
+                      <tr>
+                        <td><span class="prop">NoStaleDelivery</span></td>
+                        <td><span lang="en">A call settled by a response gets the answer to its own request.</span><span lang="ja">応答で決着する呼び出しは、自分のリクエストへの応答を受け取る。</span></td>
+                        <td><code>MutantSharedChannel</code> + <code>MutantNoEpochInIds</code><span lang="en">: page 1's answer settles page 2's call with the same id.</span><span lang="ja">:1 回目のページの応答が、同じ id を持つ 2 回目のページの呼び出しを決着させる。</span></td>
+                      </tr>
+                      <tr>
+                        <td><span class="prop">EventualSettle</span></td>
+                        <td><span lang="en">Every pending call eventually settles.</span><span lang="ja">保留中の呼び出しは、いつか必ず決着する。</span></td>
+                        <td><code>MutantNoTimeout</code><span lang="en">: no timer, and the child page vanishes.</span><span lang="ja">:タイマーがなく、子ページが消える。</span></td>
+                      </tr>
+                      <tr>
+                        <td><span class="prop">ClosedIsQuiet</span></td>
+                        <td><span lang="en">A closed peer has no pending call, running handler, transport or armed timer, and sends nothing.</span><span lang="ja">閉じた Peer には保留中の呼び出しも、実行中のハンドラも、トランスポートも、動いているタイマーもなく、何も送らない。</span></td>
+                        <td><code>MutantDisposeKeepsWork</code><span lang="en">: dispose leaves a call pending.</span><span lang="ja">:dispose しても呼び出しが保留のまま残る。</span></td>
+                      </tr>
+                      <tr>
+                        <td><span class="prop">SessionIsolation</span></td>
+                        <td><span lang="en">Every running handler and pending call belongs to the peer's current session.</span><span lang="ja">実行中のハンドラと保留中の呼び出しは、すべて現在のセッションに属する。</span></td>
+                        <td><code>MutantSharedChannel</code><span lang="en">: the reloaded child runs a request sent to the old page.</span><span lang="ja">:リロード後の子が、古いページ宛てのリクエストを実行する。</span></td>
+                      </tr>
+                      <tr>
+                        <td><span class="prop">SingleTransport</span></td>
+                        <td><span lang="en">The parent never holds two open transports for its child.</span><span lang="ja">親が 1 つの子に対して、開いたトランスポートを 2 つ持つことはない。</span></td>
+                        <td><code>MutantKeepOldLink</code><span lang="en">: a late <code>$/connect</code> opens a second port.</span><span lang="ja">:遅れて届いた <code>$/connect</code> が 2 つ目のポートを開く。</span></td>
+                      </tr>
+                      <tr>
+                        <td><span class="prop">HandshakeConverges</span></td>
+                        <td><span lang="en">Eventually both sides are connected on the same transport for good, or one side has closed, or the child page is gone.</span><span lang="ja">最終的に、両側が同じトランスポートで接続し続けるか、片側が閉じているか、子ページがなくなっている。</span></td>
+                        <td><code>MutantNoHeal</code><span lang="en">: the parent accepts page 1's late <code>$/connect</code> after page 2 connected; page 2 never learns.</span><span lang="ja">:2 回目のページの接続後に、親が 1 回目のページの遅れた <code>$/connect</code> を受理し、2 回目のページはそれに気づかない。</span></td>
+                      </tr>
+                      <tr>
+                        <td><span class="prop">CancelIsSafe</span></td>
+                        <td><span lang="en">A handler's signal aborts at most once, and an aborted call is never settled again.</span><span lang="ja">ハンドラのシグナルが abort するのは多くて 1 回。中断された呼び出しが再び決着することはない。</span></td>
+                        <td><code>MutantAbortTwice</code><span lang="en">: <code>$/cancel</code>, then dispose aborts the same handler again.</span><span lang="ja">:<code>$/cancel</code> のあと、dispose が同じハンドラをもう一度 abort する。</span></td>
+                      </tr>
+                      <tr>
+                        <td><span class="prop">AnswerOnce</span></td>
+                        <td><span lang="en">The callee sends at most one response per request.</span><span lang="ja">呼ばれた側が 1 つのリクエストに返す応答は、多くて 1 つ。</span></td>
+                        <td><code>MutantCancelReplies</code><span lang="en">: <code>-32001</code> on <code>$/cancel</code>, then the handler's result too.</span><span lang="ja">:<code>$/cancel</code> に <code>-32001</code> を返し、さらにハンドラの結果も返す。</span></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="limits">
+                <h3><span lang="en">What the model does not prove</span><span lang="ja"><span class="nb">モデルが</span><span class="nb">証明しないこと</span></span></h3>
+                <div class="col">
+                  <ul>
+                    <li lang="en">The browser. The model proves the state machine; real-browser handshake tests and the demos' Playwright suite cover the rest.</li>
+                    <li lang="ja">ブラウザそのもの。モデルが証明するのは状態機械です。残りは実ブラウザでのハンドシェイクテストと、デモの Playwright スイートが受け持ちます。</li>
+                    <li lang="en">Payloads, schema validation and the parser. They are tested, not modelled.</li>
+                    <li lang="ja">ペイロード、スキーマ検証、パーサ。これらはテストの対象で、モデル化はしていません。</li>
+                    <li lang="en">A parent page that reloads, more than one child per parent, and <code>bus()</code>.</li>
+                    <li lang="ja">親ページのリロード、1 つの親に複数の子、そして <code>bus()</code>。</li>
+                    <li lang="en">Sizes beyond the bounds: two page loads, two attempts, one or two calls, one fault. A pass covers these bounds, not every size.</li>
+                    <li lang="ja">上限を超える規模。ページのロード 2 回、試行 2 回、呼び出し 1〜2 件、障害 1 件まで。検査の合格が保証するのはこの範囲です。</li>
+                  </ul>
+                  <p class="more"><a class="btn btn--line" href="docs.html"><span lang="en">Read how it is verified</span><span lang="ja">検証の詳細を読む</span><span class="go" aria-hidden="true"></span></a></p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ demos -->
+      <section class="section" id="demos" aria-labelledby="d-title">
+        <div class="wrap">
+          <header class="sec-head">
+            <p class="label"><span lang="en">Demos</span><span lang="ja">デモ</span></p>
+            <h2 id="d-title"><span lang="en">Three live demos, each in both connection modes.</span><span lang="ja"><span class="nb">3 つのライブデモを、</span><span class="nb">2 つの接続モードで。</span></span></h2>
+            <p class="intro" lang="en">They open real popup windows, so allow popups for this site.</p>
+            <p class="intro" lang="ja">実際にポップアップウィンドウを開きます。このサイトのポップアップを許可してください。</p>
+          </header>
+          <div class="demos">
+            <article class="demo-card" data-demo="counter">
+              <canvas aria-hidden="true"></canvas>
+              <div class="body">
+                <h3><span lang="en">Counter sync</span><span lang="ja">カウンターの同期</span></h3>
+                <p lang="en">A parent and a popup keep one counter in step, each notifying the other.</p>
+                <p lang="ja">親とポップアップが互いに通知を送り合い、1 つのカウンターをそろえます。</p>
+                <div class="modes"><a class="btn" href="demo.html">window<span class="go" aria-hidden="true"></span></a><a class="btn" href="demo.html">noopener<span class="go" aria-hidden="true"></span></a></div>
+              </div>
+            </article>
+            <article class="demo-card" data-demo="dialog">
+              <canvas aria-hidden="true"></canvas>
+              <div class="body">
+                <h3><span lang="en">Async return values</span><span lang="ja">非同期の戻り値</span></h3>
+                <p lang="en">A popup as a dialog the parent awaits: colour picker, confirm, text input. Abort the call and the dialog goes away.</p>
+                <p lang="ja">親が await するダイアログとしてのポップアップ。カラーピッカー、確認、テキスト入力。呼び出しを中断すれば、ダイアログも閉じます。</p>
+                <div class="modes"><a class="btn" href="demo.html">window<span class="go" aria-hidden="true"></span></a><a class="btn" href="demo.html">noopener<span class="go" aria-hidden="true"></span></a></div>
+              </div>
+            </article>
+            <article class="demo-card" data-demo="fanout">
+              <canvas aria-hidden="true"></canvas>
+              <div class="body">
+                <h3><span lang="en">Fan-out</span><span lang="ja">ファンアウト</span></h3>
+                <p lang="en">One loop over the parent's peers notifies every window it opened.</p>
+                <p lang="ja">親が持つ Peer をループで回し、開いたウィンドウすべてに通知します。</p>
+                <div class="modes"><a class="btn" href="demo.html">window<span class="go" aria-hidden="true"></span></a><a class="btn" href="demo.html">noopener<span class="go" aria-hidden="true"></span></a></div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ install -->
+      <section class="section" id="install" aria-labelledby="i-title">
+        <div class="wrap">
+          <header class="sec-head">
+            <p class="label"><span lang="en">Install</span><span lang="ja">インストール</span></p>
+            <h2 id="i-title"><span lang="en">No runtime dependencies. Bring your schema library.</span><span lang="ja"><span class="nb">ランタイム依存はゼロ。</span><span class="nb">スキーマライブラリは</span><span class="nb">お好みで。</span></span></h2>
+          </header>
+          <div class="sec-body">
+            <div class="install-grid">
+              <div class="cmds">
+                <div class="install"><span class="prompt" aria-hidden="true">$</span><code id="cmd-pnpm">pnpm add @silurus/iwpc</code><button type="button" class="copy" data-copy="#cmd-pnpm"><span lang="en">Copy</span><span lang="ja">コピー</span></button></div>
+                <div class="install"><span class="prompt" aria-hidden="true">$</span><code id="cmd-npm">npm install @silurus/iwpc</code><button type="button" class="copy" data-copy="#cmd-npm"><span lang="en">Copy</span><span lang="ja">コピー</span></button></div>
+                <a class="btn btn--solid" href="docs.html"><span lang="en">Read the docs</span><span lang="ja">ドキュメントを読む</span><span class="go" aria-hidden="true"></span></a>
+              </div>
+              <div class="entry stack">
+                <table>
+                  <thead>
+                    <tr><th scope="col"><span lang="en">Entry point</span><span lang="ja">エントリポイント</span></th><th scope="col"><span lang="en">What it has</span><span lang="ja">内容</span></th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><td><span class="prop">@silurus/iwpc</span></td><td><code>createIwpc</code>, <code>defineContract</code>, <code>implement</code><span lang="en">, transports, error classes, types. No React.</span><span lang="ja">、トランスポート、エラークラス、型。React は不要。</span></td></tr>
+                    <tr><td><span class="prop">@silurus/iwpc/react</span></td><td><span lang="en">Hooks: </span><span lang="ja">フック:</span><code>useIwpc</code>, <code>useParent</code>, <code>usePeerState</code>, <code>useBus</code>, <code>useBusListener</code><span lang="en">. React 18 and 19.</span><span lang="ja">。React 18 / 19。</span></td></tr>
+                    <tr><td><span class="prop">@silurus/iwpc/testing</span></td><td><code>createMemoryTransportPair</code><span lang="en">: an in-memory pipe for testing code that uses iwpc without windows.</span><span lang="ja">:ウィンドウなしで iwpc を使うコードをテストするための、インメモリのパイプ。</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="wrap">
+        <div class="about">
+          <a class="brand" href="index.html" aria-label="iwpc home">
+            <svg viewBox="0 0 26 12" aria-hidden="true"><rect x="0" y="2" width="8" height="8" fill="currentColor" /><rect x="10" y="5" width="2" height="2" fill="var(--accent)" /><rect x="14" y="5" width="2" height="2" fill="var(--accent)" /><rect x="18" y="2" width="8" height="8" fill="currentColor" /></svg>
+            iwpc
+          </a>
+          <p lang="en">Type-safe RPC between browser windows. MIT licence. v1 is a rewrite of 0.x; the migration guide lists every change.</p>
+          <p lang="ja">ブラウザのウィンドウ間の型安全な RPC。MIT ライセンス。v1 は 0.x からの書き直しで、移行ガイドにすべての変更点をまとめています。</p>
+        </div>
+        <nav aria-labelledby="f-docs">
+          <h2 class="label" id="f-docs"><span lang="en">Docs</span><span lang="ja">ドキュメント</span></h2>
+          <ul>
+            <li><a href="docs.html"><span lang="en">Getting started</span><span lang="ja">はじめに</span></a></li>
+            <li><a href="docs.html"><span lang="en">Cancellation</span><span lang="ja">キャンセル</span></a></li>
+            <li><a href="docs.html"><span lang="en">Migrating from 0.x</span><span lang="ja">0.x からの移行</span></a></li>
+          </ul>
+        </nav>
+        <nav aria-labelledby="f-proj">
+          <h2 class="label" id="f-proj"><span lang="en">Project</span><span lang="ja">プロジェクト</span></h2>
+          <ul>
+            <li><a href="https://github.com/yukiyokotani/inter-window-procedure-call">GitHub</a></li>
+            <li><a href="https://www.npmjs.com/package/@silurus/iwpc">npm</a></li>
+            <li><a href="docs.html"><span lang="en">Changelog</span><span lang="ja">変更履歴</span></a></li>
+          </ul>
+        </nav>
+        <nav aria-labelledby="f-proof">
+          <h2 class="label" id="f-proof"><span lang="en">Proof</span><span lang="ja">証明</span></h2>
+          <ul>
+            <li><a href="https://github.com/yukiyokotani/inter-window-procedure-call/tree/main/packages/iwpc/spec"><span lang="en">TLA+ model</span><span lang="ja">TLA+ モデル</span></a></li>
+            <li><a href="#verification"><span lang="en">Properties</span><span lang="ja">性質</span></a></li>
+            <li><a href="docs.html"><span lang="en">Rules R1 to R11</span><span lang="ja">規則 R1〜R11</span></a></li>
+          </ul>
+        </nav>
+      </div>
+    </footer>
+
+    <script src="assets/states.js"></script>
+    <script src="assets/field.js"></script>
+    <script src="assets/site.js"></script>
+    <script>
+      (function () {
+        var F = window.IwpcField;
+        var configs = window.IWPC_STATES;
+        var fmt = function (n) { return n.toLocaleString('en-US'); };
+
+        // Fig. 1: every reachable state of Iwpc.cfg.
+        var main = configs[0];
+        var canvas = document.getElementById('field');
+        var field = F.states(canvas, main, { per: 1, perNarrow: 3 });
+        if (field.per > 1) {
+          document.querySelector('[data-per-en]').textContent = ' (on this screen one grain stands for ' + field.per + ' states)';
+          document.querySelector('[data-per-ja]').textContent = '(この画面幅では粒 1 つが ' + field.per + ' 状態)';
+        } else {
+          document.querySelector('[data-per-en]').textContent = ', one grain per state';
+          document.querySelector('[data-per-ja]').textContent = '(粒 1 つが 1 状態)';
+        }
+        var readout = document.getElementById('readout');
+        var idle = readout.innerHTML;
+        var plate = document.getElementById('plate');
+        var cs = getComputedStyle(plate);
+        var shown = -1;
+        var read = function (e) {
+          var r = plate.getBoundingClientRect();
+          var x0 = parseFloat(cs.getPropertyValue('--plot-x0')), x1 = parseFloat(cs.getPropertyValue('--plot-x1'));
+          var cy = parseFloat(cs.getPropertyValue('--plot-cy')), hh = parseFloat(cs.getPropertyValue('--plot-hh'));
+          var fx = ((e.clientX - r.left) / r.width - x0) / (x1 - x0);
+          var fy = ((e.clientY - r.top) / r.height - cy) / hh;
+          var d = Math.floor(fx * main.levels.length);
+          if (d < 0 || d >= main.levels.length || Math.abs(fy) > 1.05) d = -1;
+          if (d === shown) return;
+          shown = d;
+          field.hover(d);
+          if (d < 0) { readout.innerHTML = idle; return; }
+          var l = main.levels[d];
+          var total = l[0] + l[1] + l[2] + l[3];
+          readout.innerHTML =
+            '<span lang="en"><b>depth ' + d + '</b> &nbsp;' + fmt(total) + ' states: ' + fmt(l[0]) + ' connected, ' + fmt(l[2] + l[3]) + ' connecting or reconnecting, ' + fmt(l[1]) + ' closed</span>' +
+            '<span lang="ja"><b>深さ ' + d + '</b> &nbsp;' + fmt(total) + ' 状態:接続済み ' + fmt(l[0]) + '、接続中・再接続中 ' + fmt(l[2] + l[3]) + '、終了 ' + fmt(l[1]) + '</span>';
+        };
+        var hero = document.querySelector('.hero');
+        hero.addEventListener('pointermove', read);
+        hero.addEventListener('pointerdown', read);
+        hero.addEventListener('pointerleave', function () { shown = -1; field.hover(-1); readout.innerHTML = idle; });
+
+        // Fig. 2: the seven configurations on one scale.
+        var peak = 0, depths = 0;
+        configs.forEach(function (c) {
+          depths = Math.max(depths, c.levels.length);
+          c.levels.forEach(function (l) { peak = Math.max(peak, l[0] + l[1] + l[2] + l[3]); });
+        });
+        document.querySelectorAll('#multiples canvas').forEach(function (cv, i) {
+          F.plate(cv, configs[i], { per: 40, peak: peak, depths: depths, seed: 3 + i });
+        });
+
+        // The wire between parent.ts and child.ts.
+        var steps = [
+          { lane: 0, rev: true, dir: 'child → parent', text: '$/connect { protocol, epoch }' },
+          { lane: 1, rev: false, dir: 'parent → child', text: 'result + one end of a MessageChannel' },
+          { lane: 2, rev: true, dir: 'child → parent', text: 'log { line: "child is ready" }' },
+          { lane: 3, rev: false, dir: 'parent → child', text: 'greet { name: "Ada" }' },
+          { lane: 4, rev: true, accent: true, dir: 'child → parent', text: '"Hello, Ada!"' }
+        ];
+        var wireCanvas = document.getElementById('wire-api');
+        var cap = document.getElementById('wire-cap');
+        var wide = function () { return wireCanvas.getBoundingClientRect().height > 140; };
+        var lanes = function () {
+          var ys = wide() ? [0.07, 0.17, 0.27, 0.37, 0.47] : [0.14, 0.32, 0.5, 0.68, 0.86];
+          var pad = wide() ? 0.02 : 0.01;
+          return ys.map(function (y) { return { a: [pad, y], b: [1 - pad, y] }; });
+        };
+        var laneSet = lanes();
+        F.wire(wireCanvas, {
+          lanes: laneSet,
+          script: steps,
+          onStep: function (i) {
+            cap.innerHTML = '<span class="dir">' + steps[i].dir + '</span><span></span>';
+            cap.lastChild.textContent = steps[i].text;
+          }
+        });
+        window.addEventListener('resize', function () {
+          lanes().forEach(function (l, i) { laneSet[i].a = l.a; laneSet[i].b = l.b; });
+        });
+
+        // Demo thumbnails: still until hovered or focused.
+        var thumbs = {
+          counter: {
+            lanes: [{ a: [0.14, 0.4], b: [0.86, 0.4] }, { a: [0.14, 0.6], b: [0.86, 0.6] }],
+            script: [{ lane: 0 }, { lane: 1, rev: true }]
+          },
+          dialog: {
+            lanes: [{ a: [0.14, 0.4], b: [0.86, 0.4] }, { a: [0.14, 0.6], b: [0.86, 0.6] }],
+            script: [{ lane: 0 }, { lane: 1, rev: true, accent: true }]
+          },
+          fanout: {
+            lanes: [{ a: [0.14, 0.5], b: [0.86, 0.2] }, { a: [0.14, 0.5], b: [0.86, 0.5] }, { a: [0.14, 0.5], b: [0.86, 0.8] }],
+            script: [{ lane: 0 }, { lane: 1 }, { lane: 2 }],
+            gap: 80
+          }
+        };
+        document.querySelectorAll('.demo-card').forEach(function (card) {
+          var t = thumbs[card.getAttribute('data-demo')];
+          F.wire(card.querySelector('canvas'), { lanes: t.lanes, script: t.script, play: 'hover', host: card, gap: t.gap, travel: 900, scale: 1.6, cap: 9 });
+        });
+      })();
+    </script>
+  </body>
+</html>

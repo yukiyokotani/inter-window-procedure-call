@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>iwpc: social card source (1200 × 630)</title>
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Geist+Mono:wght@100..900&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="../assets/site.css" />
+    <style>
+      html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: var(--bg); }
+      .card { position: relative; width: 1200px; height: 630px; --plot-x0: 0.5; --plot-x1: 0.99; --plot-cy: 0.46; --plot-hh: 0.4; }
+      canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .t { position: absolute; left: 64px; top: 60px; right: 64px; bottom: 56px; display: flex; flex-direction: column; }
+      .brand { font-size: 28px; gap: 14px; }
+      .brand svg { width: 52px; height: 24px; }
+      h1 { margin: auto 0 0; font: 640 68px/1.02 Archivo, sans-serif; font-stretch: 112%; letter-spacing: -0.035em; color: var(--ink); }
+      h1 em { font-style: normal; color: var(--accent); display: block; }
+      p { margin: 28px 0 0; font: 400 15px/1 'Geist Mono', monospace; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <canvas id="c"></canvas>
+      <div class="t">
+        <span class="brand"><svg viewBox="0 0 26 12"><rect x="0" y="2" width="8" height="8" fill="currentColor" /><rect x="10" y="5" width="2" height="2" fill="var(--accent)" /><rect x="14" y="5" width="2" height="2" fill="var(--accent)" /><rect x="18" y="2" width="8" height="8" fill="currentColor" /></svg>iwpc</span>
+        <h1>Typed calls<br />between windows.<em>Every reachable<br />state checked.</em></h1>
+        <p>@silurus/iwpc 1.0 &nbsp; 134,844 states, one grain each</p>
+      </div>
+    </div>
+    <script src="../assets/states.js"></script>
+    <script src="../assets/field.js"></script>
+    <script>
+      document.documentElement.setAttribute('data-still', '');
+      IwpcField.states(document.getElementById('c'), window.IWPC_STATES[0], { per: 1 });
+    </script>
+  </body>
+</html>
