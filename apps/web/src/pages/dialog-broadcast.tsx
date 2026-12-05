@@ -8,7 +8,7 @@ function Page() {
     <ReturnValueParentBody
       transport='broadcastChannel'
       transportLabel='BroadcastChannel'
-      childRoute='./child'
+      childRoute='./child/'
       parentSnippet={PARENT_SNIPPET}
       childSnippet={CHILD_SNIPPET}
       intro={

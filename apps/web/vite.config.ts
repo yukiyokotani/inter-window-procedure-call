@@ -53,6 +53,8 @@ function highlight(): Plugin {
 export default defineConfig({
   // The custom domain serves the site from the root.
   base: '/',
+  // Unknown URLs are real 404s, as on GitHub Pages (no SPA fallback).
+  appType: 'mpa',
   plugins: [highlight(), react(), tailwindcss()],
   resolve: {
     alias: { '@': resolve(root, 'src') }

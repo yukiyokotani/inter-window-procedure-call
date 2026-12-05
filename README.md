@@ -484,8 +484,22 @@ pnpm build          # build the library (tsdown) and the demo site (Vite)
 pnpm test           # run the test suite (Vitest)
 pnpm typecheck      # tsc, including the *.test-d.ts type tests
 pnpm check:package  # publint + are-the-types-wrong on the packed library
+pnpm e2e            # Playwright E2E suite for the demo site (see below)
 
 pnpm lint           # Oxlint (type-aware) + Oxfmt format check
 pnpm lint:fix
 pnpm format         # Oxfmt
 ```
+
+### End-to-end tests
+
+`apps/web/e2e/` holds a [Playwright](https://playwright.dev) suite that builds the demo site, serves the build with `vite preview` and drives the real popups (counter, dialog and fan-out demos on both transports, child reload and close, every route loaded directly) in Chromium, Firefox and WebKit. It lives next to the site it tests.
+
+```sh
+pnpm --filter web exec playwright install --with-deps   # once: download the browsers
+pnpm e2e                                                # whole suite, all browsers
+pnpm e2e --project=chromium                             # one browser
+pnpm e2e --ui                                           # Playwright UI mode
+```
+
+On failure the HTML report and traces are written to `apps/web/playwright-report` and `apps/web/test-results` (`pnpm --filter web exec playwright show-report`).

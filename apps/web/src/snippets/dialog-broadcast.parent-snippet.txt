@@ -2,7 +2,7 @@
 // The BroadcastChannel transport opens the child with `noopener`, so
 // the child runs on its OWN event loop — a busy parent does not freeze
 // the dialog, and vice versa.
-const child = await iwpc.open(`./child?kind=color`, {
+const child = await iwpc.open(`./child/?kind=color`, {
   width: 520,
   height: 540
 });

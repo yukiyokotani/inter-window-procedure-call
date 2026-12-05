@@ -2,7 +2,7 @@ import { useIwpcWindow } from '@silurus/iwpc';
 
 // Parent
 const iwpc = useIwpcWindow();
-const child = await iwpc?.open('./child');
+const child = await iwpc?.open('./child/');
 const name = await child.invoke<void, string>('ASK_NAME');
 
 // Child

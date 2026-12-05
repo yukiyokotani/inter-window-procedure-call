@@ -11,5 +11,5 @@ useEffect(() => {
 }, [iwpc]);
 
 // noopener by default — no Window reference between the two sides.
-const child = await iwpc?.open('./child', { width: 520, height: 540 });
+const child = await iwpc?.open('./child/', { width: 520, height: 540 });
 child?.invoke('INCREMENT_COUNTER');

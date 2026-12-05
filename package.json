@@ -12,7 +12,8 @@
     "test": "pnpm -r --if-present run test",
     "check:package": "pnpm --filter @silurus/iwpc run check:package",
     "format": "oxfmt",
-    "format:check": "oxfmt --check"
+    "format:check": "oxfmt --check",
+    "e2e": "pnpm --filter web run e2e"
   },
   "devDependencies": {
     "oxfmt": "^0.81.0",

@@ -62,7 +62,10 @@ export function FanoutChildBody({ transport, transportLabel, snippet }: Props) {
             <span className='font-mono text-xs uppercase tracking-widest text-muted-foreground'>
               Count
             </span>
-            <span className='font-mono text-5xl font-semibold tabular-nums'>
+            <span
+              data-testid='count'
+              className='font-mono text-5xl font-semibold tabular-nums'
+            >
               {count}
             </span>
           </div>
