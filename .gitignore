@@ -34,8 +34,9 @@ yarn-error.log*
 .DS_Store
 *.pem
 
-# Claude Code local config
-.claude/
+# Claude Code local config (project skills are shared)
+.claude/*
+!.claude/skills/
 
 # Package build outputs
 packages/*/dist
