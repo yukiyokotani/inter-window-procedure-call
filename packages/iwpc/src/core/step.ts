@@ -44,6 +44,13 @@ import type {
 /** `$/connect` protocol version. */
 export const PROTOCOL_VERSION = 1;
 
+/**
+ * How many request ids a session remembers (R12). A request repeated after
+ * this many later requests were started runs again; the model's bounds never
+ * reach it.
+ */
+export const REQUEST_MEMORY = 1024;
+
 const NO_EFFECTS: readonly PeerEffect[] = [];
 
 const HANDSHAKE: TimerId = { kind: 'handshake' };
@@ -66,7 +73,9 @@ export function initialState(options: PeerOptions): StepResult {
       ...common,
       role: 'parent',
       accepted: null,
-      nextTransport: 1
+      nextTransport: 1,
+      pin: options.pin ?? false,
+      pinned: null
     };
     return [state, [arm(HANDSHAKE, state.handshakeTimeout)]];
   }
@@ -75,7 +84,8 @@ export function initialState(options: PeerOptions): StepResult {
     role: 'child',
     connectRetryInterval: options.connectRetryInterval,
     maxAttempts: options.maxAttempts ?? Number.POSITIVE_INFINITY,
-    attempt: 1
+    attempt: 1,
+    suspended: false
   };
   return [state, startAttemptTimers(state)];
 }
@@ -98,6 +108,10 @@ export function step(state: PeerState, event: PeerEvent): StepResult {
       return onCallFailed(state, event.ref, 'transport');
     case 'dispose':
       return onDispose(state);
+    case 'suspend':
+      return onSuspend(state);
+    case 'resume':
+      return onResume(state);
     case 'received':
       return onReceived(state, event.transport, event.inbound);
     case 'handshakeReceived':
@@ -311,16 +325,25 @@ function onRequest(
       ]
     ];
   }
-  // A second request with a running handler's id cannot be answered without
-  // two responses for one id (AnswerOnce): dropped.
-  if (session.handlers.some((h) => h.id === message.id)) {
+  // RecvRequestRepeated (R12): a request whose id already ran in this
+  // session would run twice (RunOnce) and be answered twice (AnswerOnce).
+  if (
+    session.seen.includes(message.id) ||
+    session.handlers.some((h) => h.id === message.id)
+  ) {
     return [state, [protocolError('duplicateRequestId', message)]];
   }
+  // RecvRequest
   const ref = state.nextHandler;
+  const seen =
+    session.seen.length < REQUEST_MEMORY
+      ? [...session.seen, message.id]
+      : [...session.seen.slice(1), message.id];
   const next = withSession(
     { ...state, nextHandler: ref + 1 },
     {
       ...session,
+      seen,
       handlers: [...session.handlers, { ref, id: message.id, aborted: false }]
     }
   );
@@ -454,7 +477,7 @@ function onReceived(
         case ReservedMethod.Cancel:
           return onCancel(state, conn, message);
         case ReservedMethod.Bye:
-          return onBye(state, conn);
+          return onBye(state, conn, read(message.params, 'suspended') === true);
         default:
           if (isReservedMethod(message.method)) {
             return [state, [protocolError('unexpectedMethod', message)]];
@@ -505,15 +528,80 @@ function endSession(
   return effects;
 }
 
-/** `RecvBye(r, g)`: parent `reconnecting`, child `closed` (R9). */
-function onBye(state: PeerState, conn: Connected): StepResult {
+/**
+ * `RecvBye(r, g)`. A final `$/bye`: the parent goes `reconnecting` (a
+ * pinned one `closed`, R14), the child `closed` (R9). A suspended one (the
+ * other page went into the back/forward cache, R13): the parent goes
+ * `reconnecting`, the child starts a new attempt.
+ */
+function onBye(
+  state: PeerState,
+  conn: Connected,
+  suspended: boolean
+): StepResult {
   const effects = endSession(conn, 'connectionLost', state.heartbeat !== null);
   if (state.role === 'parent') {
+    if (state.pin && !suspended) {
+      effects.push(stateChanged('closed', 'bye'));
+      return [closed(state), effects];
+    }
     effects.push(stateChanged('reconnecting'));
     return [{ ...state, conn: { status: 'reconnecting' } }, effects];
   }
+  if (suspended) return newAttempt(state, effects);
   effects.push(stateChanged('closed', 'bye'));
-  return [{ ...state, conn: { status: 'closed' } }, effects];
+  return [closed(state), effects];
+}
+
+/**
+ * `Suspend(r)`: `pagehide` with `persisted` (R13). A connected peer sends
+ * `$/bye` with `suspended: true` and ends its session (the parent goes
+ * `reconnecting`, the child too, with no attempt running); a handshaking
+ * child stops its attempt. Nothing of a session survives the freeze.
+ */
+function onSuspend(state: PeerState): StepResult {
+  const conn = state.conn;
+  switch (conn.status) {
+    case 'closed':
+      return [state, NO_EFFECTS];
+    case 'connected': {
+      const effects: PeerEffect[] = [
+        send(
+          conn.session.transport,
+          notification(ReservedMethod.Bye, { suspended: true })
+        ),
+        ...endSession(conn, 'connectionLost', state.heartbeat !== null),
+        stateChanged('reconnecting')
+      ];
+      return state.role === 'parent'
+        ? [{ ...state, conn: { status: 'reconnecting' } }, effects]
+        : [
+            { ...state, suspended: true, conn: { status: 'reconnecting' } },
+            effects
+          ];
+    }
+    case 'connecting':
+    case 'reconnecting':
+      // The parent waits as it is; its handshake timer (if any) fires after
+      // the page is restored.
+      if (state.role === 'parent' || state.suspended) {
+        return [state, NO_EFFECTS];
+      }
+      return [{ ...state, suspended: true }, clearAttemptTimers(state)];
+    default:
+      exhaustive(conn);
+      return [state, NO_EFFECTS];
+  }
+}
+
+/**
+ * `Resume(r)`: `pageshow` with `persisted` (R13). A suspended child starts
+ * a new attempt with a new id (the parent may have accepted the old one
+ * while this page was frozen); everything else is unchanged.
+ */
+function onResume(state: PeerState): StepResult {
+  if (state.role !== 'child' || !state.suspended) return [state, NO_EFFECTS];
+  return nextAttempt({ ...state, suspended: false }, [], null);
 }
 
 /** `Dispose(r)`: `$/bye` if connected, reject all, abort all, close. */
@@ -538,7 +626,7 @@ function onDispose(state: PeerState): StepResult {
       return [state, NO_EFFECTS];
   }
   effects.push(stateChanged('closed', 'disposed'));
-  return [{ ...state, conn: { status: 'closed' } }, effects];
+  return [closed(state), effects];
 }
 
 /**
@@ -568,20 +656,44 @@ function onTransportClosed(
 
 /**
  * The model's `NewAttempt`: a fresh `$/connect` attempt, or `closed` when
- * `maxAttempts` is spent. Only ever entered from `connected`.
+ * `maxAttempts` is spent. Entered from `connected`.
  */
 function newAttempt(state: ChildState, effects: PeerEffect[]): StepResult {
+  return nextAttempt(
+    { ...state, conn: { status: 'reconnecting' } },
+    effects,
+    stateChanged('reconnecting')
+  );
+}
+
+/**
+ * The model's `NextAttempt`: attempt + 1 with `state`'s status (reported by
+ * `change` after the attempt's timers, if it changed), or `closed` when
+ * `maxAttempts` is spent.
+ */
+function nextAttempt(
+  state: ChildState,
+  effects: PeerEffect[],
+  change: PeerEffect | null
+): StepResult {
   if (state.attempt < state.maxAttempts) {
-    const next: ChildState = {
-      ...state,
-      attempt: state.attempt + 1,
-      conn: { status: 'reconnecting' }
-    };
-    effects.push(...startAttemptTimers(next), stateChanged('reconnecting'));
+    const next: ChildState = { ...state, attempt: state.attempt + 1 };
+    effects.push(...startAttemptTimers(next));
+    if (change !== null) effects.push(change);
     return [next, effects];
   }
   effects.push(stateChanged('closed', 'attemptsExhausted'));
-  return [{ ...state, conn: { status: 'closed' } }, effects];
+  return [closed(state), effects];
+}
+
+/**
+ * The closed state. A closed peer is one state, as in the model: nothing
+ * of a back/forward-cache suspension survives it.
+ */
+function closed<S extends PeerState>(state: S): S {
+  return state.role === 'child'
+    ? { ...state, suspended: false, conn: { status: 'closed' } }
+    : { ...state, conn: { status: 'closed' } };
 }
 
 // ---------------------------------------------------------------------------
@@ -594,7 +706,7 @@ export function connectId(state: ChildState): string {
 
 /** `ConnectRetry`: post the current attempt's `$/connect` (again). */
 function onConnectRetry(state: PeerState): StepResult {
-  if (state.role !== 'child' || !isHandshaking(state)) {
+  if (state.role !== 'child' || !isHandshaking(state) || state.suspended) {
     return [state, NO_EFFECTS];
   }
   return [
@@ -616,13 +728,13 @@ function onConnectRetry(state: PeerState): StepResult {
 function onHandshakeTimeout(state: PeerState): StepResult {
   const handshaking =
     state.role === 'child'
-      ? isHandshaking(state)
+      ? isHandshaking(state) && !state.suspended
       : state.conn.status === 'connecting';
   if (!handshaking) return [state, NO_EFFECTS];
   const effects: PeerEffect[] =
     state.role === 'child' ? [clear(CONNECT_RETRY)] : [];
   effects.push(stateChanged('closed', 'handshakeTimeout'));
-  return [{ ...state, conn: { status: 'closed' } }, effects];
+  return [closed(state), effects];
 }
 
 /**
@@ -641,8 +753,14 @@ function onParentHandshake(state: ParentState, inbound: Inbound): StepResult {
   if (!isProtocolHello(message.params)) {
     return [state, [protocolError('invalidConnect', message)]];
   }
-  // RecvConnectDuplicate
-  if (state.conn.status === 'closed' || message.id === state.accepted) {
+  // RecvConnectDuplicate: closed, a retry of the accepted id, or (pinned,
+  // R14) another child page than the one this parent serves.
+  const childEpoch = read(message.params, 'epoch') as string;
+  if (
+    state.conn.status === 'closed' ||
+    message.id === state.accepted ||
+    (state.pin && state.pinned !== null && childEpoch !== state.pinned)
+  ) {
     return [state, NO_EFFECTS];
   }
   // RecvConnect: end the session (R8), open a new transport (R1), reply.
@@ -678,6 +796,7 @@ function onParentHandshake(state: ParentState, inbound: Inbound): StepResult {
   const next: ParentState = {
     ...state,
     accepted: message.id,
+    pinned: state.pin ? (state.pinned ?? childEpoch) : null,
     nextTransport: transport + 1,
     conn: { status: 'connected', session: newSession(transport) }
   };
@@ -708,7 +827,7 @@ function onChildHandshake(
   }
   const mine = message.id === connectId(state);
   const conn = state.conn;
-  if (mine && isHandshaking(state)) {
+  if (mine && isHandshaking(state) && !state.suspended) {
     if (offered === undefined) {
       return [state, [protocolError('invalidConnectResult', message)]];
     }
@@ -727,8 +846,9 @@ function onChildHandshake(
       ]
     ];
   }
-  if (!mine && conn.status === 'connected') {
-    // RecvConnectResultForeign: the parent moved to another transport.
+  if (conn.status === 'connected') {
+    // RecvConnectResultForeign: the parent (or a new parent page, which may
+    // accept this attempt's id again) moved to another transport (R7).
     return newAttempt(
       state,
       endSession(conn, 'connectionLost', state.heartbeat !== null)
@@ -795,7 +915,7 @@ function isHandshaking(state: PeerState): boolean {
 }
 
 function newSession(transport: TransportId): Session {
-  return { transport, pending: [], handlers: [], ping: null };
+  return { transport, pending: [], handlers: [], ping: null, seen: [] };
 }
 
 function withSession<S extends PeerState>(state: S, session: Session): S {

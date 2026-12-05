@@ -4,7 +4,8 @@
  * `step`. The default run explores two of the spec's configs and the code
  * mutants at their smallest bounds (a few seconds); `pnpm test:model`
  * (IWPC_MODEL=large) explores every config and runs the mutants at the
- * spec's mutant bounds.
+ * spec's mutant bounds. `pnpm test:model:deep` (IWPC_MODEL=deep) explores
+ * the `spec/deep/` configs (minutes; nightly in CI).
  */
 import { describe, expect, test } from 'vitest';
 import { explore } from './explorer';
@@ -12,6 +13,7 @@ import type { Bounds, Report } from './explorer';
 import { MUTANTS, mutantRun } from './mutants';
 
 const LARGE = process.env['IWPC_MODEL'] === 'large';
+const DEEP = process.env['IWPC_MODEL'] === 'deep';
 const SLOW = 600_000;
 
 const BASE: Bounds = {
@@ -34,25 +36,25 @@ const CONFIGS: readonly {
   {
     name: 'Iwpc.cfg',
     bounds: BASE,
-    tlc: { states: 134_844, depth: 29 },
+    tlc: { states: 103_336, depth: 28 },
     fast: false
   },
   {
     name: 'IwpcChildCalls.cfg',
     bounds: { ...BASE, parentCalls: 0, childCalls: 1 },
-    tlc: { states: 271_533, depth: 33 },
+    tlc: { states: 218_048, depth: 33 },
     fast: false
   },
   {
     name: 'IwpcCalls.cfg',
     bounds: { ...BASE, maxAttempts: 1, maxSends: 1, childCalls: 1 },
-    tlc: { states: 327_526, depth: 28 },
+    tlc: { states: 338_624, depth: 28 },
     fast: false
   },
   {
     name: 'IwpcHeartbeat.cfg',
     bounds: { ...BASE, maxSends: 1, heartbeat: true },
-    tlc: { states: 39_195, depth: 25 },
+    tlc: { states: 42_292, depth: 25 },
     fast: true
   },
   {
@@ -64,13 +66,13 @@ const CONFIGS: readonly {
       childCalls: 1,
       heartbeat: true
     },
-    tlc: { states: 143_597, depth: 29 },
+    tlc: { states: 154_527, depth: 29 },
     fast: false
   },
   {
     name: 'IwpcFaults.cfg',
     bounds: { ...BASE, maxFaults: 1 },
-    tlc: { states: 300_452, depth: 30 },
+    tlc: { states: 261_051, depth: 29 },
     fast: false
   },
   {
@@ -82,8 +84,112 @@ const CONFIGS: readonly {
       childCalls: 1,
       maxFaults: 1
     },
-    tlc: { states: 31_095, depth: 27 },
+    tlc: { states: 41_014, depth: 27 },
     fast: true
+  },
+  {
+    name: 'IwpcParentReload.cfg',
+    bounds: { ...BASE, maxEpoch: 1, maxParentEpoch: 2 },
+    tlc: { states: 32_720, depth: 27 },
+    fast: true
+  },
+  {
+    name: 'IwpcParentReloadHeartbeat.cfg',
+    bounds: {
+      ...BASE,
+      maxEpoch: 1,
+      maxParentEpoch: 2,
+      maxSends: 1,
+      heartbeat: true
+    },
+    tlc: { states: 10_900, depth: 23 },
+    fast: true
+  },
+  {
+    name: 'IwpcBfcache.cfg',
+    bounds: {
+      ...BASE,
+      maxEpoch: 1,
+      maxAttempts: 3,
+      maxSends: 1,
+      maxFreezes: 2
+    },
+    tlc: { states: 55_434, depth: 24 },
+    fast: false
+  },
+  {
+    name: 'IwpcBfcacheChild.cfg',
+    bounds: {
+      ...BASE,
+      maxEpoch: 1,
+      maxAttempts: 3,
+      maxSends: 1,
+      parentCalls: 0,
+      childCalls: 1,
+      maxFreezes: 2
+    },
+    tlc: { states: 47_356, depth: 24 },
+    fast: false
+  },
+  {
+    name: 'IwpcPinned.cfg',
+    bounds: { ...BASE, maxSends: 1, maxFreezes: 1, pin: true },
+    tlc: { states: 31_041, depth: 21 },
+    fast: true
+  }
+];
+
+/** `spec/deep/`: larger bounds, TLC's counts (`check.sh --deep`). */
+const DEEP_CONFIGS: readonly {
+  name: string;
+  bounds: Bounds;
+  tlc: { states: number; depth: number };
+}[] = [
+  {
+    name: 'deep/IwpcDeepEpochs.cfg',
+    bounds: { ...BASE, maxEpoch: 3, maxSends: 1 },
+    tlc: { states: 0, depth: 0 }
+  },
+  {
+    name: 'deep/IwpcDeepCalls.cfg',
+    bounds: {
+      ...BASE,
+      maxEpoch: 1,
+      maxAttempts: 1,
+      maxSends: 1,
+      parentCalls: 2,
+      childCalls: 2,
+      maxFaults: 1
+    },
+    tlc: { states: 0, depth: 0 }
+  },
+  {
+    name: 'deep/IwpcDeepParentReload.cfg',
+    bounds: { ...BASE, maxEpoch: 1, maxParentEpoch: 2, childCalls: 1 },
+    tlc: { states: 0, depth: 0 }
+  },
+  {
+    name: 'deep/IwpcDeepParentReloadFaults.cfg',
+    bounds: {
+      ...BASE,
+      maxEpoch: 1,
+      maxParentEpoch: 2,
+      parentCalls: 0,
+      maxFaults: 1
+    },
+    tlc: { states: 0, depth: 0 }
+  },
+  {
+    name: 'deep/IwpcDeepBfcache.cfg',
+    bounds: {
+      ...BASE,
+      maxEpoch: 1,
+      maxAttempts: 3,
+      maxSends: 1,
+      childCalls: 1,
+      maxFreezes: 2
+    },
+    tlc: { states: 0, depth: 0 }
   }
 ];
 
@@ -126,8 +232,8 @@ describe('explorer on the spec configs', () => {
       // TLC's counts for IwpcHeartbeat / IwpcHeartbeatChild before commit
       // "spec: let the heartbeat timeout fire spuriously while connected".
       for (const [name, states] of [
-        ['IwpcHeartbeat.cfg', 31_563],
-        ['IwpcHeartbeatChild.cfg', 39_993]
+        ['IwpcHeartbeat.cfg', 33_677],
+        ['IwpcHeartbeatChild.cfg', 41_454]
       ] as const) {
         const config = CONFIGS.find((c) => c.name === name);
         if (config === undefined) throw new Error(name);
@@ -142,6 +248,26 @@ describe('explorer on the spec configs', () => {
     },
     SLOW
   );
+});
+
+describe('explorer on the deep configs', () => {
+  for (const config of DEEP_CONFIGS) {
+    test.runIf(DEEP)(
+      `deep ${config.name}`,
+      () => {
+        const report = explore({ bounds: config.bounds });
+        console.log(
+          `${config.name}: ${report.modelStates} model states, depth ${report.depth + 1}, ${report.seconds.toFixed(1)} s`
+        );
+        expect(violations(report)).toEqual([]);
+        expect(report.complete).toBe(true);
+        expect(report.modelStates).toBe(config.tlc.states);
+        expect(report.statesWithoutHandlerCounter).toBe(report.modelStates);
+        expect(report.depth + 1).toBe(config.tlc.depth);
+      },
+      3_600_000
+    );
+  }
 });
 
 describe('explorer with the $/ping exchange on the wire (a refinement)', () => {
@@ -207,11 +333,13 @@ describe('code mutants are caught', () => {
       expect([...report.violations.keys()]).toContain(mutant.property);
     });
     test.runIf(LARGE)(
-      `${mutant.name} -> ${mutant.property} (IwpcCalls.cfg bounds)`,
+      `${mutant.name} -> ${mutant.property} (the spec's mutant bounds)`,
       () => {
         const calls = CONFIGS.find((c) => c.name === 'IwpcCalls.cfg');
         if (calls === undefined) throw new Error('IwpcCalls.cfg');
-        const report = explore(mutantRun(mutant, calls.bounds));
+        const report = explore(
+          mutantRun(mutant, mutant.bounds ?? calls.bounds)
+        );
         log(`mutant ${mutant.name}`, report);
         expect([...report.violations.keys()]).toContain(mutant.property);
       },

@@ -1,5 +1,6 @@
 export {
   PROTOCOL_VERSION,
+  REQUEST_MEMORY,
   connectId,
   errorKindForCode,
   initialState,
