@@ -11,6 +11,9 @@ export default defineConfig({
   format: 'esm',
   platform: 'neutral',
   target: 'es2022',
+  // isolatedDeclarations (in tsconfig.build.json) makes tsdown emit the .d.ts
+  // with oxc instead of the deprecated TypeScript 7.0 `tsgo` generator.
+  tsconfig: 'tsconfig.build.json',
   dts: true,
   sourcemap: true,
   clean: true,
