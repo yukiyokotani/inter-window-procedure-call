@@ -187,8 +187,24 @@ export type NotifyApi<C extends ContractDefinition, Options = never> = {
   ) => void;
 };
 
+/**
+ * The connection a request or notification arrived on, as a handler sees
+ * it. Every `Peer` is one, so `ctx.peer === child` tells which window
+ * called; its identity is stable across reloads of the other window.
+ * (Declared here so that `contract` does not depend on the peer layer.)
+ */
+export interface CallerPeer {
+  readonly state: 'connecting' | 'connected' | 'reconnecting' | 'closed';
+  close(): void;
+}
+
 export interface HandlerContext {
+  /**
+   * Requests: aborts when the caller cancels (`$/cancel`) or the session
+   * ends. Notifications: aborts when the session it arrived on ends.
+   */
   readonly signal: AbortSignal;
+  readonly peer: CallerPeer;
 }
 
 export type Handlers<C extends ContractDefinition> = {

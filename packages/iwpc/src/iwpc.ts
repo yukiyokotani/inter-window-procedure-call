@@ -1,0 +1,380 @@
+import { createBus } from './bus';
+import type { Bus, BusContract } from './bus';
+import {
+  CONNECTION_PARAM,
+  childBroadcastHandshake,
+  parentBroadcastHandshake
+} from './connect/broadcast';
+import { watchClosed } from './connect/liveness';
+import { transportHandshake } from './connect/transport';
+import type { Handshake } from './connect/types';
+import { childWindowHandshake, parentWindowHandshake } from './connect/window';
+import type { ContractDefinition, Implementation } from './contract';
+import {
+  IwpcAbortError,
+  IwpcDisposedError,
+  IwpcHandshakeError
+} from './errors';
+import type { IwpcProtocolError } from './errors';
+import { createPeer } from './peer';
+import type { HeartbeatOptions, Peer, PeerHandle } from './peer';
+import type { Transport } from './transport';
+import { createEpoch } from './wire';
+
+export interface IwpcOptions {
+  /**
+   * What this window serves: one implementation for every peer of this
+   * window (each handler learns the caller from `ctx.peer`). Without it,
+   * every request is answered "method not found".
+   */
+  readonly serve?: Implementation<ContractDefinition> | undefined;
+  /** Default call timeout in ms (per call: `{ timeout }`). Default 30 000. */
+  readonly timeout?: number | undefined;
+  /** Default handshake timeout in ms (R4). Default 10 000. */
+  readonly handshakeTimeout?: number | undefined;
+  /** Inbound messages that were dropped, and why. */
+  readonly onProtocolError?: ((error: IwpcProtocolError) => void) | undefined;
+}
+
+export interface ConnectionOptions<R extends ContractDefinition> {
+  /** The other window's contract: what `peer.call` / `peer.notify` offer. */
+  readonly remote: R;
+  /** Overrides `IwpcOptions.timeout` for this peer's calls. */
+  readonly timeout?: number | undefined;
+  /** Overrides `IwpcOptions.handshakeTimeout`. */
+  readonly handshakeTimeout?: number | undefined;
+  /**
+   * `$/ping` every `interval` ms; the session is lost when no valid answer
+   * came for `timeout` ms (counted from the session start and from the last
+   * valid answer), so `timeout` must exceed `interval`. Off by default.
+   */
+  readonly heartbeat?: HeartbeatOptions | undefined;
+  /** Aborting before the peer connects closes it; the promise rejects with `IwpcAbortError`. */
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface OpenOptions<
+  R extends ContractDefinition
+> extends ConnectionOptions<R> {
+  /** `window.open` target. Default `'_blank'`. */
+  readonly target?: string | undefined;
+  readonly width?: number | undefined;
+  readonly height?: number | undefined;
+  /** More `window.open` features, e.g. `'left=0,top=0'`. */
+  readonly features?: string | undefined;
+  /**
+   * Open with `noopener`: no window reference, so the handshake and the
+   * session run over `BroadcastChannel` (same origin only), and the parent
+   * learns that the child is gone only from `$/bye`, the heartbeat or call
+   * timeouts. Default `false`.
+   */
+  readonly noopener?: boolean | undefined;
+  /** `noopener` only: channel name prefix (the child must use the same). Default `'iwpc'`. */
+  readonly channel?: string | undefined;
+  /** The child's origin. Default: the origin of `url`. */
+  readonly origin?: string | undefined;
+}
+
+export interface AttachOptions<
+  R extends ContractDefinition
+> extends ConnectionOptions<R> {
+  /** The attached window's origin. Default: this window's origin. */
+  readonly origin?: string | undefined;
+}
+
+export interface ParentOptions<
+  R extends ContractDefinition
+> extends ConnectionOptions<R> {
+  /** The parent's origin (`postMessage` `targetOrigin`). Default: this window's origin. */
+  readonly origin?: string | undefined;
+  /** `noopener` children: the parent's `channel`. Default `'iwpc'`. */
+  readonly channel?: string | undefined;
+}
+
+export interface ConnectOptions<
+  R extends ContractDefinition
+> extends ConnectionOptions<R> {
+  /** Which end of `transport` this is: the child sends `$/connect`. */
+  readonly role: 'parent' | 'child';
+}
+
+export interface Iwpc {
+  /**
+   * Opens `url` in a new window and connects to it. Call it from a user
+   * gesture (it calls `window.open` synchronously). Resolves when the child
+   * has connected; rejects with `IwpcHandshakeError` when it does not in
+   * time, the window could not be opened, or it closed first.
+   */
+  open<R extends ContractDefinition>(
+    url: string | URL,
+    options: OpenOptions<R>
+  ): Promise<Peer<R>>;
+  /** Connects to a window this page already has, typically `iframe.contentWindow`. */
+  attach<R extends ContractDefinition>(
+    target: Window,
+    options: AttachOptions<R>
+  ): Promise<Peer<R>>;
+  /**
+   * Connects over a transport you provide (a worker port, …). One transport
+   * carries one session: when it closes, the peer closes.
+   */
+  connect<R extends ContractDefinition>(
+    transport: Transport,
+    options: ConnectOptions<R>
+  ): Promise<Peer<R>>;
+  /**
+   * In a window opened or embedded by an iwpc parent: connects to it
+   * (`window.opener`, `window.parent`, or the `noopener` channel named in the
+   * URL). Calling it again returns the same promise.
+   */
+  parent<R extends ContractDefinition>(
+    options: ParentOptions<R>
+  ): Promise<Peer<R>>;
+  /** A validated broadcast bus shared by every same-origin window that opens `name`. */
+  bus<C extends BusContract>(name: string, contract: C): Bus<C>;
+  /** Closes every peer (sending `$/bye`) and bus. Also done on `pagehide`. */
+  dispose(): void;
+}
+
+const DEFAULT_TIMEOUT = 30_000;
+const DEFAULT_HANDSHAKE_TIMEOUT = 10_000;
+const CONNECT_RETRY_INTERVAL = 100;
+const DEFAULT_CHANNEL = 'iwpc';
+
+/**
+ * The entry point: one per window. `serve` is what this window offers to
+ * every window it connects to.
+ *
+ * ```ts
+ * const iwpc = createIwpc(window, { serve: implement(parentApi, handlers) });
+ * const child = await iwpc.open('/child/', { remote: childApi });
+ * await child.call.add({ a: 1, b: 2 });
+ * ```
+ */
+export function createIwpc(host: Window, options: IwpcOptions = {}): Iwpc {
+  const live = new Set<{ close(): void }>();
+  let disposed = false;
+  let parentPromise: Promise<Peer<ContractDefinition>> | undefined;
+
+  const onPageHide = (): void => dispose();
+  host.addEventListener('pagehide', onPageHide);
+
+  function dispose(): void {
+    if (disposed) return;
+    disposed = true;
+    host.removeEventListener('pagehide', onPageHide);
+    // On `pagehide` this is the model's reload: `$/bye` when connected.
+    for (const item of [...live]) item.close();
+    live.clear();
+  }
+
+  function start<R extends ContractDefinition>(
+    role: 'parent' | 'child',
+    handshake: Handshake,
+    connection: ConnectionOptions<R>,
+    extra: {
+      readonly maxAttempts?: number;
+      readonly watch?: (handle: PeerHandle<R>) => () => void;
+    } = {}
+  ): Promise<Peer<R>> {
+    if (disposed) {
+      handshake.close();
+      return Promise.reject(
+        new IwpcDisposedError('This iwpc instance was disposed')
+      );
+    }
+    const signal = connection.signal;
+    if (signal?.aborted === true) {
+      handshake.close();
+      return Promise.reject(new IwpcAbortError('connect', signal.reason));
+    }
+    const handle = createPeer({
+      role,
+      remote: connection.remote,
+      handshake,
+      serve: options.serve,
+      timeout: connection.timeout ?? options.timeout ?? DEFAULT_TIMEOUT,
+      handshakeTimeout:
+        connection.handshakeTimeout ??
+        options.handshakeTimeout ??
+        DEFAULT_HANDSHAKE_TIMEOUT,
+      connectRetryInterval: CONNECT_RETRY_INTERVAL,
+      maxAttempts: extra.maxAttempts,
+      heartbeat: connection.heartbeat,
+      onProtocolError: options.onProtocolError
+    });
+    const stopWatch = extra.watch?.(handle) ?? (() => {});
+    const item = { close: () => handle.close() };
+    live.add(item);
+    handle.peer.onStateChange((state) => {
+      if (state !== 'closed') return;
+      stopWatch();
+      live.delete(item);
+    });
+    if (signal === undefined) return handle.ready;
+    let aborted = false;
+    const onAbort = (): void => {
+      aborted = true;
+      handle.close();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    return handle.ready.then(
+      (peer) => {
+        signal.removeEventListener('abort', onAbort);
+        return peer;
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        throw aborted ? new IwpcAbortError('connect', signal.reason) : error;
+      }
+    );
+  }
+
+  return {
+    open(url, openOptions) {
+      const href = new URL(url, host.location.href);
+      const features = [
+        openOptions.width === undefined ? '' : `width=${openOptions.width}`,
+        openOptions.height === undefined ? '' : `height=${openOptions.height}`,
+        openOptions.features ?? ''
+      ];
+      const target = openOptions.target ?? '_blank';
+      if (openOptions.noopener === true) {
+        const connectionId = createEpoch();
+        href.searchParams.set(CONNECTION_PARAM, connectionId);
+        // Listen first: a `noopener` child is never reachable afterwards.
+        const peer = start(
+          'parent',
+          parentBroadcastHandshake(
+            openOptions.channel ?? DEFAULT_CHANNEL,
+            connectionId
+          ),
+          openOptions
+        );
+        if (!disposed) {
+          host.open(href, target, featureString([...features, 'noopener']));
+        }
+        return peer;
+      }
+      const child = disposed
+        ? null
+        : host.open(href, target, featureString(features));
+      if (child === null) {
+        return Promise.reject(
+          disposed
+            ? new IwpcDisposedError('This iwpc instance was disposed')
+            : new IwpcHandshakeError(
+                'The window could not be opened (popup blocked?)'
+              )
+        );
+      }
+      return start(
+        'parent',
+        parentWindowHandshake(host, child, openOptions.origin ?? href.origin),
+        openOptions,
+        {
+          watch: (handle) =>
+            watchClosed(child, () => handle.gone('windowClosed'))
+        }
+      );
+    },
+
+    attach(target, attachOptions) {
+      return start(
+        'parent',
+        parentWindowHandshake(
+          host,
+          target,
+          attachOptions.origin ?? host.location.origin
+        ),
+        attachOptions,
+        {
+          watch: (handle) =>
+            watchClosed(target, () => handle.gone('windowClosed'))
+        }
+      );
+    },
+
+    connect(transport, connectOptions) {
+      return start(
+        connectOptions.role,
+        transportHandshake(transport, connectOptions.role),
+        connectOptions,
+        {
+          // One transport, one session: no second `$/connect` attempt.
+          maxAttempts: 1,
+          watch: (handle) =>
+            transport.onClose(() => handle.gone('transportClosed'))
+        }
+      );
+    },
+
+    parent<R extends ContractDefinition>(parentOptions: ParentOptions<R>) {
+      // One connection to the parent per page: two would each heal the
+      // other away (R7) forever.
+      if (parentPromise !== undefined) {
+        return parentPromise as unknown as Promise<Peer<R>>;
+      }
+      const handshake = parentHandshake(host, parentOptions);
+      const promise =
+        handshake === null
+          ? Promise.reject(
+              new IwpcHandshakeError(
+                'This window has no opener, no parent frame and no iwpc channel in its URL'
+              )
+            )
+          : start('child', handshake, parentOptions);
+      parentPromise = promise as unknown as Promise<Peer<ContractDefinition>>;
+      return promise;
+    },
+
+    bus(name, contract) {
+      if (disposed)
+        throw new IwpcDisposedError('This iwpc instance was disposed');
+      const bus = createBus(name, contract, options.onProtocolError);
+      const item = { close: () => bus.close() };
+      live.add(item);
+      return Object.freeze({
+        emit: bus.emit,
+        on: bus.on,
+        close() {
+          live.delete(item);
+          bus.close();
+        }
+      });
+    },
+
+    dispose
+  };
+}
+
+function parentHandshake(
+  host: Window,
+  options: ParentOptions<ContractDefinition>
+): Handshake | null {
+  const connectionId = new URL(host.location.href).searchParams.get(
+    CONNECTION_PARAM
+  );
+  if (connectionId !== null && connectionId !== '') {
+    return childBroadcastHandshake(
+      options.channel ?? DEFAULT_CHANNEL,
+      connectionId
+    );
+  }
+  const target =
+    host.opener !== null
+      ? (host.opener as Window)
+      : host.parent !== host
+        ? host.parent
+        : null;
+  if (target === null) return null;
+  return childWindowHandshake(
+    host,
+    target,
+    options.origin ?? host.location.origin
+  );
+}
+
+function featureString(parts: readonly string[]): string {
+  return parts.filter((part) => part !== '').join(',');
+}
