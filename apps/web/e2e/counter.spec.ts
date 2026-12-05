@@ -57,19 +57,48 @@ for (const t of TRANSPORTS) {
       await expect(count(page)).toHaveText('1');
     });
 
-    // Observed on the 0.x demo: after the child reloads, the parent's call to
-    // the child over postMessage times out (BroadcastChannel recovers). The
-    // v1 port must make this pass on both transports.
-    const title = 'child reloaded while connected: parent → child works';
-    const body = async ({ page }: { page: Page }) => {
+    // 0.x lost parent → child calls after a child reload over postMessage;
+    // v1 reconnects the same peer on both session kinds.
+    test('child reloaded while connected: parent → child works', async ({
+      page
+    }) => {
       const child = await reloadedChild(page);
+      await expect(page.getByText('Connected', { exact: true })).toBeVisible();
       await page
         .getByRole('button', { name: 'Increment child remotely' })
         .click();
       await expect(count(child)).toHaveText('1');
-    };
-    if (t === 'postmessage') test.fixme(title, body);
-    else test(title, body);
+    });
+
+    test('a valid add returns the child count; an invalid one is rejected with the schema issue', async ({
+      page
+    }) => {
+      const child = await openPopup(page, () =>
+        page.getByRole('button', { name: 'Open child' }).click()
+      );
+      await connected(child);
+      await connected(page);
+      const amount = page.getByLabel('Amount to add');
+      const outcome = page.getByTestId('add-outcome');
+
+      await amount.fill('5');
+      await page.getByRole('button', { name: 'Add to child' }).click();
+      await expect(outcome).toHaveText('child count is now 5');
+      await expect(count(child)).toHaveText('5');
+
+      for (const bad of ['-3', '0', '1.5']) {
+        await amount.fill(bad);
+        await page.getByRole('button', { name: 'Add to child' }).click();
+        await expect(outcome).toContainText("Invalid params for 'add'");
+        // The child's handler never ran.
+        await expect(count(child)).toHaveText('5');
+      }
+
+      await amount.fill('2');
+      await page.getByRole('button', { name: 'Add to child' }).click();
+      await expect(outcome).toHaveText('child count is now 7');
+      await expect(count(child)).toHaveText('7');
+    });
 
     test('child closed: parent neither hangs nor throws', async ({ page }) => {
       const child = await openPopup(page, () =>

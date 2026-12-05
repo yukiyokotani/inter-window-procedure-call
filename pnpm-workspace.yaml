@@ -16,5 +16,7 @@ minimumReleaseAgeExclude:
   - valibot@1.6.0
 
 permissions:
+  arktype:
+    skills: false
   tsdown:
     skills: false

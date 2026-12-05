@@ -1,12 +1,13 @@
 import { mount } from '@/mount';
 import { CounterChildBody } from '@/components/counter-child';
-import SNIPPET from '@/snippets/counter-postmessage-child.snippet.txt?highlight';
+import CONTRACT from '@/snippets/counter/contract.ts?highlight';
+import SNIPPET from '@/snippets/counter/child.tsx?highlight';
 
 function Page() {
   return (
     <CounterChildBody
-      transport='postMessage'
-      transportLabel='postMessage'
+      session='MessagePort'
+      contract={CONTRACT}
       snippet={SNIPPET}
     />
   );

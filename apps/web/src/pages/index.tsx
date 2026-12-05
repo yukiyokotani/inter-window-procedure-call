@@ -11,19 +11,19 @@ import {
   CardHeader,
   CardTitle
 } from '@/components/ui/card';
-import QUICK_START from '@/snippets/index.quick-start.txt?highlight&lang=ts';
+import QUICK_START from '@/snippets/quick-start.ts?highlight&lang=ts';
 
 type Demo = {
   href: string;
   title: string;
   subtitle: string;
   description: string;
-  badge: 'postMessage' | 'BroadcastChannel';
+  badge: 'MessagePort' | 'BroadcastChannel';
   icon: typeof Repeat;
 };
 
 const BADGE_CLASS: Record<Demo['badge'], string> = {
-  postMessage: 'bg-sky-500/15 text-sky-300 ring-sky-500/30',
+  MessagePort: 'bg-sky-500/15 text-sky-300 ring-sky-500/30',
   BroadcastChannel: 'bg-violet-500/15 text-violet-300 ring-violet-500/30'
 };
 
@@ -33,8 +33,8 @@ const demos: Demo[] = [
     title: 'Counter sync',
     subtitle: 'Fire-and-forget RPC',
     description:
-      'Each side increments the other. The simplest pattern: register a handler, invoke it from the other window. No return value.',
-    badge: 'postMessage',
+      'Each side increments the other. The simplest pattern: serve a handler, call it from the other window. No return value. Plus a validated call the child can reject.',
+    badge: 'MessagePort',
     icon: Repeat
   },
   {
@@ -42,43 +42,43 @@ const demos: Demo[] = [
     title: 'Counter sync',
     subtitle: 'Fire-and-forget RPC',
     description:
-      'Same demo. Child opens with noopener and runs on its own event loop — a busy parent never blocks the child or vice versa.',
+      'Same demo. The child opens with noopener, has no reference to the parent, and talks over its own BroadcastChannel session — usually on its own event loop.',
     badge: 'BroadcastChannel',
     icon: Repeat
   },
   {
     href: './dialog/postmessage/',
     title: 'Async return values',
-    subtitle: 'await invoke<…, T>()',
+    subtitle: 'await peer.call.method()',
     description:
-      'Open a child window as a remote dialog and await a typed result — pick a color, confirm, or enter text. Shared event loop with the parent.',
-    badge: 'postMessage',
+      "Open a child window as a remote dialog and await a typed result — pick a color, confirm, or enter text. Abort the call and the dialog's handler is told.",
+    badge: 'MessagePort',
     icon: MessagesSquare
   },
   {
     href: './dialog/broadcast/',
     title: 'Async return values',
-    subtitle: 'await invoke<…, T>()',
+    subtitle: 'await peer.call.method()',
     description:
-      'Same dialog flow, but with thread isolation: the popup runs on its own event loop so its UI stays responsive even when the parent is doing heavy work.',
+      'Same dialog flow over a noopener popup: its own BroadcastChannel session and, usually, its own event loop, so its UI stays responsive even when the parent is busy.',
     badge: 'BroadcastChannel',
     icon: MessagesSquare
   },
   {
     href: './fanout/postmessage/',
     title: 'Broadcast to all',
-    subtitle: 'broadcast()',
+    subtitle: 'one notify per peer',
     description:
-      'One call from the parent fans out to every other window on the same origin and channel. Fire-and-forget. Open several popups and watch them tick together.',
-    badge: 'postMessage',
+      'One loop on the parent notifies every child it opened. Fire-and-forget. Open several popups and watch them tick together.',
+    badge: 'MessagePort',
     icon: Megaphone
   },
   {
     href: './fanout/broadcast/',
     title: 'Broadcast to all',
-    subtitle: 'broadcast()',
+    subtitle: 'one notify per peer',
     description:
-      'Same fan-out call, but every popup runs on its own event loop. The handler still fires on each child even if one of them is busy with something else.',
+      'Same fan-out, but every popup is a noopener window with its own BroadcastChannel session. A stalled child does not hold up the others.',
     badge: 'BroadcastChannel',
     icon: Megaphone
   }
@@ -108,7 +108,7 @@ function QuickStart() {
           Quick start
         </span>
         <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
-          Register on one side. Invoke from the other.
+          Write the contract once. Call it from either side.
         </h2>
       </div>
       <CodeBlock snippet={QUICK_START} filename='example.ts' />
@@ -156,9 +156,10 @@ function Hero() {
         </span>
       </h1>
       <p className='max-w-xl text-balance text-base text-muted-foreground sm:text-lg'>
-        Talk to popups, child tabs, and detached windows like they were local
-        functions. Register on one side, invoke from the other — with timeouts,
-        abort signals, and a typed error hierarchy.
+        Talk to popups, iframes, and detached windows like they were local
+        functions. One schema-validated contract, JSON-RPC 2.0 on the wire,
+        timeouts, abort signals that reach the other window, and a typed error
+        hierarchy.
       </p>
       <div className='mt-2 flex flex-col items-center gap-3 sm:flex-row'>
         <div className='inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2 font-mono text-sm text-foreground/90'>
@@ -184,14 +185,11 @@ function Demos() {
           Demos
         </span>
         <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
-          Three patterns, two transports
+          Three patterns, two connection modes
         </h2>
         <p className='max-w-2xl text-sm text-muted-foreground'>
-          Each row is the same demo over two transports. The call shape is
-          identical — the difference is what happens to your event loop.
-          <br />
-          Open the parent and child side by side and watch DevTools for verbose
-          logs.
+          Each row is the same demo in two connection modes. The call shape is
+          identical — the difference is how the windows are connected.
         </p>
       </div>
       <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
@@ -212,14 +210,20 @@ function TransportNote() {
           Why BroadcastChannel?
         </span>
         <p className='text-sm leading-relaxed text-foreground/90'>
-          The BroadcastChannel transport opens the child with{' '}
-          <code className='font-mono text-foreground'>noopener</code>, so the
-          two windows live on{' '}
-          <strong className='font-semibold'>independent event loops</strong>.
-          Heavy work in one window — a long parse, a layout thrash, a CPU spike
-          — does not stall the other. The API surface is identical to the
-          postMessage transport; reach for it when the popup needs to stay
-          responsive regardless of what the parent is doing.
+          The default mode keeps{' '}
+          <code className='font-mono text-foreground'>window.opener</code>: the
+          parent hands the child one end of a dedicated{' '}
+          <code className='font-mono text-foreground'>MessageChannel</code>, and
+          nobody else can observe the traffic. In the other mode the child opens
+          with <code className='font-mono text-foreground'>noopener</code>, so
+          the two windows are in{' '}
+          <strong className='font-semibold'>
+            separate browsing context groups
+          </strong>{' '}
+          and usually on independent event loops: heavy work in one window does
+          not stall the other. They find each other through a{' '}
+          <code className='font-mono text-foreground'>BroadcastChannel</code>{' '}
+          (same origin only) and the API is identical.
         </p>
       </div>
     </div>

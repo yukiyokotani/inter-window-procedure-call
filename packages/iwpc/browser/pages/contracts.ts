@@ -1,6 +1,6 @@
 import * as v from 'valibot';
 
-import { defineContract } from '../../src/v1';
+import { defineContract } from '../../src';
 
 export const parentApi = defineContract({
   add: {

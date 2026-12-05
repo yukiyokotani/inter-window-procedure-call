@@ -19,7 +19,8 @@
     "lucide-react": "^1.16.0",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "tailwind-merge": "^3.6.0"
+    "tailwind-merge": "^3.6.0",
+    "valibot": "^1.6.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

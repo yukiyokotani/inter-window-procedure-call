@@ -1,9 +1,13 @@
 import { defineConfig } from 'tsdown';
 
 export default defineConfig({
-  // One line per public entry point, e.g. add `react: 'src/react/index.ts'`
-  // here to publish a `./react` subpath.
-  entry: { index: 'src/index.ts' },
+  // One line per public entry point (and per `exports` / `publishConfig`
+  // entry in package.json).
+  entry: {
+    index: 'src/index.ts',
+    react: 'src/react/index.ts',
+    testing: 'src/testing.ts'
+  },
   format: 'esm',
   platform: 'neutral',
   target: 'es2022',

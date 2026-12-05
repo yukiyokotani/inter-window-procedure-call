@@ -1,7 +1,7 @@
-import type { IwpcWindowAgent } from '@silurus/iwpc';
-import { type IwpcOptions, useIwpcReady, useIwpcWindow } from '@silurus/iwpc';
-import { ExternalLink, Minus, Plus } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { implement, type Peer } from '@silurus/iwpc';
+import { useIwpc, usePeerState } from '@silurus/iwpc/react';
+import { ExternalLink, Minus, Plus, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
 import type { Highlighted } from '@/lib/highlight';
@@ -13,70 +13,74 @@ import {
   CardHeader,
   CardTitle
 } from '@/components/ui/card';
-import { WindowFrame } from '@/components/window-frame';
-import { PROCEDURES } from '@/lib/procedures';
-import { readinessToStatus } from '@/lib/readiness';
-
-type Transport = NonNullable<IwpcOptions['transport']>;
+import { Input } from '@/components/ui/input';
+import { WindowFrame, type Session } from '@/components/window-frame';
+import { useCounter } from '@/lib/use-counter';
+import { childApi, parentApi } from '@/snippets/counter/contract';
 
 type Props = {
-  transport: Transport;
-  transportLabel: 'postMessage' | 'BroadcastChannel';
+  /** `noopener`: the child runs over a BroadcastChannel session. */
+  noopener: boolean;
+  session: Session;
   intro: React.ReactNode;
+  contract: Highlighted;
   snippet: Highlighted;
 };
 
 export function CounterParentBody({
-  transport,
-  transportLabel,
+  noopener,
+  session,
   intro,
+  contract,
   snippet
 }: Props) {
-  const iwpcWindow = useIwpcWindow({ debug: true, transport });
-  const readiness = useIwpcReady(iwpcWindow);
-  const [count, setCount] = useState(0);
-  const [child, setChild] = useState<IwpcWindowAgent | null>(null);
-  const childRef = useRef<IwpcWindowAgent | null>(null);
+  const counter = useCounter();
+  const iwpc = useIwpc({
+    serve: implement(parentApi, { increment: () => void counter.add(1) })
+  });
+  const [child, setChild] = useState<Peer<typeof childApi> | null>(null);
+  const state = usePeerState(child);
+  const [by, setBy] = useState('5');
+  const [outcome, setOutcome] = useState<{
+    kind: 'ok' | 'error';
+    text: string;
+  } | null>(null);
 
-  const incrementCounter = useCallback(() => {
-    setCount((c) => c + 1);
-  }, []);
-
-  useEffect(() => {
-    iwpcWindow?.register(PROCEDURES.INCREMENT_COUNTER, incrementCounter);
-    return () => {
-      iwpcWindow?.unregister(PROCEDURES.INCREMENT_COUNTER);
-    };
-  }, [iwpcWindow, incrementCounter]);
-
-  const openChild = useCallback(async () => {
+  const openChild = async () => {
     try {
-      const agent = await iwpcWindow?.open('./child/', {
+      const peer = await iwpc?.open('./child/', {
+        remote: childApi,
+        noopener,
         width: 520,
         height: 540,
-        top: 80,
-        left: 720
+        features: 'top=80,left=720'
       });
-      if (agent) {
-        childRef.current = agent;
-        setChild(agent);
-      }
+      if (peer !== undefined) setChild(peer);
     } catch (e) {
       console.error(e);
     }
-  }, [iwpcWindow]);
+  };
 
-  const invokeChild = useCallback(() => {
-    void childRef.current?.invoke(PROCEDURES.INCREMENT_COUNTER, undefined);
-  }, []);
+  // The number goes out as typed: the sender does not validate, the child does.
+  const addToChild = async () => {
+    if (child === null) return;
+    try {
+      const total = await child.call.add({ by: Number(by) });
+      setOutcome({ kind: 'ok', text: `child count is now ${total}` });
+    } catch (e) {
+      setOutcome({
+        kind: 'error',
+        text: e instanceof Error ? e.message : String(e)
+      });
+    }
+  };
 
   return (
     <WindowFrame
       title='Counter — Parent'
       role='Parent'
-      transport={transportLabel}
-      windowId={iwpcWindow?.windowId}
-      status={readinessToStatus(readiness)}
+      session={session}
+      status={state ?? 'idle'}
     >
       <Card className='bg-card/60 backdrop-blur-sm'>
         <CardHeader>
@@ -92,18 +96,15 @@ export function CounterParentBody({
               data-testid='count'
               className='font-mono text-5xl font-semibold tabular-nums'
             >
-              {count}
+              {counter.count}
             </span>
           </div>
           <div className='flex flex-wrap items-center gap-2'>
-            <Button
-              variant='secondary'
-              onClick={() => setCount((c) => Math.max(0, c - 1))}
-            >
+            <Button variant='secondary' onClick={() => counter.add(-1)}>
               <Minus className='size-4' />
               Local −
             </Button>
-            <Button onClick={() => setCount((c) => c + 1)}>
+            <Button onClick={() => counter.add(1)}>
               <Plus className='size-4' />
               Local +
             </Button>
@@ -120,11 +121,15 @@ export function CounterParentBody({
           </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-wrap items-center gap-2'>
-          <Button onClick={openChild} disabled={!iwpcWindow}>
+          <Button onClick={openChild} disabled={iwpc === null}>
             <ExternalLink className='size-4' />
             Open child
           </Button>
-          <Button variant='outline' onClick={invokeChild} disabled={!child}>
+          <Button
+            variant='outline'
+            onClick={() => child?.notify.increment()}
+            disabled={state !== 'connected'}
+          >
             <Plus className='size-4' />
             Increment child remotely
           </Button>
@@ -133,12 +138,60 @@ export function CounterParentBody({
 
       <Card className='bg-card/60 backdrop-blur-sm'>
         <CardHeader>
-          <CardTitle>Code</CardTitle>
+          <CardTitle>Validation</CardTitle>
           <CardDescription>
-            The whole flow on the parent side. The child mirrors it.
+            The child&apos;s contract accepts a positive whole number. Send
+            anything else (<code className='font-mono'>0</code>,{' '}
+            <code className='font-mono'>-3</code>,{' '}
+            <code className='font-mono'>1.5</code>): the child rejects it before
+            its handler runs, and the call fails here with the schema&apos;s
+            issues.
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className='flex flex-col gap-3'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <Input
+              aria-label='Amount to add'
+              type='number'
+              className='w-28'
+              value={by}
+              onChange={(e) => setBy(e.target.value)}
+            />
+            <Button
+              variant='outline'
+              onClick={addToChild}
+              disabled={state !== 'connected'}
+            >
+              <ShieldCheck className='size-4' />
+              Add to child
+            </Button>
+          </div>
+          {outcome !== null && (
+            <p
+              role='status'
+              data-testid='add-outcome'
+              className={
+                outcome.kind === 'ok'
+                  ? 'font-mono text-sm text-emerald-400'
+                  : 'font-mono text-sm text-destructive'
+              }
+            >
+              {outcome.text}
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className='bg-card/60 backdrop-blur-sm'>
+        <CardHeader>
+          <CardTitle>Code</CardTitle>
+          <CardDescription>
+            The contract both windows share, and the parent side. The child
+            mirrors it.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className='flex flex-col gap-3'>
+          <CodeBlock snippet={contract} filename='contract.ts' />
           <CodeBlock snippet={snippet} filename='parent.tsx' />
         </CardContent>
       </Card>

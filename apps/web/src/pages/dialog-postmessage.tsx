@@ -1,26 +1,31 @@
 import { mount } from '@/mount';
 import { ReturnValueParentBody } from '@/components/return-value-parent';
-import PARENT_SNIPPET from '@/snippets/dialog-postmessage.parent-snippet.txt?highlight';
-import CHILD_SNIPPET from '@/snippets/dialog-postmessage.child-snippet.txt?highlight';
+import CONTRACT from '@/snippets/dialog/contract.ts?highlight';
+import PARENT_SNIPPET from '@/snippets/dialog/parent.port.tsx?highlight';
+import CHILD_SNIPPET from '@/snippets/dialog/child.tsx?highlight';
 
 function Page() {
   return (
     <ReturnValueParentBody
-      transport='postMessage'
-      transportLabel='postMessage'
+      noopener={false}
+      session='MessagePort'
       childRoute='./child/'
+      contractSnippet={CONTRACT}
       parentSnippet={PARENT_SNIPPET}
       childSnippet={CHILD_SNIPPET}
       intro={
         <>
-          The return-value pattern over the legacy{' '}
-          <code className='font-mono'>postMessage</code> transport. The call
-          shape is identical to the BroadcastChannel demo — what differs is that{' '}
+          The return-value pattern over a{' '}
           <strong className='font-semibold text-foreground'>
-            the child shares the parent&apos;s event loop
+            dedicated MessagePort
           </strong>
-          . Pick this transport when you want the simplest setup; pick
-          BroadcastChannel when the child runs alongside a busy parent.
+          . The call shape is identical to the BroadcastChannel demo — what
+          differs is that the popup is opened normally, keeps{' '}
+          <code className='font-mono'>window.opener</code>, and may share the
+          parent&apos;s event loop. Pick this when you want the simplest setup,
+          or when the popup is cross-origin; pick the{' '}
+          <code className='font-mono'>noopener</code> session when the popup
+          must stay responsive whatever the parent is doing.
         </>
       }
     />

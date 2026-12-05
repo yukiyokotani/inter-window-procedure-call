@@ -1,5 +1,6 @@
-import { type IwpcOptions, useIwpcReady, useIwpcWindow } from '@silurus/iwpc';
-import { useCallback, useEffect, useState } from 'react';
+import { implement } from '@silurus/iwpc';
+import { useIwpc, useParent } from '@silurus/iwpc/react';
+import { useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
 import type { Highlighted } from '@/lib/highlight';
@@ -10,51 +11,36 @@ import {
   CardHeader,
   CardTitle
 } from '@/components/ui/card';
-import { WindowFrame } from '@/components/window-frame';
-import { PROCEDURES } from '@/lib/procedures';
-import { readinessToStatus } from '@/lib/readiness';
-
-type Transport = NonNullable<IwpcOptions['transport']>;
+import { WindowFrame, type Session } from '@/components/window-frame';
+import { childApi, parentApi } from '@/snippets/fanout/contract';
 
 type Props = {
-  transport: Transport;
-  transportLabel: 'postMessage' | 'BroadcastChannel';
+  session: Session;
+  contract: Highlighted;
   snippet: Highlighted;
 };
 
-export function FanoutChildBody({ transport, transportLabel, snippet }: Props) {
-  const iwpcWindow = useIwpcWindow({ debug: true, transport });
-  const readiness = useIwpcReady(iwpcWindow);
+export function FanoutChildBody({ session, contract, snippet }: Props) {
   const [count, setCount] = useState(0);
-
-  const increment = useCallback(() => {
-    setCount((c) => c + 1);
-  }, []);
-
-  useEffect(() => {
-    iwpcWindow?.register(PROCEDURES.INCREMENT_COUNTER, increment);
-    return () => iwpcWindow?.unregister(PROCEDURES.INCREMENT_COUNTER);
-  }, [iwpcWindow, increment]);
+  const iwpc = useIwpc({
+    serve: implement(childApi, { increment: () => setCount((c) => c + 1) })
+  });
+  const { state } = useParent(iwpc, { remote: parentApi });
 
   return (
     <WindowFrame
       title='Broadcast listener'
       role='Child'
-      transport={transportLabel}
-      windowId={iwpcWindow?.windowId}
-      parentId={iwpcWindow?.parentWindowId}
-      status={readinessToStatus(readiness)}
+      session={session}
+      status={state}
     >
       <Card className='bg-card/60 backdrop-blur-sm'>
         <CardHeader>
           <CardTitle>Local counter</CardTitle>
           <CardDescription>
-            This counter ticks up every time the parent fires
-            <code className='font-mono'>
-              {' '}
-              broadcast(&apos;INCREMENT_COUNTER&apos;)
-            </code>
-            . No direct invoke, no return value — just a fan-out call.
+            This counter ticks up every time the parent notifies its{' '}
+            <code className='font-mono'>increment</code>. No return value — just
+            a fan-out notification.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -77,7 +63,8 @@ export function FanoutChildBody({ transport, transportLabel, snippet }: Props) {
           <CardTitle>Code</CardTitle>
           <CardDescription>The child side.</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className='flex flex-col gap-3'>
+          <CodeBlock snippet={contract} filename='contract.ts' />
           <CodeBlock snippet={snippet} filename='child.tsx' />
         </CardContent>
       </Card>

@@ -23,18 +23,27 @@
     ],
     "typescript/await-thenable": "error",
     "react/rules-of-hooks": "error",
-    "react/exhaustive-deps": "error",
-    "no-unused-expressions": "off",
-    "typescript/no-meaningless-void-operator": "off",
-    "react/refs": "off",
-    "react/set-state-in-effect": "off"
+    "react/exhaustive-deps": "error"
   },
   "ignorePatterns": ["**/dist/**", "**/node_modules/**", ".pack/**"],
   "overrides": [
     {
       "files": ["**/*.test-d.ts"],
       "rules": {
-        "typescript/no-floating-promises": "off"
+        "typescript/no-floating-promises": "off",
+        "typescript/no-meaningless-void-operator": "off"
+      }
+    },
+    {
+      "files": ["apps/web/src/**"],
+      "rules": {
+        "import/default": "off"
+      }
+    },
+    {
+      "files": ["packages/iwpc/src/core/selectors.ts"],
+      "rules": {
+        "typescript/no-meaningless-void-operator": "off"
       }
     }
   ]
