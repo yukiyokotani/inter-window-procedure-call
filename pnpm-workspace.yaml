@@ -1,3 +1,20 @@
 packages:
   - "apps/*"
   - "packages/*"
+
+# Versions shared by more than one workspace package live here; packages refer
+# to them with `catalog:`.
+catalog:
+  "@types/node": ^26.6.11
+  "@types/react": ^19.3.3
+  "@types/react-dom": ^19.3.0
+  react: ^19.3.1
+  react-dom: ^19.3.1
+  typescript: ^7.0.2
+
+minimumReleaseAgeExclude:
+  - valibot@1.6.0
+
+permissions:
+  tsdown:
+    skills: false
