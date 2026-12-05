@@ -21,13 +21,15 @@ import type { HeartbeatOptions, Peer, PeerHandle } from './peer';
 import type { Transport } from './transport';
 import { createEpoch } from './wire';
 
-export interface IwpcOptions {
+export interface IwpcOptions<
+  S extends ContractDefinition = ContractDefinition
+> {
   /**
    * What this window serves: one implementation for every peer of this
    * window (each handler learns the caller from `ctx.peer`). Without it,
    * every request is answered "method not found".
    */
-  readonly serve?: Implementation<ContractDefinition> | undefined;
+  readonly serve?: Implementation<S> | undefined;
   /** Default call timeout in ms (per call: `{ timeout }`). Default 30 000. */
   readonly timeout?: number | undefined;
   /** Default handshake timeout in ms (R4). Default 10 000. */
@@ -151,7 +153,13 @@ const DEFAULT_CHANNEL = 'iwpc';
  * await child.call.add({ a: 1, b: 2 });
  * ```
  */
-export function createIwpc(host: Window, options: IwpcOptions = {}): Iwpc {
+export function createIwpc<S extends ContractDefinition = ContractDefinition>(
+  host: Window,
+  options: IwpcOptions<S> = {}
+): Iwpc {
+  // `implement()` checked the handlers against their contract; from here on
+  // the peer only looks them up by name.
+  const serve = options.serve as Implementation<ContractDefinition> | undefined;
   const live = new Set<{ close(): void }>();
   let disposed = false;
   let parentPromise: Promise<Peer<ContractDefinition>> | undefined;
@@ -192,7 +200,7 @@ export function createIwpc(host: Window, options: IwpcOptions = {}): Iwpc {
       role,
       remote: connection.remote,
       handshake,
-      serve: options.serve,
+      serve,
       timeout: connection.timeout ?? options.timeout ?? DEFAULT_TIMEOUT,
       handshakeTimeout:
         connection.handshakeTimeout ??

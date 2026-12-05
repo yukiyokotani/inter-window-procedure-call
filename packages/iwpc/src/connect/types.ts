@@ -30,7 +30,7 @@ export interface Handshake {
    */
   post(message: JsonRpcMessage, session?: Transport): void;
   /** Parent only: a new session transport for `$/connect` id `connectId` (R1). */
-  createSession?(connectId: JsonRpcId): Transport;
+  readonly createSession?: ((connectId: JsonRpcId) => Transport) | undefined;
   /** Stop listening; release everything not handed to the peer. Idempotent. */
   close(): void;
 }

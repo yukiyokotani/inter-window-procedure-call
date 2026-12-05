@@ -23,13 +23,23 @@ export function transportHandshake(
 ): Handshake {
   const sessionListeners = new Set<(data: unknown) => void>();
   const connectIds = new Set<unknown>();
+  /** Parent: the `$/connect` id it answered. */
+  let accepted: unknown;
   let unsubscribe: (() => void) | undefined;
 
   const isHandshake = (data: unknown): boolean => {
     try {
       if (typeof data !== 'object' || data === null) return false;
       const message = data as { method?: unknown; id?: unknown };
-      if (role === 'parent') return message.method === ReservedMethod.Connect;
+      if (role === 'parent') {
+        // Once a session runs on this transport, a `$/connect` with another
+        // id cannot start a new one (there is no second transport): it goes
+        // to the session, which answers it "method not found".
+        return (
+          message.method === ReservedMethod.Connect &&
+          (accepted === undefined || message.id === accepted)
+        );
+      }
       return message.method === undefined && connectIds.has(message.id);
     } catch {
       return false;
@@ -71,6 +81,7 @@ export function transportHandshake(
       ) {
         connectIds.add(message.id);
       }
+      if (role === 'parent' && 'result' in message) accepted = message.id;
       transport.send(message);
     },
     close() {

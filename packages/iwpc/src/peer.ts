@@ -405,9 +405,9 @@ class PeerShell<R extends ContractDefinition> {
     }
     // Parent: a new session transport per accepted `$/connect` (R1). The
     // previous one was closed by the `closeTransport` before this (R8).
-    const create = this.#config.handshake.createSession;
-    if (create === undefined) return;
-    this.#register(id, create.call(this.#config.handshake, connectId));
+    const handshake = this.#config.handshake;
+    if (handshake.createSession === undefined) return;
+    this.#register(id, handshake.createSession(connectId));
   }
 
   #send(
