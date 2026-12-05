@@ -5,7 +5,7 @@ import { Topic } from '../topic/topic';
 
 import { IWPC_WINDOW_ID_QUERY_PARAM } from './constants';
 import { DEFAULT_IWPC_CHANNEL_NAME, IwpcWindow } from './iwpcWindow';
-import { IwpcMessage } from './message';
+import type { IwpcMessage } from './message';
 
 const live: IwpcWindow[] = [];
 

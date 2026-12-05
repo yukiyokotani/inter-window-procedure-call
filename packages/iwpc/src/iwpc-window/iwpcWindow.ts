@@ -1,6 +1,6 @@
 import { nanoid } from 'nanoid';
 
-import { Subscription } from '../topic/subscription';
+import type { Subscription } from '../topic/subscription';
 import { Topic } from '../topic/topic';
 
 import {
@@ -14,7 +14,7 @@ import {
 } from './errors';
 import { IwpcWindowAgent } from './iwpcWindowAgent';
 import { Logger } from './logger';
-import {
+import type {
   IwpcBroadcastMessage,
   IwpcMessage,
   IwpcReturnMessage,

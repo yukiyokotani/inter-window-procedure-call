@@ -9,7 +9,7 @@ import {
   IwpcTimeoutError
 } from './errors';
 import { IwpcWindowAgent } from './iwpcWindowAgent';
-import { IwpcMessage, IwpcReturnMessage } from './message';
+import type { IwpcMessage, IwpcReturnMessage } from './message';
 
 const topics: Topic<'IWPC', IwpcMessage>[] = [];
 const agents: IwpcWindowAgent[] = [];

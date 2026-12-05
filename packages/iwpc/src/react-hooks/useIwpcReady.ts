@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 
-import { IwpcWindow } from '../iwpc-window/iwpcWindow';
+import type { IwpcWindow } from '../iwpc-window/iwpcWindow';
 
 /**
  * Track an {@link IwpcWindow}'s readiness as React state so components can

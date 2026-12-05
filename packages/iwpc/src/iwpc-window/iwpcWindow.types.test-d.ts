@@ -3,10 +3,10 @@
  * `expectTypeOf`-style assertions are intentionally written as `satisfies`
  * checks so a regression in the public signatures fails the type check.
  */
-import { Topic } from '../topic/topic';
+import type { Topic } from '../topic/topic';
 
-import { IwpcWindow } from './iwpcWindow';
-import { IwpcWindowAgent } from './iwpcWindowAgent';
+import type { IwpcWindow } from './iwpcWindow';
+import type { IwpcWindowAgent } from './iwpcWindowAgent';
 import type { IwpcMessage } from './message';
 
 declare const win: IwpcWindow;

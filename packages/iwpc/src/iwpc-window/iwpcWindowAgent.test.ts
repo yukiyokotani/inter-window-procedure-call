@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Topic } from '../topic/topic';
 
 import { IwpcWindowAgent } from './iwpcWindowAgent';
-import {
+import type {
   IwpcInvokeMessage,
   IwpcMessage,
   IwpcReturnMessage
