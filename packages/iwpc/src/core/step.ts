@@ -699,9 +699,14 @@ function closed<S extends PeerState>(state: S): S {
 // ---------------------------------------------------------------------------
 // Handshake
 
-/** `"<epoch>:<attempt>"`: the id of the child's current `$/connect` (R3). */
+/**
+ * `"<epoch>:c<attempt>"`: the id of the child's current `$/connect` (R3).
+ * The `c` keeps it apart from request ids, `"<epoch>:<n>"` (R16): over
+ * `iwpc.connect` one transport carries both, and the child tells a
+ * `$/connect` result from a response by its id alone.
+ */
 export function connectId(state: ChildState): string {
-  return `${state.epoch}:${state.attempt}`;
+  return `${state.epoch}:c${state.attempt}`;
 }
 
 /** `ConnectRetry`: post the current attempt's `$/connect` (again). */

@@ -81,7 +81,8 @@ type JsonRpcMessage =
 - Batches are not supported: an array message is answered with
   `-32600 Invalid Request` (`id: null`).
 - Ids this library generates are strings `"<epoch>:<counter>"`, where `epoch`
-  is a random nonce created per page load. Ids are therefore unique across
+  is a random nonce created per page load; a `$/connect` id is
+  `"<epoch>:c<attempt>"`, so it never equals a request id (R16). Ids are therefore unique across
   reloads and a stale response can never match a new call. Inbound ids may be
   any string or finite number.
 
@@ -213,7 +214,7 @@ authoritative; its README gives the counterexample behind each rule.
 - **R2** `step` acts on a session message only if it came from the current
   transport and the peer is `connected`; everything else is dropped. Events
   carry their transport.
-- **R3** The child retries `$/connect` with the same id (`<epoch>:<attempt>`)
+- **R3** The child retries `$/connect` with the same id (`<epoch>:c<attempt>`)
   until a result arrives or its handshake timer fires. The parent ignores a
   `$/connect` whose id is the one it accepted last.
 - **R4** The parent has a handshake timeout too; `open()` / `attach()` reject
@@ -254,6 +255,9 @@ authoritative; its README gives the counterexample behind each rule.
 - **R15** A parent page that goes away (a reload included) ends its children's
   sessions for good: its final `$/bye` closes them (`bye`). The new page is a
   new peer and does not adopt children.
+- **R16** `$/connect` ids and request ids are disjoint: over `iwpc.connect`
+  the handshake and the session share one transport, and the child tells a
+  `$/connect` result from a response by its id.
 
 **Reload.** A reloaded child has a new `epoch` and sends `$/connect` again.
 The parent keeps the same `Peer` object, rejects every pending outbound call
@@ -342,6 +346,8 @@ Properties the model must establish (the verification work refines these):
 - **SuspendIsQuiet** — a page in the back/forward cache holds no session.
 - **PinnedToFirstPage** — a pinned parent only ever serves the first child
   page it accepted.
+- **IdSpaces** — no call of a child page has the id of one of its
+  `$/connect` attempts.
 
 ## Public API
 

@@ -45,11 +45,12 @@ describe('REDTEAM types: runtime', () => {
   // result (onProtocolError 'invalidConnectResult') and the call times out.
   // Every call from a child-role peer should resolve.
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/38
-  it.fails('a child-role peer can make two calls in a row', async () => {
+  // Fixed (#38): `$/connect` ids are `<epoch>:c<attempt>` (R16).
+  it('a child-role peer can make two calls in a row', async () => {
     const c = defineContract({ a: { result: z.number() } });
     const peer = await pair(c, implement(c, { a: () => 1 }), 'child');
     await expect(peer.call.a()).resolves.toBe(1);
-    await expect(peer.call.a()).resolves.toBe(1); // IwpcTimeoutError today
+    await expect(peer.call.a()).resolves.toBe(1);
   });
 
   // REDTEAM (T6): a literal `__proto__` key vanishes from the contract.

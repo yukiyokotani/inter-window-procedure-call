@@ -49,7 +49,7 @@ again, the one case in which two parent loads could interfere (R15). Either
 page can be frozen into the back/forward cache and restored, `MaxFreezes`
 times in all; a frozen page runs nothing and may never come back (R13).
 
-- **Handshake.** The child posts `$/connect` with id `<epoch>:<attempt>`,
+- **Handshake.** The child posts `$/connect` with id `<epoch>:c<attempt>`,
   retrying the same id until a result arrives or its handshake timer fires.
   The parent accepts any id other than the one it accepted last, ends the
   current session, creates a new session transport (a _link_) and replies.
@@ -90,6 +90,11 @@ while the action it fires is enabled.
 
 ## Assumptions
 
+- The handshake and the session travel on separate channels (`hs`,
+  `hsBack` and the links). `iwpc.connect` carries both on one transport and
+  tells them apart by id, so the model checks that no call id of a child
+  page is one of its `$/connect` ids (IdSpaces, R16); the explorer checks
+  the same of every request the code sends, pings included.
 - A message posted on a session transport reaches the child only once the
   child has taken that transport from a `$/connect` result; until then it
   waits (a `MessagePort` queues until started; the child's broadcast session
@@ -188,6 +193,7 @@ the check can fail (`mutants/<Property>.cfg`).
 | **RunOnce** (added, R12)                      | The callee runs at most one handler per request, also when the request is delivered twice.                             | A duplicated request runs a side effect twice (a payment, an insert) and is answered twice.                                                        | `MutantNoRequestMemory`: the callee drops a repeated id only while its handler runs.                      |
 | **SuspendIsQuiet** (added, R13)               | A page in the back/forward cache holds no session: no pending call, no running handler, no transport.                  | A restored page resumes a session the other side gave up on: calls hang, handlers answer into a dead port, the other side never learns.            | `MutantFreezeKeepsSession`: `pagehide`/`pageshow` with `persisted` do nothing.                            |
 | **PinnedToFirstPage** (added, R14)            | A pinned parent only ever serves the first child page it accepted.                                                     | A sandboxed frame that navigates itself to another document (a link in a widget) takes over the session, with the parent's data and procedures.    | `MutantNoPin`: a pinned parent accepts `$/connect` from any child page.                                   |
+| **IdSpaces** (added, R16)                     | No call of a child page carries the id of one of that page's `$/connect` attempts.                                     | Over `iwpc.connect` (one transport) the child takes a call's response for a `$/connect` result: every second call and ping times out (#38).        | `MutantSharedIdSpace`: `$/connect` ids are `<epoch>:<attempt>`, the shape of call ids.                    |
 
 `TypeOK` is also checked. EventualSettle and HandshakeConverges are temporal
 properties under the fairness above; the rest are invariants.
@@ -295,6 +301,17 @@ stay `connected` with nothing getting through.
   both sides stayed `connected` on different links. With the old page's final
   `$/bye` delivered the child closes instead; when it is lost (a fault) the
   new result heals it (`deep/IwpcDeepParentReloadFaults.cfg`).
+- **R16. `$/connect` ids and request ids never meet.** A `$/connect` id is
+  `<epoch>:c<attempt>`, a request id `<epoch>:<n>`. _Why:_ TLC
+  (`IwpcChildCalls.cfg`, IdSpaces, 5 states): the child connects with
+  `$/connect` `<<1, 1>>`, then calls; the call's id is `<<1, 1>>` too. The
+  model keeps the handshake on its own channel, so nothing went wrong there,
+  but `iwpc.connect` carries both on one transport and routes a response by
+  its id: the second call (code ids count from 0) and the second ping were
+  taken for an invalid `$/connect` result and timed out (#38, found by the
+  red team, not by the explorer: the explorer delivered handshake and session
+  messages on separate channels, as the model does). The explorer now
+  records every id the code sends and checks the same invariant.
 - **R11. A handler's signal aborts at most once.** Session end aborts only
   handlers whose signal has not fired; `$/cancel` for an unknown, finished or
   already-aborted id is a no-op. (The design states the goal; the model shows
