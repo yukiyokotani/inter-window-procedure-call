@@ -267,8 +267,8 @@ unlike 0.x, where abort only abandoned the local promise.
 ## Tooling
 
 pnpm workspaces only (no Turborepo, no shared config packages): one root
-ESLint flat config, one root `tsconfig.base.json`, tsdown for the library
-build, vitest for tests, and `publint` + `@arethetypeswrong/cli` on the packed
+Oxlint (type-aware) and Oxfmt config, one root `tsconfig.base.json`, tsdown for
+the library build, vitest for tests, and `publint` + `@arethetypeswrong/cli` on the packed
 library in CI.
 
 ## Non-goals for v1

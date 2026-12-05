@@ -454,15 +454,17 @@ Enable `debug: true` on the `IwpcWindow` to log every envelope and lifecycle eve
 This repository is a pnpm workspace. There is no extra build orchestrator — every script runs through `pnpm` directly.
 
 ```sh
-pnpm install      # install dependencies
+pnpm install        # install dependencies (Node 26+, pnpm 12)
 
-pnpm dev          # run dev scripts in every package that has one
-pnpm dev:web      # just the Next.js sample app
+pnpm dev            # run dev scripts in every package that has one
+pnpm dev:web        # just the Vite demo site
 
-pnpm build        # build every package that defines `build`
-pnpm test         # run the test suite
+pnpm build          # build the library (tsdown) and the demo site (Vite)
+pnpm test           # run the test suite (Vitest)
+pnpm typecheck      # tsc, including the *.test-d.ts type tests
+pnpm check:package  # publint + are-the-types-wrong on the packed library
 
-pnpm lint
+pnpm lint           # Oxlint (type-aware) + Oxfmt format check
 pnpm lint:fix
-pnpm format
+pnpm format         # Oxfmt
 ```

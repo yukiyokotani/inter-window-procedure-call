@@ -22,19 +22,22 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: 26
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Lint
+      - name: Lint and format check
         run: pnpm lint
 
+      - name: Typecheck (includes the *.test-d.ts type tests)
+        run: pnpm typecheck
+
       - name: Test
-        run: pnpm -r --filter @silurus/iwpc test
+        run: pnpm test
 
-      - name: Build package
-        run: pnpm -r --filter @silurus/iwpc build
+      - name: Build library and demo site
+        run: pnpm build
 
-      - name: Build demo site
-        run: pnpm -r --filter web build
+      - name: Check the packed library (publint, are-the-types-wrong)
+        run: pnpm check:package
