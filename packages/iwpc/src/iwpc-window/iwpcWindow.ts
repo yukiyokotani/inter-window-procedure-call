@@ -1,6 +1,6 @@
 import { nanoid } from 'nanoid';
 
-import { Subscription } from '../topic/subscription';
+import type { Subscription } from '../topic/subscription';
 import { Topic } from '../topic/topic';
 
 import {
@@ -14,7 +14,7 @@ import {
 } from './errors';
 import { IwpcWindowAgent } from './iwpcWindowAgent';
 import { Logger } from './logger';
-import {
+import type {
   IwpcBroadcastMessage,
   IwpcMessage,
   IwpcReturnMessage,
@@ -162,7 +162,8 @@ export class IwpcWindow extends Logger {
     }
 
     this._boundNotifyHandler = this._notifyWindowIdMessageHandler.bind(this);
-    this._boundReceivedHandler = this._receivedWindowIdMessageHandler.bind(this);
+    this._boundReceivedHandler =
+      this._receivedWindowIdMessageHandler.bind(this);
 
     this._log(
       '⚙️ Constructor executed,',
@@ -346,9 +347,7 @@ export class IwpcWindow extends Logger {
         '🆔⏱ The process timed out without receiving a message of ID receipt from the parent window.'
       );
       this._rejectReady(
-        new IwpcHandshakeError(
-          'IwpcWindow handshake with parent timed out.'
-        )
+        new IwpcHandshakeError('IwpcWindow handshake with parent timed out.')
       );
     }, INITIALIZATION_TIMEOUT);
 
@@ -409,9 +408,7 @@ export class IwpcWindow extends Logger {
       return;
     }
     if (!event.source || !messageEventSourceIsWindow(event.source)) {
-      this._debug(
-        '🆔📬 Ignored ID notification: source is not a window.'
-      );
+      this._debug('🆔📬 Ignored ID notification: source is not a window.');
       return;
     }
     if (event.source === this._window) return;
@@ -495,13 +492,9 @@ export class IwpcWindow extends Logger {
     // Child: announce ourselves and wait for the parent's ack.
     this._readyTimer = setTimeout(() => {
       this._readyTimer = undefined;
-      this._error(
-        '🆔⏱ Timed out waiting for parent RECEIVED_WINDOW_ID ack.'
-      );
+      this._error('🆔⏱ Timed out waiting for parent RECEIVED_WINDOW_ID ack.');
       this._rejectReady(
-        new IwpcHandshakeError(
-          'IwpcWindow handshake with parent timed out.'
-        )
+        new IwpcHandshakeError('IwpcWindow handshake with parent timed out.')
       );
     }, INITIALIZATION_TIMEOUT);
 
@@ -584,7 +577,10 @@ export class IwpcWindow extends Logger {
       } else {
         // Reload: the child re-broadcast NOTIFY after we already paired with
         // it. Keep the existing agent so callers' references stay valid.
-        this._log('🆔📬 NOTIFY received; re-acked reloaded child.', childWindowId);
+        this._log(
+          '🆔📬 NOTIFY received; re-acked reloaded child.',
+          childWindowId
+        );
       }
       return;
     }
@@ -728,4 +724,3 @@ export class IwpcWindow extends Logger {
     })();
   }
 }
-

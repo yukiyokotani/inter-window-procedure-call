@@ -57,12 +57,17 @@ interface Side {
   readonly transport: Transport;
 }
 
-export function createMemoryTransportPair(options: MemoryTransportOptions = {}): MemoryTransportPair {
+export function createMemoryTransportPair(
+  options: MemoryTransportOptions = {}
+): MemoryTransportPair {
   const clone = options.clone ?? true;
   const silentClose = options.silentClose ?? false;
   let held = options.hold ?? false;
   let nextId = 1;
-  const queues: Record<MemoryDirection, PendingMessage[]> = { 'a->b': [], 'b->a': [] };
+  const queues: Record<MemoryDirection, PendingMessage[]> = {
+    'a->b': [],
+    'b->a': []
+  };
   const receivers: Record<MemoryDirection, () => TransportCore> = {
     'a->b': () => b.core,
     'b->a': () => a.core
@@ -71,15 +76,22 @@ export function createMemoryTransportPair(options: MemoryTransportOptions = {}):
   const cloneOf = (message: unknown, transfer?: Transferable[]): unknown => {
     if (!clone) return message;
     try {
-      return structuredClone(message, transfer && transfer.length > 0 ? { transfer } : undefined);
+      return structuredClone(
+        message,
+        transfer && transfer.length > 0 ? { transfer } : undefined
+      );
     } catch (error) {
       throw toTransportError(error, 'clone message');
     }
   };
 
-  const deliverEntry = (direction: MemoryDirection, id: number | undefined): boolean => {
+  const deliverEntry = (
+    direction: MemoryDirection,
+    id: number | undefined
+  ): boolean => {
     const queue = queues[direction];
-    const index = id === undefined ? 0 : queue.findIndex((entry) => entry.id === id);
+    const index =
+      id === undefined ? 0 : queue.findIndex((entry) => entry.id === id);
     const entry = queue[index];
     if (entry === undefined) return false;
     queue.splice(index, 1);
@@ -107,7 +119,10 @@ export function createMemoryTransportPair(options: MemoryTransportOptions = {}):
     return index;
   };
 
-  const makeSide = (outgoing: MemoryDirection, incoming: MemoryDirection): Side => {
+  const makeSide = (
+    outgoing: MemoryDirection,
+    incoming: MemoryDirection
+  ): Side => {
     const core = new TransportCore();
     const transport: Transport = {
       send(message, transfer) {
@@ -137,7 +152,8 @@ export function createMemoryTransportPair(options: MemoryTransportOptions = {}):
   const b = makeSide('b->a', 'a->b');
 
   const control: MemoryControl = {
-    pending: (direction) => queues[direction].map(({ id, data }) => ({ id, data })),
+    pending: (direction) =>
+      queues[direction].map(({ id, data }) => ({ id, data })),
     deliver: (direction, id) => {
       if (id !== undefined) requireEntry(direction, id);
       return deliverEntry(direction, id);
@@ -151,9 +167,13 @@ export function createMemoryTransportPair(options: MemoryTransportOptions = {}):
     duplicate(direction, id) {
       const index = requireEntry(direction, id);
       const original = queues[direction][index];
-      if (original === undefined) throw new Error(`No pending message ${id} in ${direction}`);
+      if (original === undefined)
+        throw new Error(`No pending message ${id} in ${direction}`);
       const copyId = nextId++;
-      queues[direction].splice(index + 1, 0, { id: copyId, data: cloneOf(original.data) });
+      queues[direction].splice(index + 1, 0, {
+        id: copyId,
+        data: cloneOf(original.data)
+      });
       scheduleIfAuto(direction, copyId);
       return copyId;
     },
@@ -161,7 +181,8 @@ export function createMemoryTransportPair(options: MemoryTransportOptions = {}):
       const queue = queues[direction];
       const first = ids.map((id) => {
         const entry = queue[requireEntry(direction, id)];
-        if (entry === undefined) throw new Error(`No pending message ${id} in ${direction}`);
+        if (entry === undefined)
+          throw new Error(`No pending message ${id} in ${direction}`);
         return entry;
       });
       const rest = queue.filter((entry) => !first.includes(entry));

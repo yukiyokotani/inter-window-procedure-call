@@ -101,9 +101,9 @@ describe('parseMessage: valid messages', () => {
       ok: true,
       message: { kind: 'success', id: 3, result: 'x' }
     });
-    expect(parseMessage({ jsonrpc: '2.0', id: 3, result: undefined })).toMatchObject(
-      { ok: true, message: { kind: 'success', id: 3 } }
-    );
+    expect(
+      parseMessage({ jsonrpc: '2.0', id: 3, result: undefined })
+    ).toMatchObject({ ok: true, message: { kind: 'success', id: 3 } });
     expect(parseMessage(success(3, null))).toMatchObject({
       ok: true,
       message: { kind: 'success', result: null }
@@ -121,7 +121,10 @@ describe('parseMessage: valid messages', () => {
       }
     });
     const r = parseMessage(failure(null, -32600, 'bad'));
-    expect(r).toMatchObject({ ok: true, message: { kind: 'failure', id: null } });
+    expect(r).toMatchObject({
+      ok: true,
+      message: { kind: 'failure', id: null }
+    });
   });
 
   it('tolerates unknown keys and does not copy them', () => {
@@ -152,7 +155,16 @@ describe('parseMessage: valid messages', () => {
 
 describe('parseMessage: rejections', () => {
   it('rejects non-objects', () => {
-    for (const v of [null, undefined, 1, 'x', true, Symbol('s'), 10n, () => 1]) {
+    for (const v of [
+      null,
+      undefined,
+      1,
+      'x',
+      true,
+      Symbol('s'),
+      10n,
+      () => 1
+    ]) {
       invalidWith(v);
     }
   });
@@ -312,7 +324,8 @@ describe('parseMessage: hostile inputs', () => {
       }
     });
     expect(parseMessage(proxy).ok).toBe(true);
-    for (const count of Object.values(reads)) expect(count).toBeLessThanOrEqual(1);
+    for (const count of Object.values(reads))
+      expect(count).toBeLessThanOrEqual(1);
 
     const errReads: Record<string, number> = {};
     const err = new Proxy(

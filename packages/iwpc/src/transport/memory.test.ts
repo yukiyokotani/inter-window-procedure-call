@@ -9,7 +9,10 @@ describe('memory transport', () => {
   const closers: Array<() => void> = [];
   const make = (options?: Parameters<typeof createMemoryTransportPair>[0]) => {
     const pair = createMemoryTransportPair(options);
-    closers.push(() => pair[0].close(), () => pair[1].close());
+    closers.push(
+      () => pair[0].close(),
+      () => pair[1].close()
+    );
     return pair;
   };
   afterEach(() => closers.splice(0).forEach((c) => c()));
@@ -51,14 +54,24 @@ describe('memory transport', () => {
     b.onMessage((d) => got.push(d));
     for (const v of ['m1', 'm2', 'm3', 'm4']) a.send(v);
     const ids = control.pending('a->b').map((p) => p.id);
-    expect(control.pending('a->b').map((p) => p.data)).toEqual(['m1', 'm2', 'm3', 'm4']);
+    expect(control.pending('a->b').map((p) => p.data)).toEqual([
+      'm1',
+      'm2',
+      'm3',
+      'm4'
+    ]);
     expect(control.pending('b->a')).toEqual([]);
     expect(got).toEqual([]);
 
     control.drop('a->b', ids[1] ?? -1);
     const copy = control.duplicate('a->b', ids[0] ?? -1);
     control.reorder('a->b', [ids[3] ?? -1]);
-    expect(control.pending('a->b').map((p) => p.data)).toEqual(['m4', 'm1', 'm1', 'm3']);
+    expect(control.pending('a->b').map((p) => p.data)).toEqual([
+      'm4',
+      'm1',
+      'm1',
+      'm3'
+    ]);
     expect(control.deliver('a->b', copy)).toBe(true);
     expect(got).toEqual(['m1']);
     control.release();

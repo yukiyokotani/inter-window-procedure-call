@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 
-import { IwpcOptions, IwpcWindow } from '../iwpc-window/iwpcWindow';
+import type { IwpcOptions } from '../iwpc-window/iwpcWindow';
+import { IwpcWindow } from '../iwpc-window/iwpcWindow';
 
 export const useIwpcWindow = (options?: IwpcOptions) => {
   const [iwpcWindow, setIwpcWindow] = useState<IwpcWindow | undefined>(

@@ -42,13 +42,30 @@ behind them trusts its types.
 
 ```ts
 type JsonRpcId = string | number;
-type JsonRpcRequest      = { jsonrpc: '2.0'; id: JsonRpcId; method: string; params?: JsonRpcParams };
-type JsonRpcNotification = { jsonrpc: '2.0'; method: string; params?: JsonRpcParams };
-type JsonRpcSuccess      = { jsonrpc: '2.0'; id: JsonRpcId; result: unknown };
-type JsonRpcFailure      = { jsonrpc: '2.0'; id: JsonRpcId | null; error: JsonRpcErrorObject };
-type JsonRpcErrorObject  = { code: number; message: string; data?: unknown };
-type JsonRpcParams       = readonly unknown[] | { readonly [key: string]: unknown };
-type JsonRpcMessage = JsonRpcRequest | JsonRpcNotification | JsonRpcSuccess | JsonRpcFailure;
+type JsonRpcRequest = {
+  jsonrpc: '2.0';
+  id: JsonRpcId;
+  method: string;
+  params?: JsonRpcParams;
+};
+type JsonRpcNotification = {
+  jsonrpc: '2.0';
+  method: string;
+  params?: JsonRpcParams;
+};
+type JsonRpcSuccess = { jsonrpc: '2.0'; id: JsonRpcId; result: unknown };
+type JsonRpcFailure = {
+  jsonrpc: '2.0';
+  id: JsonRpcId | null;
+  error: JsonRpcErrorObject;
+};
+type JsonRpcErrorObject = { code: number; message: string; data?: unknown };
+type JsonRpcParams = readonly unknown[] | { readonly [key: string]: unknown };
+type JsonRpcMessage =
+  | JsonRpcRequest
+  | JsonRpcNotification
+  | JsonRpcSuccess
+  | JsonRpcFailure;
 ```
 
 - `parseMessage(data: unknown)` is total: it returns a discriminated result
@@ -67,24 +84,24 @@ type JsonRpcMessage = JsonRpcRequest | JsonRpcNotification | JsonRpcSuccess | Js
 
 Error codes:
 
-| code   | meaning                                     | local error class             |
-| ------ | ------------------------------------------- | ----------------------------- |
-| -32700 | parse error                                 | `IwpcProtocolError`           |
-| -32600 | invalid request                             | `IwpcProtocolError`           |
-| -32601 | method not found                            | `IwpcMethodNotFoundError`     |
-| -32602 | invalid params (`data.issues` = schema issues) | `IwpcInvalidParamsError`   |
-| -32603 | internal error                              | `IwpcRemoteError`             |
-| -32000 | handler threw (`data.name` = error name)    | `IwpcRemoteError`             |
-| -32001 | request cancelled by caller                 | (never surfaced; caller already rejected) |
+| code   | meaning                                        | local error class                         |
+| ------ | ---------------------------------------------- | ----------------------------------------- |
+| -32700 | parse error                                    | `IwpcProtocolError`                       |
+| -32600 | invalid request                                | `IwpcProtocolError`                       |
+| -32601 | method not found                               | `IwpcMethodNotFoundError`                 |
+| -32602 | invalid params (`data.issues` = schema issues) | `IwpcInvalidParamsError`                  |
+| -32603 | internal error                                 | `IwpcRemoteError`                         |
+| -32000 | handler threw (`data.name` = error name)       | `IwpcRemoteError`                         |
+| -32001 | request cancelled by caller                    | (never surfaced; caller already rejected) |
 
 Reserved methods use the `$/` prefix; user contracts may not define them.
 
-| method      | kind         | direction        | purpose |
-| ----------- | ------------ | ---------------- | ------- |
-| `$/connect` | request      | child → parent   | handshake; params `{ protocol: 1, epoch: string }`, result `{ protocol: 1, epoch: string }` |
-| `$/cancel`  | notification | caller → callee  | params `{ id }`; callee aborts the handler's `AbortSignal` |
-| `$/ping`    | request      | either           | liveness probe; result `null` |
-| `$/bye`     | notification | either           | graceful close (sent on `pagehide` and `dispose`) |
+| method      | kind         | direction       | purpose                                                                                     |
+| ----------- | ------------ | --------------- | ------------------------------------------------------------------------------------------- |
+| `$/connect` | request      | child → parent  | handshake; params `{ protocol: 1, epoch: string }`, result `{ protocol: 1, epoch: string }` |
+| `$/cancel`  | notification | caller → callee | params `{ id }`; callee aborts the handler's `AbortSignal`                                  |
+| `$/ping`    | request      | either          | liveness probe; result `null`                                                               |
+| `$/bye`     | notification | either          | graceful close (sent on `pagehide` and `dispose`)                                           |
 
 ## Contract and validation
 
@@ -93,9 +110,12 @@ import * as v from 'valibot';
 import { defineContract } from '@silurus/iwpc';
 
 export const childApi = defineContract({
-  add:  { params: v.object({ a: v.number(), b: v.number() }), result: v.number() },
-  ping: { result: v.literal('pong') },          // no params
-  log:  { params: v.object({ line: v.string() }) } // no result => notification
+  add: {
+    params: v.object({ a: v.number(), b: v.number() }),
+    result: v.number()
+  },
+  ping: { result: v.literal('pong') }, // no params
+  log: { params: v.object({ line: v.string() }) } // no result => notification
 });
 ```
 
@@ -121,8 +141,8 @@ export const childApi = defineContract({
 interface Transport {
   send(message: unknown, transfer?: Transferable[]): void; // throws IwpcTransportError when closed
   onMessage(listener: (data: unknown) => void): () => void;
-  onClose(listener: () => void): () => void;   // fires at most once
-  close(): void;                               // idempotent
+  onClose(listener: () => void): () => void; // fires at most once
+  close(): void; // idempotent
   readonly closed: boolean;
 }
 ```
@@ -175,7 +195,10 @@ Peer states: `connecting → connected ⇄ reconnecting → closed`
 `core/` holds a pure function:
 
 ```ts
-function step(state: PeerState, event: PeerEvent): readonly [PeerState, readonly PeerEffect[]];
+function step(
+  state: PeerState,
+  event: PeerEvent
+): readonly [PeerState, readonly PeerEffect[]];
 ```
 
 Events: user actions (call, notify, cancel/abort, dispose), inbound messages
@@ -267,8 +290,8 @@ unlike 0.x, where abort only abandoned the local promise.
 ## Tooling
 
 pnpm workspaces only (no Turborepo, no shared config packages): one root
-ESLint flat config, one root `tsconfig.base.json`, tsdown for the library
-build, vitest for tests, and `publint` + `@arethetypeswrong/cli` on the packed
+Oxlint (type-aware) and Oxfmt config, one root `tsconfig.base.json`, tsdown for
+the library build, vitest for tests, and `publint` + `@arethetypeswrong/cli` on the packed
 library in CI.
 
 ## Non-goals for v1

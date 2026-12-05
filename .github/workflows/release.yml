@@ -28,7 +28,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: 26
           cache: pnpm
           registry-url: 'https://registry.npmjs.org'
 
@@ -44,7 +44,7 @@ jobs:
           fi
 
       - name: Test
-        run: pnpm -r --filter @silurus/iwpc test
+        run: pnpm --filter @silurus/iwpc test
 
       - name: Publish
         working-directory: packages/iwpc

@@ -1,7 +1,7 @@
 import { nanoid } from 'nanoid';
 
-import { Subscription } from '../topic/subscription';
-import { Topic } from '../topic/topic';
+import type { Subscription } from '../topic/subscription';
+import type { Topic } from '../topic/topic';
 
 import { IWPC_PROCESS_TIMEOUT } from './constants';
 import {
@@ -12,7 +12,7 @@ import {
   IwpcTimeoutError
 } from './errors';
 import { Logger } from './logger';
-import { IwpcInvokeMessage, IwpcMessage } from './message';
+import type { IwpcInvokeMessage, IwpcMessage } from './message';
 
 export type IwpcAgentOptions = {
   debug?: boolean;

@@ -2,32 +2,37 @@
   "name": "@silurus/iwpc",
   "version": "0.2.0",
   "description": "Type-safe RPC between browser windows, tabs, and popups. Choose postMessage or BroadcastChannel transport.",
+  "keywords": [
+    "broadcastchannel",
+    "cross-window",
+    "iframe",
+    "ipc",
+    "popup",
+    "postmessage",
+    "react",
+    "rpc",
+    "typescript",
+    "window"
+  ],
+  "homepage": "https://iwpc.silurus.dev",
+  "bugs": {
+    "url": "https://github.com/yukiyokotani/inter-window-procedure-call/issues"
+  },
   "license": "MIT",
   "author": {
     "name": "Yuki Yokotani",
     "email": "silurus.dev@gmail.com",
     "url": "https://github.com/yukiyokotani"
   },
-  "homepage": "https://iwpc.silurus.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/yukiyokotani/inter-window-procedure-call.git",
     "directory": "packages/iwpc"
   },
-  "bugs": {
-    "url": "https://github.com/yukiyokotani/inter-window-procedure-call/issues"
-  },
-  "keywords": [
-    "rpc",
-    "ipc",
-    "postmessage",
-    "broadcastchannel",
-    "window",
-    "popup",
-    "iframe",
-    "cross-window",
-    "react",
-    "typescript"
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "type": "module",
   "sideEffects": false,
@@ -36,13 +41,7 @@
   "exports": {
     ".": "./src/index.ts"
   },
-  "files": [
-    "dist",
-    "README.md",
-    "LICENSE"
-  ],
   "publishConfig": {
-    "access": "public",
     "main": "./dist/index.js",
     "types": "./dist/index.d.ts",
     "exports": {
@@ -50,15 +49,38 @@
         "types": "./dist/index.d.ts",
         "import": "./dist/index.js"
       }
-    }
+    },
+    "access": "public"
   },
   "scripts": {
-    "build": "tsup",
-    "dev": "tsup --watch",
-    "lint": "eslint . --max-warnings 0",
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "lint": "oxlint --type-aware --deny-warnings",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "check:package": "rm -rf .pack && pnpm pack --pack-destination .pack && publint run .pack/*.tgz --strict && attw .pack/*.tgz --profile esm-only",
     "prepack": "pnpm run build"
+  },
+  "dependencies": {
+    "nanoid": "^5.0.7"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitest/coverage-v8": "^5.1.2",
+    "happy-dom": "^21.0.4",
+    "publint": "^0.3.25",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "tsdown": "^0.23.8",
+    "typescript": "catalog:",
+    "valibot": "^1.6.0",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
     "react": ">=18"
@@ -67,27 +89,5 @@
     "react": {
       "optional": true
     }
-  },
-  "dependencies": {
-    "nanoid": "^5.0.7"
-  },
-  "devDependencies": {
-    "@silurus/eslint-config": "workspace:*",
-    "@silurus/typescript-config": "workspace:*",
-    "@testing-library/react": "^16.1.0",
-    "@types/eslint": "^8.56.5",
-    "@types/node": "^20.11.24",
-    "@types/react": "^18.2.61",
-    "@types/react-dom": "^18.2.19",
-    "@vitest/coverage-v8": "^2.1.9",
-    "eslint": "^8.57.0",
-    "happy-dom": "^15.11.7",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "tsup": "^8.3.5",
-    "typescript": "^5.3.3",
-    "valibot": "^1.6.0",
-    "vitest": "^2.1.9",
-    "zod": "^4.6.7"
   }
 }

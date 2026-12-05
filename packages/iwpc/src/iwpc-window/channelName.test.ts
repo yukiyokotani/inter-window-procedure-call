@@ -5,7 +5,7 @@ import { Topic } from '../topic/topic';
 
 import { IWPC_WINDOW_ID_QUERY_PARAM } from './constants';
 import { DEFAULT_IWPC_CHANNEL_NAME, IwpcWindow } from './iwpcWindow';
-import { IwpcMessage } from './message';
+import type { IwpcMessage } from './message';
 
 const live: IwpcWindow[] = [];
 
@@ -103,9 +103,9 @@ describe('IwpcOptions.channelName', () => {
 
     childIwpc.register('PING', () => 'pong');
     const agent = await openPromise;
-    await expect(agent.invoke('PING', undefined, { timeout: 500 })).resolves.toBe(
-      'pong'
-    );
+    await expect(
+      agent.invoke('PING', undefined, { timeout: 500 })
+    ).resolves.toBe('pong');
   });
 
   it('invocation does not cross channelName boundaries even when targetWindowId matches', async () => {

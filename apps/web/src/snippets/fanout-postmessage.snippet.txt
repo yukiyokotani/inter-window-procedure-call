@@ -1,0 +1,17 @@
+// Parent
+const iwpc = useIwpcWindow();
+
+// Open several children — each registers the same handler.
+for (let i = 0; i < 3; i++) {
+  await iwpc?.open('./child', { width: 480, height: 460 });
+}
+
+// One call fires INCREMENT_COUNTER on every other window
+// on the same channelName + origin. Fire-and-forget — no return.
+iwpc?.broadcast('INCREMENT_COUNTER');
+
+// Child
+useEffect(() => {
+  iwpc?.register('INCREMENT_COUNTER', () => setCount((c) => c + 1));
+  return () => iwpc?.unregister('INCREMENT_COUNTER');
+}, [iwpc]);

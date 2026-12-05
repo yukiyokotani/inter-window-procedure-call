@@ -10,9 +10,13 @@ export interface ContractSubject {
   supportsTransfer: boolean;
 }
 
-const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+const tick = (): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, 20));
 
-export function runTransportContract(name: string, subject: ContractSubject): void {
+export function runTransportContract(
+  name: string,
+  subject: ContractSubject
+): void {
   describe(`Transport contract: ${name}`, () => {
     const open: Transport[] = [];
     const pair = (): readonly [Transport, Transport] => {
@@ -130,7 +134,7 @@ export function runTransportContract(name: string, subject: ContractSubject): vo
       let calls = 0;
       a.onClose(() => calls++);
       expect(calls).toBe(0);
-      const cancelled = a.onClose(() => calls += 100);
+      const cancelled = a.onClose(() => (calls += 100));
       cancelled();
       cancelled();
       await tick();
@@ -164,7 +168,9 @@ export function runTransportContract(name: string, subject: ContractSubject): vo
     if (!subject.supportsTransfer) {
       it('rejects a non-empty transfer list', () => {
         const [a] = pair();
-        expect(() => a.send(1, [new ArrayBuffer(1)])).toThrow(IwpcTransportError);
+        expect(() => a.send(1, [new ArrayBuffer(1)])).toThrow(
+          IwpcTransportError
+        );
         a.send(1, []);
       });
     }

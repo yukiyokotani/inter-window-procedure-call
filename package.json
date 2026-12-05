@@ -1,21 +1,27 @@
 {
   "name": "inter-window-procedure-call",
   "private": true,
+  "type": "module",
   "scripts": {
-    "build": "pnpm -r --parallel --if-present run build",
+    "build": "pnpm -r --if-present run build",
     "dev": "pnpm -r --parallel --if-present run dev",
     "dev:web": "pnpm --filter web run dev",
-    "lint": "pnpm -r --parallel --if-present run lint",
-    "lint:fix": "pnpm -r --parallel --if-present run lint -- --fix",
+    "lint": "pnpm -r --parallel --if-present run lint && pnpm run format:check",
+    "lint:fix": "oxlint --type-aware --fix && pnpm run format",
+    "typecheck": "pnpm -r --parallel --if-present run typecheck",
     "test": "pnpm -r --if-present run test",
-    "format": "prettier --write \"**/*.{ts,tsx,md}\""
+    "check:package": "pnpm --filter @silurus/iwpc run check:package",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check"
   },
   "devDependencies": {
-    "prettier": "^3.2.5",
-    "typescript": "^5.9.0"
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "typescript": "catalog:"
   },
-  "packageManager": "pnpm@8.15.6",
   "engines": {
-    "node": ">=18"
-  }
+    "node": ">=26"
+  },
+  "packageManager": "pnpm@12.26.0"
 }

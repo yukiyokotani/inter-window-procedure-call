@@ -65,7 +65,10 @@ iwpcWindow.register('INCREMENT_COUNTER', () => onIncrement());
 iwpcWindow.initialize();
 
 // Open a child window and invoke a procedure on it
-const childAgent = await iwpcWindow.open('./child', { width: 600, height: 200 });
+const childAgent = await iwpcWindow.open('./child', {
+  width: 600,
+  height: 200
+});
 childAgent.invoke('INCREMENT_COUNTER');
 ```
 
@@ -101,7 +104,7 @@ export default function ParentPage() {
   const [count, setCount] = useState(0);
   const childRef = useRef<IwpcWindowAgent>();
 
-  const increment = useCallback(() => setCount(c => c + 1), []);
+  const increment = useCallback(() => setCount((c) => c + 1), []);
 
   useEffect(() => {
     iwpcWindow?.register(INCREMENT_COUNTER, increment);
@@ -111,9 +114,14 @@ export default function ParentPage() {
   return (
     <div>
       <div>Count {count}</div>
-      <button onClick={async () => {
-        childRef.current = await iwpcWindow?.open('./child', { width: 600, height: 200 });
-      }}>
+      <button
+        onClick={async () => {
+          childRef.current = await iwpcWindow?.open('./child', {
+            width: 600,
+            height: 200
+          });
+        }}
+      >
         Open Child
       </button>
       <button onClick={() => childRef.current?.invoke(INCREMENT_COUNTER)}>
@@ -137,7 +145,7 @@ export default function ChildPage() {
   const iwpcWindow = useIwpcWindow({ debug: true });
   const [count, setCount] = useState(0);
 
-  const increment = useCallback(() => setCount(c => c + 1), []);
+  const increment = useCallback(() => setCount((c) => c + 1), []);
 
   useEffect(() => {
     iwpcWindow?.register(INCREMENT_COUNTER, increment);
@@ -147,7 +155,9 @@ export default function ChildPage() {
   return (
     <div>
       <div>Count {count}</div>
-      <button onClick={() => iwpcWindow?.parentIwpcWindow?.invoke(INCREMENT_COUNTER)}>
+      <button
+        onClick={() => iwpcWindow?.parentIwpcWindow?.invoke(INCREMENT_COUNTER)}
+      >
         Increment Parent
       </button>
       <button onClick={() => iwpcWindow?.dispose()}>Dispose</button>
@@ -235,7 +245,7 @@ w.register('PICK_COLOR', handler);
 w.initialize();
 ```
 
-This only matters for procedures the peer can hit *immediately* after `open()` resolves (the typical "open a popup as a dialog and await its return" pattern). For user-driven calls — e.g. a button on the parent that invokes the child later — registering after `initialize()` is fine.
+This only matters for procedures the peer can hit _immediately_ after `open()` resolves (the typical "open a popup as a dialog and await its return" pattern). For user-driven calls — e.g. a button on the parent that invokes the child later — registering after `initialize()` is fine.
 
 `initialize()` is idempotent; calling it twice is a no-op.
 
@@ -248,10 +258,14 @@ function ChildPage() {
   const [iwpc, setIwpc] = useState<IwpcWindow>();
   useEffect(() => {
     const w = new IwpcWindow(window, { transport: 'broadcastChannel' });
-    w.register('PICK_COLOR', () => new Promise<string | null>((resolve) => {
-      // resolve from a user interaction below
-    }));
-    w.initialize();           // ← AFTER register
+    w.register(
+      'PICK_COLOR',
+      () =>
+        new Promise<string | null>((resolve) => {
+          // resolve from a user interaction below
+        })
+    );
+    w.initialize(); // ← AFTER register
     setIwpc(w);
     return () => w.dispose();
   }, []);
@@ -340,7 +354,8 @@ export type AppProcedures = {
 };
 
 export type ProcArgs<K extends keyof AppProcedures> = AppProcedures[K]['args'];
-export type ProcReturn<K extends keyof AppProcedures> = AppProcedures[K]['return'];
+export type ProcReturn<K extends keyof AppProcedures> =
+  AppProcedures[K]['return'];
 ```
 
 Use it on the registering side:
@@ -373,7 +388,9 @@ The library does not enforce a particular shape for your table — feel free to 
 
 ```ts
 // Sender (any window — root, parent, or child)
-iwpc.broadcast<{ reason: string }>('CONFIG_CHANGED', { reason: 'pricing-flag' });
+iwpc.broadcast<{ reason: string }>('CONFIG_CHANGED', {
+  reason: 'pricing-flag'
+});
 
 // Every other window on the same channelName + origin runs its handler
 iwpc.register<{ reason: string }>('CONFIG_CHANGED', ({ reason }) => {
@@ -409,10 +426,14 @@ const ac = new AbortController();
 setTimeout(() => ac.abort(), 1000); // cancel after 1s
 
 try {
-  const result = await agent.invoke('SLOW_FETCH', { url }, {
-    signal: ac.signal,
-    timeout: 5000
-  });
+  const result = await agent.invoke(
+    'SLOW_FETCH',
+    { url },
+    {
+      signal: ac.signal,
+      timeout: 5000
+    }
+  );
 } catch (e) {
   if (e instanceof IwpcAbortError) {
     // local cancellation; remote procedure may still complete on its side
@@ -454,15 +475,17 @@ Enable `debug: true` on the `IwpcWindow` to log every envelope and lifecycle eve
 This repository is a pnpm workspace. There is no extra build orchestrator — every script runs through `pnpm` directly.
 
 ```sh
-pnpm install      # install dependencies
+pnpm install        # install dependencies (Node 26+, pnpm 12)
 
-pnpm dev          # run dev scripts in every package that has one
-pnpm dev:web      # just the Next.js sample app
+pnpm dev            # run dev scripts in every package that has one
+pnpm dev:web        # just the Vite demo site
 
-pnpm build        # build every package that defines `build`
-pnpm test         # run the test suite
+pnpm build          # build the library (tsdown) and the demo site (Vite)
+pnpm test           # run the test suite (Vitest)
+pnpm typecheck      # tsc, including the *.test-d.ts type tests
+pnpm check:package  # publint + are-the-types-wrong on the packed library
 
-pnpm lint
+pnpm lint           # Oxlint (type-aware) + Oxfmt format check
 pnpm lint:fix
-pnpm format
+pnpm format         # Oxfmt
 ```

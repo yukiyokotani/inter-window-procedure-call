@@ -189,20 +189,24 @@ export function parseMessage(data: unknown): ParseResult {
     if (jsonrpc !== '2.0') throw new Invalid('jsonrpc must be "2.0"');
 
     if (method !== undefined) {
-      if (typeof method !== 'string') throw new Invalid('method must be a string');
+      if (typeof method !== 'string')
+        throw new Invalid('method must be a string');
       if (has(data, 'result') || error !== undefined) {
         throw new Invalid('a method call cannot carry a result or error');
       }
       const parsedParams = readParams(params);
       const base =
-        parsedParams === undefined ? { method } : { method, params: parsedParams };
+        parsedParams === undefined
+          ? { method }
+          : { method, params: parsedParams };
       if (rawId === undefined) {
         return {
           ok: true,
           message: { kind: 'notification', jsonrpc: '2.0', ...base }
         };
       }
-      if (!isId(rawId)) throw new Invalid('id must be a string or finite number');
+      if (!isId(rawId))
+        throw new Invalid('id must be a string or finite number');
       return {
         ok: true,
         message: { kind: 'request', jsonrpc: '2.0', id: rawId, ...base }
@@ -215,7 +219,8 @@ export function parseMessage(data: unknown): ParseResult {
       throw new Invalid('a response needs exactly one of result and error');
     }
     if (hasResult) {
-      if (!isId(rawId)) throw new Invalid('id must be a string or finite number');
+      if (!isId(rawId))
+        throw new Invalid('id must be a string or finite number');
       return {
         ok: true,
         message: { kind: 'success', jsonrpc: '2.0', id: rawId, result }

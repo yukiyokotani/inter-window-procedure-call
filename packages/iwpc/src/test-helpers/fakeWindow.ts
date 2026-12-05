@@ -21,10 +21,7 @@ type MessageEventInitLike = {
  */
 export class FakeWindow {
   readonly addEventListener: (type: string, listener: EventListener) => void;
-  readonly removeEventListener: (
-    type: string,
-    listener: EventListener
-  ) => void;
+  readonly removeEventListener: (type: string, listener: EventListener) => void;
   readonly dispatchEvent: (event: Event) => boolean;
 
   opener: FakeWindow | null = null;
