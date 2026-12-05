@@ -155,12 +155,18 @@ Mutants use `IwpcCalls.cfg`'s bounds unless their config says otherwise.
 Larger bounds in `deep/`, run nightly by CI (`.github/workflows/model-deep.yml`)
 and on demand. Every one must pass.
 
+DeepCalls first had two calls on each side: TLC passed 10 million distinct
+states with 5 million still queued after an hour, past the nightly job's
+budget, so the child makes one call. `pnpm test:model:deep` runs the explorer
+on every deep config except DeepBfcache: the explorer keeps every world in
+memory, and 2.9 million states ran out of a 12 GB heap.
+
 | config                                | what it raises                                  | MaxEpoch | MaxParentEpoch | MaxAttempts | MaxSends | ParentCalls | ChildCalls | MaxFaults | MaxFreezes | distinct states | depth | TLC time |
 | ------------------------------------- | ----------------------------------------------- | -------- | -------------- | ----------- | -------- | ----------- | ---------- | --------- | ---------- | --------------- | ----- | -------- |
-| `deep/IwpcDeepEpochs.cfg`             | three child page loads                          | 3        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | pending         |       |          |
-| `deep/IwpcDeepCalls.cfg`              | two concurrent calls per side, with a fault     | 1        | 1              | 1           | 1        | 2           | 2          | 1         | 0          | pending         |       |          |
-| `deep/IwpcDeepParentReload.cfg`       | parent reload with calls both ways              | 1        | 2              | 2           | 2        | 1           | 1          | 0         | 0          | pending         |       |          |
-| `deep/IwpcDeepParentReloadFaults.cfg` | parent reload with a lost or duplicated message | 1        | 2              | 2           | 2        | 0           | 0          | 1         | 0          | pending         |       |          |
+| `deep/IwpcDeepEpochs.cfg`             | three child page loads                          | 3        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | 69,850          | 28    | 15 s     |
+| `deep/IwpcDeepCalls.cfg`              | two concurrent parent calls, with a fault       | 1        | 1              | 1           | 1        | 2           | 1          | 1         | 0          | 1,555,195       | 25    | 344 s    |
+| `deep/IwpcDeepParentReload.cfg`       | parent reload with calls both ways              | 1        | 2              | 2           | 2        | 1           | 1          | 0         | 0          | 1,370,227       | 33    | 371 s    |
+| `deep/IwpcDeepParentReloadFaults.cfg` | parent reload with a lost or duplicated message | 1        | 2              | 2           | 2        | 0           | 0          | 1         | 0          | 1,140           | 17    | 1 s      |
 | `deep/IwpcDeepBfcache.cfg`            | two freezes with calls both ways                | 1        | 1              | 3           | 1        | 1           | 1          | 0         | 2          | 2,905,336       | 30    | 664 s    |
 
 ## Properties
