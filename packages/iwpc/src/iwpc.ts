@@ -320,18 +320,14 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
         )
       );
     }
+    // Throws for an origin that is not exact, before anything is recorded.
+    const handshake = parentWindowHandshake(host, target, origin);
     attached.add(target);
-    return start(
-      'parent',
-      parentWindowHandshake(host, target, origin),
-      connection,
-      {
-        watch: (handle) =>
-          watchClosed(target, () => handle.gone('windowClosed')),
-        onClosed: () => attached.delete(target),
-        pin
-      }
-    );
+    return start('parent', handshake, connection, {
+      watch: (handle) => watchClosed(target, () => handle.gone('windowClosed')),
+      onClosed: () => attached.delete(target),
+      pin
+    });
   }
 
   return {

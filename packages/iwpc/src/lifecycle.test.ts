@@ -234,6 +234,27 @@ describe('one peer per window', () => {
     await expect(again).rejects.toBeInstanceOf(Error);
   });
 
+  it('an attach() that throws for its origin does not take the window', async () => {
+    const iwpc = createIwpc(window, { handshakeTimeout: 1_000 });
+    const target = {
+      postMessage: () => {},
+      closed: false
+    } as unknown as Window;
+    expect(() =>
+      iwpc.attach(target, { remote: childApi, origin: '*' })
+    ).toThrow(TypeError);
+    // The window is free: this attach runs (and times out), it is not
+    // refused as a second peer.
+    const next = iwpc.attach(target, {
+      remote: childApi,
+      origin: 'https://frame.example'
+    });
+    const failed = expect(next).rejects.toThrow(/timeout|did not|time/i);
+    await vi.advanceTimersByTimeAsync(1_500);
+    await failed;
+    iwpc.dispose();
+  });
+
   it('sandboxed and origin together are refused', async () => {
     const iwpc = createIwpc(window);
     const target = {
