@@ -225,9 +225,10 @@ authoritative; its README gives the counterexample behind each rule.
   settles (`-32001` if it was cancelled). `$/cancel` itself sends nothing; a
   handler aborted because its session ended sends nothing.
 - **R7** Healing: the child keeps listening on the handshake path while
-  connected. A `$/connect` result that is not for its current attempt means
-  the parent moved to another transport; the child ends its session and starts
-  a new attempt with a new id.
+  connected. A `$/connect` result received while connected (for any attempt,
+  its current one included: a reloaded parent page may accept that id again)
+  means the parent moved to another transport; the child ends its session and
+  starts a new attempt with a new id.
 - **R8** Every accepted `$/connect` ends the previous session: pending calls
   reject with `IwpcConnectionLostError`, handlers are aborted, the previous
   transport is closed before the new one opens.
@@ -237,11 +238,43 @@ authoritative; its README gives the counterexample behind each rule.
   to `reconnecting` and starts a new attempt; a parent in `reconnecting` waits.
 - **R11** A handler's signal aborts at most once; `$/cancel` for an unknown,
   finished or already-aborted id is a no-op.
+- **R12** A callee runs each request id at most once per session: a request
+  whose id it already ran (or is running) is dropped and reported
+  (`duplicateRequestId`). It remembers the last 1024 ids of a session.
+  `$/ping` is not remembered.
+- **R13** Back/forward cache. `pagehide` with `persisted` suspends a peer: if
+  connected it sends `$/bye` with `{ suspended: true }` and ends its session
+  (calls reject with `IwpcConnectionLostError`, handlers are aborted); a
+  handshaking child stops. `pageshow` with `persisted` resumes it: a child
+  starts a new attempt with a new id, a parent waits. A child that receives a
+  suspended `$/bye` starts a new attempt instead of closing.
+- **R14** A pinned parent (sandboxed iframes) serves only the first child page
+  it accepted: `$/connect` from another page is ignored, and that page's final
+  `$/bye` closes the parent.
+- **R15** A parent page that goes away (a reload included) ends its children's
+  sessions for good: its final `$/bye` closes them (`bye`). The new page is a
+  new peer and does not adopt children.
 
 **Reload.** A reloaded child has a new `epoch` and sends `$/connect` again.
 The parent keeps the same `Peer` object, rejects every pending outbound call
 with `IwpcConnectionLostError`, aborts every in-flight inbound handler, and
 switches to the new transport/epoch. `Peer` identity is stable across reloads.
+
+**Parent reload.** A parent page that reloads or navigates away sends a final
+`$/bye` on `pagehide` and its children close (reason `bye`, R15). Nothing
+adopts them: the new page has new procedures, state and epoch, and
+re-attaching silently would answer the child's old calls with a different
+page. A child page that wants the new parent calls `parent()` again once its
+peer has closed; the new page re-attaches the window (a named `open()` target
+or the same iframe). If the `$/bye` is lost, the child heals onto whatever the
+new page accepts (R7), and otherwise finds out through the heartbeat or its
+call timeouts.
+
+**Several children.** The peers of one `createIwpc` share no protocol state
+(each has its own state, epoch, transports, timers, calls and handlers); they
+share `serve`, whose handlers tell callers apart by `ctx.peer`. Each
+parent–child pair is therefore the modelled system on its own
+(`src/isolation.test.ts` checks it differentially).
 
 **Liveness.** `$/bye` on `pagehide`/`dispose`; the parent also polls
 `childWindow.closed` (every 250 ms) when it has a reference (`open()` without
@@ -304,6 +337,11 @@ Properties the model must establish (the verification work refines these):
   transports for one peer; a reload converges to the new epoch.
 - **CancelIsSafe** — a cancelled call's later response is ignored; a handler's
   signal aborts at most once; cancelling an unknown/finished id is a no-op.
+- **AnswerOnce**, **RunOnce** — a callee answers each request at most once
+  and runs at most one handler for it, also when a request is delivered twice.
+- **SuspendIsQuiet** — a page in the back/forward cache holds no session.
+- **PinnedToFirstPage** — a pinned parent only ever serves the first child
+  page it accepted.
 
 ## Public API
 
@@ -375,8 +413,26 @@ iwpc.dispose(); // also on pagehide: $/bye to every peer
   parent answers only the first `$/connect` id (a later one is answered
   "method not found" on the session), and when the transport closes the peer
   closes (`transportClosed`).
+- **Page lifecycle.** `pagehide` without `persisted` disposes the instance
+  (every peer says `$/bye`). With `persisted` (the back/forward cache) the
+  instance suspends its peers (R13) and buses (a bus closes its channel; it
+  opens a new one on `pageshow`, so nothing emitted meanwhile is dispatched)
+  and resumes them on `pageshow` with `persisted`. A `connect()` peer whose
+  session ends that way closes (`transportClosed`).
+- **`parent()`** returns the same promise while its connection is live; once
+  its handshake failed or its peer closed it starts a new peer (new epoch).
+- **One peer per window.** `open()` / `attach()` reject with
+  `IwpcHandshakeError` for a window that already has a live peer of the
+  instance.
+- **`attach(frame, { sandboxed: true })`** (opaque-origin frames): accepts
+  `$/connect` from `event.source === frame` with `event.origin === 'null'`,
+  posts with `targetOrigin` `'*'`, and pins the peer to the first child
+  page (R14). The child must pass the parent's origin to `parent()` (a
+  `TypeError` otherwise). The threat model is in the package README's
+  security notes: it trusts the frame's content, whichever page that is.
 - **Close reasons** (`onStateChange`'s second argument with `closed`):
-  `disposed`, `bye` (child: the parent said goodbye), `handshakeTimeout`,
+  `disposed`, `bye` (child: the parent page left; pinned parent: its child
+  page left), `handshakeTimeout`,
   `attemptsExhausted`, `windowClosed`, `transportClosed`.
 - **`onProtocolError`** receives an `IwpcProtocolError` for everything that
   was dropped: invalid or unexpected messages (the core's reasons),
@@ -386,7 +442,14 @@ iwpc.dispose(); // also on pagehide: $/bye to every peer
   and a type error). Channel `iwpc-bus:<name>`. `emit.*` throws
   `IwpcTransportError` synchronously for a payload that cannot be cloned and
   `IwpcDisposedError` after `close()`. A bus does not receive its own emits;
-  another bus of the same name in the same window does.
+  another bus of the same name in the same window does. Guarantees (checked on
+  every interleaving by `src/bus.model.test.ts`): every listener of another
+  open bus of the name gets a valid message at most once; nothing reaches the
+  sender; nothing is dispatched or reported after `close()`, also when a
+  validation was in flight; only payloads that pass the schema reach listeners
+  (as the schema's output), the rest go to `onProtocolError` as
+  `invalidNotificationParams`. There is no ordering across senders, and a bus
+  that was not open when a message was posted never sees it.
 
 Errors all extend `IwpcError`: `IwpcTimeoutError`, `IwpcAbortError`,
 `IwpcDisposedError`, `IwpcConnectionLostError`, `IwpcHandshakeError`,

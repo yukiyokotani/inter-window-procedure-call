@@ -60,6 +60,21 @@ a behaviour the model forbids.
   or result, and anything on the handshake path that is not one, are
   `protocolError`s only. Reserved methods cannot be called (`protocol`
   rejection, nothing sent).
+- **Request memory (R12).** The model remembers every request id run in a
+  session (`seen`); the code remembers the last `REQUEST_MEMORY` (1024) in
+  `Session.seen`, oldest first out. A repeated id is a `protocolError`
+  (`duplicateRequestId`) and nothing is sent. `$/ping` is not remembered
+  (it runs nothing); a duplicated ping is answered twice and the pinger
+  ignores the extra answer as unexpected.
+- **Suspend and resume (R13)** are the events `suspend` and `resume`
+  (`pagehide` / `pageshow` with `persisted`). A suspended child
+  (`ChildState.suspended`) runs no attempt: no timer is armed, a result
+  that arrives is ignored, and only `resume` starts a new attempt. The
+  model's `frozen` flag is the environment's (a frozen page takes no step);
+  the code's flag only says which state the page was frozen in.
+- **Pinned parent (R14).** `ParentOptions.pin` and `ParentState.pinned`
+  (the first accepted child epoch). The model's pinned value is the page
+  number; the code reads `childEpoch` from `$/connect`'s params.
 - **Closed reasons** travel in `stateChanged`, not in the state, so closed
   states stay one state as in the model.
 
@@ -120,7 +135,10 @@ The proof covers `step` composed with an environment that behaves as below.
    not), so its one response is always sendable.
 7. **The handshake path** delivers `$/connect` to the parent and results to
    the child; on `pagehide` the shell feeds `dispose` (the model's reload
-   posts `$/bye` exactly when connected).
+   posts `$/bye` exactly when connected), except that `pagehide` with
+   `persisted` feeds `suspend` and the matching `pageshow` feeds `resume`
+   (the model's `Suspend` / `Resume`; the page is frozen in between, so
+   nothing else is fed).
 8. **`Inbound.request`** is set when the raw message had a `method`
    (taken from `wire`'s `ParseFailure.request`).
 
@@ -129,16 +147,16 @@ The proof covers `step` composed with an environment that behaves as below.
 Each obligation is marked `Obligation <n>` in `src/peer.ts` where it is
 enforced; `src/peer.test.ts` has one `describe` per obligation.
 
-| #   | enforced in `peer.ts`                                                                                                                                                         | tested                                                                                          |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| 1   | `#drain`: a queue and a `#running` flag; all effects of a step run before the next event is taken. Re-entrant feeds (listeners, abort listeners, synchronous `onClose`) wait. | `peer.test.ts` "obligation 1"                                                                   |
-| 2   | `#register`: each transport's `onMessage` / `onClose` closure carries its id, also after `step` left it                                                                       | "obligation 2" (a transport that keeps delivering after close)                                  |
-| 3   | `#armTimer` / `#clearTimer`: one timer per `timerKey`; a firing timer checks it is still the table's entry and removes itself before feeding                                  | "obligation 3"                                                                                  |
-| 4   | `#call` (fresh ref), `#settle` (entry removed first), `#reportHandler` (`reported` flag; every path of `runHandler` ends in it; an abort reports at once)                     | "obligation 4" (sync throw, rejection, abort-only, ignored signal, session end, invalid params) |
-| 5   | `#drain` forgets an unopened offer after its step; `#openTransport` opens only offers; `closeTransport` is idempotent; `#send` ignores a throw from a closed transport        | "obligation 5"                                                                                  |
-| 6   | `#send` feeds `sendFailed` for a call's request; `runHandler` checks the result with `structuredClone`; an unsendable notification is reported (`unsendable`)                 | "obligation 6"                                                                                  |
-| 7   | the `connect/` adapters; `createIwpc` disposes every peer on `pagehide`                                                                                                       | "obligation 7", `connect/*.test.ts`, `browser/handshake.spec.ts` (reloads)                      |
-| 8   | `toInbound`                                                                                                                                                                   | "obligation 8", `wire/jsonrpc.test.ts` "ParseFailure.request"                                   |
+| #   | enforced in `peer.ts`                                                                                                                                                         | tested                                                                                                             |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 1   | `#drain`: a queue and a `#running` flag; all effects of a step run before the next event is taken. Re-entrant feeds (listeners, abort listeners, synchronous `onClose`) wait. | `peer.test.ts` "obligation 1"                                                                                      |
+| 2   | `#register`: each transport's `onMessage` / `onClose` closure carries its id, also after `step` left it                                                                       | "obligation 2" (a transport that keeps delivering after close)                                                     |
+| 3   | `#armTimer` / `#clearTimer`: one timer per `timerKey`; a firing timer checks it is still the table's entry and removes itself before feeding                                  | "obligation 3"                                                                                                     |
+| 4   | `#call` (fresh ref), `#settle` (entry removed first), `#reportHandler` (`reported` flag; every path of `runHandler` ends in it; an abort reports at once)                     | "obligation 4" (sync throw, rejection, abort-only, ignored signal, session end, invalid params)                    |
+| 5   | `#drain` forgets an unopened offer after its step; `#openTransport` opens only offers; `closeTransport` is idempotent; `#send` ignores a throw from a closed transport        | "obligation 5"                                                                                                     |
+| 6   | `#send` feeds `sendFailed` for a call's request; `runHandler` checks the result with `structuredClone`; an unsendable notification is reported (`unsendable`)                 | "obligation 6"                                                                                                     |
+| 7   | the `connect/` adapters; `createIwpc` disposes every peer on `pagehide`, or suspends and resumes them (`persisted`)                                                           | "obligation 7", `connect/*.test.ts`, `lifecycle.test.ts`, `browser/handshake.spec.ts`, `browser/lifecycle.spec.ts` |
+| 8   | `toInbound`                                                                                                                                                                   | "obligation 8", `wire/jsonrpc.test.ts` "ParseFailure.request"                                                      |
 
 The shell adds two inputs that are model actions already: the parent's
 `childWindow.closed` watch and a custom transport closing feed
@@ -149,11 +167,13 @@ reports `windowClosed` / `transportClosed`).
 
 - `model/explorer.ts`: the real parent and child `step` composed with an
   environment that offers exactly the model's environment actions (FIFO
-  links per session, handshake path, reload, vanish, `$/connect` lost, loss
-  and duplication up to `MaxFaults`, timers firing whenever armed),
+  links per session, handshake path, child reload, vanish, parent reload,
+  freeze and restore, `$/connect` lost, loss and duplication (requests
+  included) up to `MaxFaults`, ports a child has not taken yet (`held`), timers firing whenever armed),
   searched breadth-first. Every state is checked for TypeOK, SettleOnce,
   NoStaleDelivery, ClosedIsQuiet, SessionIsolation, SingleTransport,
-  CancelIsSafe and AnswerOnce, computed from the effects (ghost variables),
+  CancelIsSafe, AnswerOnce, RunOnce, SuspendIsQuiet and PinnedToFirstPage,
+  computed from the effects (ghost variables),
   plus conformance (armed timers = `armedTimers(state)`, ghost pending calls
   = the state's, one `stateChanged` per status change, no stray
   `protocolError`, a forgotten handler was aborted and its late settle is a
@@ -165,10 +185,10 @@ reports `windowClosed` / `transportClosed`).
   fails iff a fair component exists among states where one call is pending;
   HandshakeConverges (`<>[]Q`) fails iff a fair component contains a `~Q`
   state. Both are exact for the explored graph, not approximations.
-- **Counts.** `modelKey` maps a world onto the model's variables. For all
-  seven configs its image has exactly TLC's distinct-state count and depth;
+- **Counts.** `modelKey` maps a world onto the model's variables. For every
+  config in `spec/` (the `deep/` ones included, under `IWPC_MODEL=deep`) its image has exactly TLC's distinct-state count and depth;
   the explorer's own worlds exceed it only by the handler-ref counter.
-- **Mutants** (`model/mutants.ts`): the spec's nine mutants as wrappers
+- **Mutants** (`model/mutants.ts`): the spec's mutants as wrappers
   around `step`; each is caught, at minimal bounds by `pnpm test` and at
   `IwpcCalls.cfg`'s bounds by `pnpm --filter @silurus/iwpc test:model`
   (about 50 s; everything above, plus the `$/ping` exchange on the wire at

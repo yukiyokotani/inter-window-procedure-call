@@ -37,7 +37,9 @@ export function armedTimers(state: PeerState): readonly TimerId[] {
     case 'connecting':
     case 'reconnecting':
       if (state.role === 'child') {
-        return [{ kind: 'handshake' }, { kind: 'connectRetry' }];
+        return state.suspended
+          ? []
+          : [{ kind: 'handshake' }, { kind: 'connectRetry' }];
       }
       return conn.status === 'connecting' ? [{ kind: 'handshake' }] : [];
     case 'connected': {

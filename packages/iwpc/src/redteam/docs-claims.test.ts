@@ -181,10 +181,15 @@ describe('README: open / attach / parent', () => {
   // page restored from the back/forward cache (pageshow persisted) keeps a
   // dead instance; nothing in the README mentions bfcache.
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/26
-  it.fails('an instance is usable again after pagehide + pageshow (bfcache restore)', () => {
+  // Fixed (#26): a page that goes into the cache gets `pagehide` with
+  // `persisted` and is suspended, not disposed (R13). A plain `pagehide`
+  // (the page is unloading) still disposes.
+  it('an instance is usable again after pagehide + pageshow (bfcache restore)', () => {
     const iwpc = createIwpc(window);
-    window.dispatchEvent(new Event('pagehide'));
-    window.dispatchEvent(new Event('pageshow'));
+    const transition = (type: string) =>
+      Object.assign(new Event(type), { persisted: true });
+    window.dispatchEvent(transition('pagehide'));
+    window.dispatchEvent(transition('pageshow'));
     expect(() => iwpc.bus('x', noApi).close()).not.toThrow();
   });
 });

@@ -4,7 +4,8 @@
 #   ./check.sh                 every config in this folder must pass
 #   ./check.sh --mutants       every mutant in mutants/ must be caught
 #   ./check.sh --all           both of the above
-#   ./check.sh Iwpc.cfg ...    only the named configs (main or mutant)
+#   ./check.sh --deep          the larger bounds in deep/ (minutes each; nightly)
+#   ./check.sh Iwpc.cfg ...    only the named configs (main, deep or mutant)
 #
 # TLC comes from a pinned tla2tools.jar release, downloaded once into
 # .cache/ (gitignored) and checked against its SHA-256.  Full TLC output of
@@ -123,12 +124,15 @@ check_mutant() {
 
 mode="${1:-}"
 case "$mode" in
-  ""|--all|--mutants) ;;
-  -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  ""|--all|--mutants|--deep) ;;
+  -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 
 if [[ "$mode" == "" || "$mode" == "--all" ]]; then
   for cfg in $(cd "$here" && ls ./*.cfg | sed 's|^\./||'); do check_pass "$cfg"; done
+fi
+if [[ "$mode" == "--deep" ]]; then
+  for cfg in $(cd "$here" && ls deep/*.cfg); do check_pass "$cfg"; done
 fi
 if [[ "$mode" == "--mutants" || "$mode" == "--all" ]]; then
   for cfg in $(cd "$here" && ls mutants/*.cfg); do check_mutant "$cfg"; done

@@ -101,16 +101,24 @@ describe('shell lifecycle that held up', () => {
     resolvers.forEach((r) => r(1));
     await flush();
     expect(s.last.length).toBe(before);
-    // ids reusable
+    // An id already run in this session is not run again (R12: a
+    // duplicated request runs once), also after its handler finished.
     for (let i = 0; i < 100; i++)
       s.remote.send({ jsonrpc: '2.0', id: i, method: 'hang' });
     await flush();
-    expect(resolvers.length).toBe(200);
-    expect(s.errors.map((e) => e.reason)).toEqual([]);
-    // duplicate id while running
-    s.remote.send({ jsonrpc: '2.0', id: 5, method: 'hang' });
+    expect(resolvers.length).toBe(100);
+    expect(s.errors.map((e) => e.reason)).toEqual(
+      Array.from({ length: 100 }, () => 'duplicateRequestId')
+    );
+    // New ids run.
+    for (let i = 100; i < 200; i++)
+      s.remote.send({ jsonrpc: '2.0', id: i, method: 'hang' });
     await flush();
-    expect(s.errors.map((e) => e.reason)).toEqual(['duplicateRequestId']);
+    expect(resolvers.length).toBe(200);
+    // duplicate id while running
+    s.remote.send({ jsonrpc: '2.0', id: 105, method: 'hang' });
+    await flush();
+    expect(s.errors.map((e) => e.reason)).toHaveLength(101);
     s.handle.close();
     await flush();
     resolvers.forEach((r) => r(1));

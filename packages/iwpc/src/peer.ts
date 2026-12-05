@@ -119,6 +119,8 @@ export interface PeerConfig<R extends ContractDefinition> {
   readonly onProtocolError?: ((error: IwpcProtocolError) => void) | undefined;
   /** This peer's epoch (id prefix). Default: a fresh random nonce. */
   readonly epoch?: string | undefined;
+  /** Parent: serve only the first child page accepted (R14; sandboxed frames). */
+  readonly pin?: boolean | undefined;
 }
 
 /** What the rest of the library (not the user) holds for a peer. */
@@ -137,6 +139,14 @@ export interface PeerHandle<R extends ContractDefinition> {
   gone(reason: GoneReason): void;
   /** Stop for `pagehide` / `dispose` (the model's reload: `$/bye` if connected). */
   close(): void;
+  /**
+   * `pagehide` with `persisted` (obligation 7): the page goes into the
+   * back/forward cache. A connected peer says `$/bye` with `suspended` and
+   * ends its session; a handshaking child stops (R13).
+   */
+  suspend(): void;
+  /** `pageshow` with `persisted`: a suspended child starts a new attempt (R13). */
+  resume(): void;
 }
 
 /** The longest delay `setTimeout` honours (larger values fire at once). */
@@ -150,7 +160,9 @@ export function createPeer<R extends ContractDefinition>(
     peer: shell.peer,
     ready: shell.ready,
     gone: (reason) => shell.gone(reason),
-    close: () => shell.dispose()
+    close: () => shell.dispose(),
+    suspend: () => shell.feedLifecycle('suspend'),
+    resume: () => shell.feedLifecycle('resume')
   };
 }
 
@@ -240,7 +252,11 @@ class PeerShell<R extends ContractDefinition> {
     };
     const [state, effects] =
       config.role === 'parent'
-        ? initialState({ ...common, role: 'parent' })
+        ? initialState({
+            ...common,
+            role: 'parent',
+            pin: config.pin === true
+          })
         : initialState({
             ...common,
             role: 'child',
@@ -728,6 +744,11 @@ class PeerShell<R extends ContractDefinition> {
 
   dispose(): void {
     this.#feed({ type: 'dispose' });
+  }
+
+  /** Obligation 7: the back/forward cache, as `step` events (R13). */
+  feedLifecycle(type: 'suspend' | 'resume'): void {
+    this.#feed({ type });
   }
 
   gone(reason: GoneReason): void {

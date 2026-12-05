@@ -57,7 +57,8 @@ function openNoopenerParent() {
 // owner does. Expected: changed options (or a remount) retry the handshake,
 // or useParent exposes a retry.
 // https://github.com/yukiyokotani/inter-window-procedure-call/issues/26
-it.fails('useParent recovers when its options are corrected after a failure', async () => {
+// Fixed (#26): `parent()` connects anew once its handshake failed.
+it('useParent recovers when its options are corrected after a failure', async () => {
   const { parentIwpc, connectionId } = openNoopenerParent();
   const host = childHost(connectionId);
   const { result, rerender } = renderHook(

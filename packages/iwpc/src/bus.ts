@@ -43,6 +43,19 @@ export interface Bus<C extends ContractDefinition> {
   close(): void;
 }
 
+/**
+ * What `createIwpc` holds for a bus besides the public face: the
+ * back/forward cache. `suspend()` (on `pagehide` with `persisted`) closes the
+ * channel, so a page in the cache receives nothing and keeps no channel
+ * open; `resume()` (on `pageshow` with `persisted`) opens a new one. What was
+ * emitted in between, or was still being validated at the suspend, is never
+ * dispatched: like any bus that was not open when a message was posted.
+ */
+export interface BusHandle<C extends ContractDefinition> extends Bus<C> {
+  suspend(): void;
+  resume(): void;
+}
+
 /** The channel a bus named `name` uses. */
 export function busChannelName(name: string): string {
   return `iwpc-bus:${name}`;
@@ -52,7 +65,7 @@ export function createBus<C extends BusContract>(
   name: string,
   contract: C,
   onProtocolError?: (error: IwpcProtocolError) => void
-): Bus<C> {
+): BusHandle<C> {
   for (const method of Object.keys(contract)) {
     if (contract[method]?.result !== undefined) {
       throw new TypeError(
@@ -60,9 +73,12 @@ export function createBus<C extends BusContract>(
       );
     }
   }
-  const channel = new BroadcastChannel(busChannelName(name));
+  let channel = new BroadcastChannel(busChannelName(name));
   const listeners = new Map<string, Set<(params: unknown) => void>>();
   let closed = false;
+  let suspended = false;
+  /** Bumped by `suspend()`: a validation started before it dispatches nothing. */
+  let generation = 0;
 
   const report = (error: IwpcProtocolError): void => {
     if (onProtocolError === undefined) return;
@@ -108,6 +124,7 @@ export function createBus<C extends BusContract>(
       return;
     }
     const schema = contract[method]?.params;
+    const started = generation;
     const validated =
       schema !== undefined
         ? validate(schema, message.params)
@@ -120,7 +137,7 @@ export function createBus<C extends BusContract>(
                 }
           );
     void validated.then((result) => {
-      if (closed) return;
+      if (closed || suspended || started !== generation) return;
       if (!result.ok) {
         report(
           new IwpcProtocolError(
@@ -150,6 +167,9 @@ export function createBus<C extends BusContract>(
   for (const method of Object.keys(contract)) {
     emit[method] = (params?: JsonRpcParams) => {
       if (closed) throw new IwpcDisposedError('The bus is closed');
+      // The page is going into the back/forward cache: nobody would see
+      // it as sent by a live page.
+      if (suspended) return;
       try {
         channel.postMessage(notification(method, params));
       } catch (error) {
@@ -185,6 +205,19 @@ export function createBus<C extends BusContract>(
       channel.removeEventListener('message', onMessage);
       channel.close();
       listeners.clear();
+    },
+    suspend() {
+      if (closed || suspended) return;
+      suspended = true;
+      generation += 1;
+      channel.removeEventListener('message', onMessage);
+      channel.close();
+    },
+    resume() {
+      if (closed || !suspended) return;
+      suspended = false;
+      channel = new BroadcastChannel(busChannelName(name));
+      channel.addEventListener('message', onMessage);
     }
   });
 }

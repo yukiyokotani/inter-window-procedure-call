@@ -40,24 +40,39 @@ export function checkOrigin(origin: string): string {
   if (normalized === 'null') {
     throw new TypeError(
       `iwpc needs an exact origin such as 'https://example.com' (got '${origin}'); ` +
-        "'*' would hand the session to any page, and opaque ('null') origins are not supported"
+        "'*' would hand the session to any page; for a sandboxed iframe (opaque origin) use attach(frame, { sandboxed: true })"
     );
   }
   return normalized;
 }
 
 /**
+ * The allowed origin of a sandboxed frame (no `allow-same-origin`): its
+ * documents have an opaque origin, which `event.origin` reports as `'null'`
+ * and which no `targetOrigin` can name.
+ */
+export const OPAQUE_ORIGIN = 'null';
+
+/**
  * Parent side of the window handshake. Accepts a message only when
  * `event.source` is the window it opened or attached and `event.origin` is
  * the allowed origin; every accepted `$/connect` gets a new `MessageChannel`
  * whose second port travels with the result (R1, R8).
+ *
+ * `origin` `OPAQUE_ORIGIN` (`attach(frame, { sandboxed: true })`): accepts
+ * only messages whose `event.source` is the frame and whose `event.origin`
+ * is `'null'`, and posts with `targetOrigin` `'*'`, the only way to reach an
+ * opaque origin. The peer is pinned to the first child page it accepts
+ * (R14). See the package README's security notes for what this trusts.
  */
 export function parentWindowHandshake(
   host: HandshakeWindow,
   child: TargetWindow,
   origin: string
 ): Handshake {
-  const allowed = checkOrigin(origin);
+  const opaque = origin === OPAQUE_ORIGIN;
+  const allowed = opaque ? OPAQUE_ORIGIN : checkOrigin(origin);
+  const targetOrigin = opaque ? '*' : allowed;
   // The port to transfer with each session's `$/connect` result.
   const remotePorts = new WeakMap<Transport, MessagePort>();
   let listener: ((event: MessageEvent) => void) | undefined;
@@ -81,7 +96,7 @@ export function parentWindowHandshake(
       const port = session === undefined ? undefined : remotePorts.get(session);
       if (session !== undefined) remotePorts.delete(session);
       child.postMessage(message, {
-        targetOrigin: allowed,
+        targetOrigin,
         transfer: port === undefined ? [] : [port]
       });
     },

@@ -27,7 +27,7 @@ IWPC fills that gap. Use it when you spawn a popup, a detached tab or an iframe 
 - **Two connection modes, one API.** The default keeps `window.opener` and talks over a dedicated `MessageChannel`; `noopener` windows run in their own browsing context group and talk over a per-session `BroadcastChannel`. The child code is the same.
 - **Pluggable transports** (`connect(transport, …)`) for workers, sockets or test doubles; `@silurus/iwpc/testing` has an in-memory pair.
 - **Cancellation that works.** Aborting a call cancels the remote handler (`ctx.signal`); every call ends by response, timeout, abort or the end of the session.
-- **Reload-tolerant.** The `Peer` object is the same across reloads of the other window.
+- **Reload-tolerant.** The `Peer` object is the same across reloads of the other window, and a page restored from the back/forward cache reconnects.
 - **A typed error hierarchy** (`IwpcTimeoutError`, `IwpcInvalidParamsError`, `IwpcConnectionLostError`, …) and a validated broadcast **bus**.
 - **React hooks** in `@silurus/iwpc/react`: StrictMode and SSR safe.
 - **A verified protocol.** The state machine was model-checked in TLA+ before it was implemented ([`packages/iwpc/spec/`](./packages/iwpc/spec/README.md)).
@@ -147,13 +147,14 @@ Every code sample in the READMEs lives in [`packages/iwpc/examples/`](./packages
 ```sh
 packages/iwpc/spec/check.sh --all             # TLC: every config passes, every mutant is caught (needs Java 11+)
 pnpm --filter @silurus/iwpc test:model        # the real `step` against the model, state for state
+packages/iwpc/spec/check.sh --deep            # larger bounds (slow; nightly in CI)
 ```
 
 See [`packages/iwpc/spec/README.md`](./packages/iwpc/spec/README.md). Change `spec/`, `src/core/`, `src/connect/` or the effect handling in `src/peer.ts` only together with the model.
 
 ### End-to-end tests
 
-`apps/web/e2e/` holds a [Playwright](https://playwright.dev) suite that builds the demo site, serves the build with `vite preview` and drives the real popups (counter with a validated call, dialog with cancellation, and fan-out, each in both connection modes; child reload and close; every route loaded directly) in Chromium, Firefox and WebKit. `packages/iwpc/browser/` has the library's own real-browser handshake tests.
+`apps/web/e2e/` holds a [Playwright](https://playwright.dev) suite that builds the demo site, serves the build with `vite preview` and drives the real popups (counter with a validated call, dialog with cancellation, and fan-out, each in both connection modes; child reload and close; every route loaded directly) in Chromium, Firefox and WebKit. `packages/iwpc/browser/` has the library's own real-browser tests: the handshakes, the back/forward cache (Chromium restores pages from it under Playwright; Firefox and WebKit, as Playwright drives them, do not, so there the reload path is checked) and sandboxed frames.
 
 ```sh
 pnpm --filter web exec playwright install --with-deps   # once: download the browsers
