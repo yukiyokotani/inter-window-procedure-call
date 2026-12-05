@@ -1,10 +1,5 @@
-import type {
-  IwpcWindowAgent} from '@silurus/iwpc';
-import {
-  type IwpcOptions,
-  useIwpcReady,
-  useIwpcWindow
-} from '@silurus/iwpc';
+import type { IwpcWindowAgent } from '@silurus/iwpc';
+import { type IwpcOptions, useIwpcReady, useIwpcWindow } from '@silurus/iwpc';
 import { ExternalLink, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 

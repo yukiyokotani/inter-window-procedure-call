@@ -18,7 +18,10 @@ const pages = Object.fromEntries(
   globSync('**/index.html', {
     cwd: root,
     exclude: (name) => name === 'node_modules' || name === 'dist'
-  }).map((file) => [dirname(file) === '.' ? 'index' : dirname(file), join(root, file)])
+  }).map((file) => [
+    dirname(file) === '.' ? 'index' : dirname(file),
+    join(root, file)
+  ])
 );
 
 /**

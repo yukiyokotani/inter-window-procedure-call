@@ -1,8 +1,4 @@
-import {
-  type IwpcOptions,
-  IwpcWindow,
-  useIwpcReady
-} from '@silurus/iwpc';
+import { type IwpcOptions, IwpcWindow, useIwpcReady } from '@silurus/iwpc';
 import { AlertTriangle, Check, Send, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -217,8 +213,7 @@ function ConfirmDialogCard({
   onSettle: (v: boolean) => void;
 }) {
   const isPending = pending !== null;
-  const message =
-    pending?.message ?? 'Are you sure you want to continue?';
+  const message = pending?.message ?? 'Are you sure you want to continue?';
   return (
     <Card className='bg-card/60 backdrop-blur-sm'>
       <CardHeader>
@@ -270,8 +265,8 @@ function TextPromptCard({
       <CardHeader>
         <CardTitle>Enter text</CardTitle>
         <CardDescription>
-          The parent supplies a prompt; the child returns the entered
-          string (or <code className='font-mono'>null</code> on cancel).
+          The parent supplies a prompt; the child returns the entered string (or{' '}
+          <code className='font-mono'>null</code> on cancel).
         </CardDescription>
       </CardHeader>
       <CardContent className='flex flex-col gap-5'>

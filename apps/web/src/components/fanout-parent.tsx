@@ -1,10 +1,5 @@
-import type {
-  IwpcWindowAgent} from '@silurus/iwpc';
-import {
-  type IwpcOptions,
-  useIwpcReady,
-  useIwpcWindow
-} from '@silurus/iwpc';
+import type { IwpcWindowAgent } from '@silurus/iwpc';
+import { type IwpcOptions, useIwpcReady, useIwpcWindow } from '@silurus/iwpc';
 import { ExternalLink, Megaphone } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 
@@ -114,9 +109,9 @@ export function FanoutParentBody({
             </Button>
           </div>
           <p className='text-xs text-muted-foreground'>
-            Open several popups, arrange them so you can see all of them,
-            and click <em>Broadcast</em>. Every child counter ticks up
-            from the same call.
+            Open several popups, arrange them so you can see all of them, and
+            click <em>Broadcast</em>. Every child counter ticks up from the same
+            call.
           </p>
         </CardContent>
       </Card>

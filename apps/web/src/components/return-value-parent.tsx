@@ -1,8 +1,4 @@
-import {
-  type IwpcOptions,
-  useIwpcReady,
-  useIwpcWindow
-} from '@silurus/iwpc';
+import { type IwpcOptions, useIwpcReady, useIwpcWindow } from '@silurus/iwpc';
 import {
   AlertTriangle,
   Check,
@@ -175,8 +171,8 @@ export function ReturnValueParentBody({
         <CardHeader>
           <CardTitle>Code</CardTitle>
           <CardDescription>
-            Both sides of the pattern. The parent awaits a typed value;
-            the child turns user interaction into a procedure return.
+            Both sides of the pattern. The parent awaits a typed value; the
+            child turns user interaction into a procedure return.
           </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-col gap-3'>

@@ -1,11 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": [
-    "typescript",
-    "react",
-    "import",
-    "oxc"
-  ],
+  "plugins": ["typescript", "react", "import", "oxc"],
   "categories": {
     "correctness": "error"
   },
@@ -34,16 +29,10 @@
     "react/refs": "off",
     "react/set-state-in-effect": "off"
   },
-  "ignorePatterns": [
-    "**/dist/**",
-    "**/node_modules/**",
-    ".pack/**"
-  ],
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", ".pack/**"],
   "overrides": [
     {
-      "files": [
-        "**/*.test-d.ts"
-      ],
+      "files": ["**/*.test-d.ts"],
       "rules": {
         "typescript/no-floating-promises": "off"
       }

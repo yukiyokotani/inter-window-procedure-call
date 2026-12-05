@@ -1,8 +1,4 @@
-import {
-  type IwpcOptions,
-  useIwpcReady,
-  useIwpcWindow
-} from '@silurus/iwpc';
+import { type IwpcOptions, useIwpcReady, useIwpcWindow } from '@silurus/iwpc';
 import { useCallback, useEffect, useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
@@ -26,11 +22,7 @@ type Props = {
   snippet: Highlighted;
 };
 
-export function FanoutChildBody({
-  transport,
-  transportLabel,
-  snippet
-}: Props) {
+export function FanoutChildBody({ transport, transportLabel, snippet }: Props) {
   const iwpcWindow = useIwpcWindow({ debug: true, transport });
   const readiness = useIwpcReady(iwpcWindow);
   const [count, setCount] = useState(0);
@@ -58,8 +50,11 @@ export function FanoutChildBody({
           <CardTitle>Local counter</CardTitle>
           <CardDescription>
             This counter ticks up every time the parent fires
-            <code className='font-mono'> broadcast(&apos;INCREMENT_COUNTER&apos;)</code>.
-            No direct invoke, no return value — just a fan-out call.
+            <code className='font-mono'>
+              {' '}
+              broadcast(&apos;INCREMENT_COUNTER&apos;)
+            </code>
+            . No direct invoke, no return value — just a fan-out call.
           </CardDescription>
         </CardHeader>
         <CardContent>

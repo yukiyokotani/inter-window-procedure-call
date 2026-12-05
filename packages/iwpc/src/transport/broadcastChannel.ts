@@ -22,7 +22,9 @@ export function broadcastChannelTransport(name: string): Transport {
     send(message, transfer) {
       core.assertOpen();
       if (transfer !== undefined && transfer.length > 0) {
-        throw new IwpcTransportError('BroadcastChannel does not support transferables');
+        throw new IwpcTransportError(
+          'BroadcastChannel does not support transferables'
+        );
       }
       try {
         channel.postMessage(message);

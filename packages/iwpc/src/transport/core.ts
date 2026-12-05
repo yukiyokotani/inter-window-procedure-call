@@ -72,10 +72,15 @@ function swallow(fn: () => void): void {
   }
 }
 
-export function toTransportError(error: unknown, action: string): IwpcTransportError {
+export function toTransportError(
+  error: unknown,
+  action: string
+): IwpcTransportError {
   if (error instanceof IwpcTransportError) return error;
   const detail = error instanceof Error ? `: ${error.message}` : '';
-  return new IwpcTransportError(`Failed to ${action}${detail}`, { cause: error });
+  return new IwpcTransportError(`Failed to ${action}${detail}`, {
+    cause: error
+  });
 }
 
 export type { Transport };

@@ -44,7 +44,9 @@ type CheckExtraKeys<E> = [Exclude<keyof E, 'params' | 'result'>] extends [never]
   : ContractError<`Unknown procedure key '${Exclude<keyof E & string, 'params' | 'result'>}': expected only 'params' and 'result'`>;
 
 type CheckDefinition<D> = {
-  readonly [M in keyof D]: CheckName<M> & CheckEntry<D[M]> & CheckExtraKeys<D[M]>;
+  readonly [M in keyof D]: CheckName<M> &
+    CheckEntry<D[M]> &
+    CheckExtraKeys<D[M]>;
 };
 
 const RESERVED_PREFIX = '$/';

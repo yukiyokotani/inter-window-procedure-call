@@ -5,13 +5,15 @@ import { Logger } from './logger';
 type ConsoleMethod = 'debug' | 'log' | 'warn' | 'error';
 type LoggerMethod = '_debug' | '_log' | '_warn' | '_error';
 
-const CASES: ReadonlyArray<{ loggerMethod: LoggerMethod; consoleMethod: ConsoleMethod }> =
-  [
-    { loggerMethod: '_debug', consoleMethod: 'debug' },
-    { loggerMethod: '_log', consoleMethod: 'log' },
-    { loggerMethod: '_warn', consoleMethod: 'warn' },
-    { loggerMethod: '_error', consoleMethod: 'error' }
-  ];
+const CASES: ReadonlyArray<{
+  loggerMethod: LoggerMethod;
+  consoleMethod: ConsoleMethod;
+}> = [
+  { loggerMethod: '_debug', consoleMethod: 'debug' },
+  { loggerMethod: '_log', consoleMethod: 'log' },
+  { loggerMethod: '_warn', consoleMethod: 'warn' },
+  { loggerMethod: '_error', consoleMethod: 'error' }
+];
 
 const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -63,10 +65,13 @@ describe('Logger', () => {
   });
 
   describe('when disabled', () => {
-    it.each(CASES)('$loggerMethod is silent', ({ loggerMethod, consoleMethod }) => {
-      const logger = new Logger(false);
-      logger[loggerMethod]('should not appear');
-      expect(spies[consoleMethod]).not.toHaveBeenCalled();
-    });
+    it.each(CASES)(
+      '$loggerMethod is silent',
+      ({ loggerMethod, consoleMethod }) => {
+        const logger = new Logger(false);
+        logger[loggerMethod]('should not appear');
+        expect(spies[consoleMethod]).not.toHaveBeenCalled();
+      }
+    );
   });
 });

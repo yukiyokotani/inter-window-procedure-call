@@ -225,9 +225,13 @@ describe('IwpcWindow (broadcastChannel transport)', () => {
     // Parent registers a procedure; child can call it via its parent agent.
     parentIwpc.register('PING', () => 'pong-1');
     await expect(
-      originalChildIwpc.parentIwpcWindow?.invoke<void, string>('PING', undefined, {
-        timeout: 500
-      })
+      originalChildIwpc.parentIwpcWindow?.invoke<void, string>(
+        'PING',
+        undefined,
+        {
+          timeout: 500
+        }
+      )
     ).resolves.toBe('pong-1');
 
     // Simulate a child-side reload: dispose the old child and spin up a new
@@ -254,9 +258,13 @@ describe('IwpcWindow (broadcastChannel transport)', () => {
     // And the reloaded child can still call the parent.
     parentIwpc.register('PING', () => 'pong-2');
     await expect(
-      reloadedChildIwpc.parentIwpcWindow?.invoke<void, string>('PING', undefined, {
-        timeout: 500
-      })
+      reloadedChildIwpc.parentIwpcWindow?.invoke<void, string>(
+        'PING',
+        undefined,
+        {
+          timeout: 500
+        }
+      )
     ).resolves.toBe('pong-2');
   });
 

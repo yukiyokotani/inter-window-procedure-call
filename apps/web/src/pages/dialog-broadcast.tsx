@@ -13,13 +13,14 @@ function Page() {
       childSnippet={CHILD_SNIPPET}
       intro={
         <>
-          Same return-value pattern as the postMessage demo, but the popup
-          opens with <code className='font-mono'>noopener</code> — it runs on
-          its{' '}
-          <strong className='font-semibold text-foreground'>own event loop</strong>
-          , so a long-running task in the parent never freezes the dialog.
-          The real advantage of this transport is this thread isolation,
-          not the call shape itself.
+          Same return-value pattern as the postMessage demo, but the popup opens
+          with <code className='font-mono'>noopener</code> — it runs on its{' '}
+          <strong className='font-semibold text-foreground'>
+            own event loop
+          </strong>
+          , so a long-running task in the parent never freezes the dialog. The
+          real advantage of this transport is this thread isolation, not the
+          call shape itself.
         </>
       }
     />

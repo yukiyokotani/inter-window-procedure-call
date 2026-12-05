@@ -58,9 +58,7 @@ export function WindowFrame({
               {transport}
             </span>
             <IdChip label='windowId' value={windowId} />
-            {role === 'Child' && (
-              <IdChip label='parentId' value={parentId} />
-            )}
+            {role === 'Child' && <IdChip label='parentId' value={parentId} />}
           </div>
         </header>
         <main className='flex flex-col gap-4'>{children}</main>

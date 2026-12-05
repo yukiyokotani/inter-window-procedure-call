@@ -40,7 +40,9 @@ describe('defineContract', () => {
   });
 
   it('allows names that merely contain a dollar or slash', () => {
-    expect(() => defineContract({ $a: {}, 'a/b': {}, 'x$/y': {} })).not.toThrow();
+    expect(() =>
+      defineContract({ $a: {}, 'a/b': {}, 'x$/y': {} })
+    ).not.toThrow();
   });
 
   it('rejects entries that are not Standard Schemas', () => {
@@ -118,8 +120,12 @@ describe('implement', () => {
       /Missing handler for contract method 'log'/
     );
     expect(() =>
-      // @ts-expect-error extra handler
-      implement(contract, { double: () => 1, log: () => undefined, extra: () => 1 })
+      implement(contract, {
+        double: () => 1,
+        log: () => undefined,
+        // @ts-expect-error extra handler
+        extra: () => 1
+      })
     ).toThrow(/'extra'/);
   });
 
@@ -132,8 +138,19 @@ describe('implement', () => {
     });
     const impl = implement(c, { parse: ({ n }) => n + 1 });
     const params = await validate(c.parse.params, { n: '4' });
-    expect(params.ok && impl.handlers.parse(params.value, { signal: new AbortController().signal })).toBe(5);
-    const result = await validate(c.parse.result, await impl.handlers.parse({ n: 4 }, { signal: new AbortController().signal }));
+    expect(
+      params.ok &&
+        impl.handlers.parse(params.value, {
+          signal: new AbortController().signal
+        })
+    ).toBe(5);
+    const result = await validate(
+      c.parse.result,
+      await impl.handlers.parse(
+        { n: 4 },
+        { signal: new AbortController().signal }
+      )
+    );
     expect(result).toEqual({ ok: true, value: '5' });
   });
 });

@@ -118,7 +118,10 @@ describe('validate', () => {
     ['empty issues', { issues: [] }],
     ['non-array issues', { issues: 'bad' }]
   ])('treats a malformed result (%s) as failure', async (_name, returned) => {
-    const result = await validate(fake(() => returned), 1);
+    const result = await validate(
+      fake(() => returned),
+      1
+    );
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.issues).toHaveLength(1);

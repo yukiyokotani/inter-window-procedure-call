@@ -12,8 +12,10 @@ function Page() {
         <>
           Same counter demo. The child opens with{' '}
           <code className='font-mono'>noopener</code> and runs on its{' '}
-          <strong className='font-semibold text-foreground'>own event loop</strong>
-          {' '}— a busy parent never freezes the child, and vice versa.
+          <strong className='font-semibold text-foreground'>
+            own event loop
+          </strong>{' '}
+          — a busy parent never freezes the child, and vice versa.
         </>
       }
     />

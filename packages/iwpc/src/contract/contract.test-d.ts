@@ -27,7 +27,10 @@ type Equal<A, B> =
 declare function assertType<T extends true>(): T;
 
 const api = defineContract({
-  add: { params: v.object({ a: v.number(), b: v.number() }), result: v.number() },
+  add: {
+    params: v.object({ a: v.number(), b: v.number() }),
+    result: v.number()
+  },
   ping: { result: v.literal('pong') },
   log: { params: v.object({ line: v.string() }) },
   tick: {},
@@ -56,7 +59,12 @@ assertType<Equal<ParamsInput<Api, 'tuple'>, [string, number]>>();
 // call args
 assertType<Equal<CallArgs<Api, 'add'>, [params: { a: number; b: number }]>>();
 assertType<Equal<CallArgs<Api, 'ping'>, []>>();
-assertType<Equal<CallArgs<Api, 'ping', { timeout?: number }>, [options?: { timeout?: number }]>>();
+assertType<
+  Equal<
+    CallArgs<Api, 'ping', { timeout?: number }>,
+    [options?: { timeout?: number }]
+  >
+>();
 
 declare const call: CallApi<Api, { timeout?: number }>;
 declare const notify: NotifyApi<Api>;
@@ -178,6 +186,9 @@ defineContract({
 });
 
 // result may be any type
-defineContract({ a: { result: v.string() }, b: { result: v.optional(v.number()) } });
+defineContract({
+  a: { result: v.string() },
+  b: { result: v.optional(v.number()) }
+});
 // array params
 defineContract({ a: { params: v.array(v.string()) } });

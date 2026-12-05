@@ -1,8 +1,4 @@
-import {
-  type IwpcOptions,
-  useIwpcReady,
-  useIwpcWindow
-} from '@silurus/iwpc';
+import { type IwpcOptions, useIwpcReady, useIwpcWindow } from '@silurus/iwpc';
 import { Plus, Power, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -61,9 +57,9 @@ export function CounterChildBody({
         <CardHeader>
           <CardTitle>Shared counter</CardTitle>
           <CardDescription>
-            Calls flow both ways. This window&apos;s count is independent
-            from the parent&apos;s — incrementing one does not touch the
-            other unless you fire the remote call.
+            Calls flow both ways. This window&apos;s count is independent from
+            the parent&apos;s — incrementing one does not touch the other unless
+            you fire the remote call.
           </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-col gap-6'>

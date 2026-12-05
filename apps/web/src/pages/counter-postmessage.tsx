@@ -10,9 +10,8 @@ function Page() {
       snippet={SNIPPET}
       intro={
         <>
-          Either side calls{' '}
-          <code className='font-mono'>INCREMENT_COUNTER</code> on the other.
-          Fire-and-forget — no return value. The legacy{' '}
+          Either side calls <code className='font-mono'>INCREMENT_COUNTER</code>{' '}
+          on the other. Fire-and-forget — no return value. The legacy{' '}
           <code className='font-mono'>postMessage</code> transport keeps
           <code className='font-mono'> window.opener</code> wired up, so the
           parent and child share an event loop.

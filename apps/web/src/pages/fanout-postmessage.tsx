@@ -11,9 +11,11 @@ function Page() {
       intro={
         <>
           The parent opens several popups and fires{' '}
-          <code className='font-mono'>broadcast(&apos;INCREMENT_COUNTER&apos;)</code>
-          {' '}once. Every child that registered the procedure runs its
-          handler. The sender does <em>not</em> receive its own broadcast.
+          <code className='font-mono'>
+            broadcast(&apos;INCREMENT_COUNTER&apos;)
+          </code>{' '}
+          once. Every child that registered the procedure runs its handler. The
+          sender does <em>not</em> receive its own broadcast.
         </>
       }
     />

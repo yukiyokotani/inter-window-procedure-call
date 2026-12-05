@@ -15,8 +15,7 @@ function Page() {
         <>
           The return-value pattern over the legacy{' '}
           <code className='font-mono'>postMessage</code> transport. The call
-          shape is identical to the BroadcastChannel demo — what differs is
-          that{' '}
+          shape is identical to the BroadcastChannel demo — what differs is that{' '}
           <strong className='font-semibold text-foreground'>
             the child shares the parent&apos;s event loop
           </strong>

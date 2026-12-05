@@ -2,32 +2,37 @@
   "name": "@silurus/iwpc",
   "version": "0.2.0",
   "description": "Type-safe RPC between browser windows, tabs, and popups. Choose postMessage or BroadcastChannel transport.",
+  "keywords": [
+    "broadcastchannel",
+    "cross-window",
+    "iframe",
+    "ipc",
+    "popup",
+    "postmessage",
+    "react",
+    "rpc",
+    "typescript",
+    "window"
+  ],
+  "homepage": "https://iwpc.silurus.dev",
+  "bugs": {
+    "url": "https://github.com/yukiyokotani/inter-window-procedure-call/issues"
+  },
   "license": "MIT",
   "author": {
     "name": "Yuki Yokotani",
     "email": "silurus.dev@gmail.com",
     "url": "https://github.com/yukiyokotani"
   },
-  "homepage": "https://iwpc.silurus.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/yukiyokotani/inter-window-procedure-call.git",
     "directory": "packages/iwpc"
   },
-  "bugs": {
-    "url": "https://github.com/yukiyokotani/inter-window-procedure-call/issues"
-  },
-  "keywords": [
-    "rpc",
-    "ipc",
-    "postmessage",
-    "broadcastchannel",
-    "window",
-    "popup",
-    "iframe",
-    "cross-window",
-    "react",
-    "typescript"
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "type": "module",
   "sideEffects": false,
@@ -36,13 +41,7 @@
   "exports": {
     ".": "./src/index.ts"
   },
-  "files": [
-    "dist",
-    "README.md",
-    "LICENSE"
-  ],
   "publishConfig": {
-    "access": "public",
     "main": "./dist/index.js",
     "types": "./dist/index.d.ts",
     "exports": {
@@ -50,7 +49,8 @@
         "types": "./dist/index.d.ts",
         "import": "./dist/index.js"
       }
-    }
+    },
+    "access": "public"
   },
   "scripts": {
     "build": "tsdown",
@@ -61,14 +61,6 @@
     "test:watch": "vitest",
     "check:package": "rm -rf .pack && pnpm pack --pack-destination .pack && publint run .pack/*.tgz --strict && attw .pack/*.tgz --profile esm-only",
     "prepack": "pnpm run build"
-  },
-  "peerDependencies": {
-    "react": ">=18"
-  },
-  "peerDependenciesMeta": {
-    "react": {
-      "optional": true
-    }
   },
   "dependencies": {
     "nanoid": "^5.0.7"
@@ -89,5 +81,13 @@
     "valibot": "^1.6.0",
     "vitest": "^5.1.2",
     "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   }
 }

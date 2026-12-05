@@ -103,9 +103,9 @@ describe('IwpcOptions.channelName', () => {
 
     childIwpc.register('PING', () => 'pong');
     const agent = await openPromise;
-    await expect(agent.invoke('PING', undefined, { timeout: 500 })).resolves.toBe(
-      'pong'
-    );
+    await expect(
+      agent.invoke('PING', undefined, { timeout: 500 })
+    ).resolves.toBe('pong');
   });
 
   it('invocation does not cross channelName boundaries even when targetWindowId matches', async () => {

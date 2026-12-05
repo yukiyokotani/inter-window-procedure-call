@@ -12,9 +12,8 @@ import type { IwpcMessage } from './message';
 declare const win: IwpcWindow;
 
 // register: explicit Args / Return arguments narrow the callback signature.
-win.register<{ name: string }, string>(
-  'GREET',
-  (args) => args.name.toUpperCase()
+win.register<{ name: string }, string>('GREET', (args) =>
+  args.name.toUpperCase()
 );
 
 // register: a Promise-returning handler is allowed when Return is the

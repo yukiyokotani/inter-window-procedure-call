@@ -156,9 +156,9 @@ function Hero() {
         </span>
       </h1>
       <p className='max-w-xl text-balance text-base text-muted-foreground sm:text-lg'>
-        Talk to popups, child tabs, and detached windows like they were
-        local functions. Register on one side, invoke from the other —
-        with timeouts, abort signals, and a typed error hierarchy.
+        Talk to popups, child tabs, and detached windows like they were local
+        functions. Register on one side, invoke from the other — with timeouts,
+        abort signals, and a typed error hierarchy.
       </p>
       <div className='mt-2 flex flex-col items-center gap-3 sm:flex-row'>
         <div className='inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2 font-mono text-sm text-foreground/90'>
@@ -187,11 +187,11 @@ function Demos() {
           Three patterns, two transports
         </h2>
         <p className='max-w-2xl text-sm text-muted-foreground'>
-          Each row is the same demo over two transports. The call shape
-          is identical — the difference is what happens to your event loop.
+          Each row is the same demo over two transports. The call shape is
+          identical — the difference is what happens to your event loop.
           <br />
-          Open the parent and child side by side and watch DevTools for
-          verbose logs.
+          Open the parent and child side by side and watch DevTools for verbose
+          logs.
         </p>
       </div>
       <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
@@ -216,10 +216,10 @@ function TransportNote() {
           <code className='font-mono text-foreground'>noopener</code>, so the
           two windows live on{' '}
           <strong className='font-semibold'>independent event loops</strong>.
-          Heavy work in one window — a long parse, a layout thrash, a CPU
-          spike — does not stall the other. The API surface is identical
-          to the postMessage transport; reach for it when the popup needs
-          to stay responsive regardless of what the parent is doing.
+          Heavy work in one window — a long parse, a layout thrash, a CPU spike
+          — does not stall the other. The API surface is identical to the
+          postMessage transport; reach for it when the popup needs to stay
+          responsive regardless of what the parent is doing.
         </p>
       </div>
     </div>
@@ -289,9 +289,7 @@ function Footer() {
   return (
     <footer className='flex flex-col items-center gap-2 border-t border-border pt-8 text-xs text-muted-foreground'>
       <span>MIT licensed.</span>
-      <span>
-        Built with Vite, React, Tailwind CSS, and shadcn/ui.
-      </span>
+      <span>Built with Vite, React, Tailwind CSS, and shadcn/ui.</span>
     </footer>
   );
 }

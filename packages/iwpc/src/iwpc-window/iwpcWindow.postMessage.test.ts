@@ -39,7 +39,9 @@ function buildChild(
   parentFake: FakeWindow,
   origin?: string
 ): { childFake: FakeWindow; childIwpc: IwpcWindow } {
-  const childFake = new FakeWindow({ origin: origin ?? parentFake.location.origin });
+  const childFake = new FakeWindow({
+    origin: origin ?? parentFake.location.origin
+  });
   childFake.opener = parentFake;
   const childIwpc = trackedIwpc(childFake);
   return { childFake, childIwpc };
@@ -244,7 +246,9 @@ describe('IwpcWindow (postMessage transport)', () => {
     const agent = await agentPromise;
 
     childIwpc.register('PING', () => 'pong');
-    expect(await agent.invoke('PING', undefined, { timeout: 200 })).toBe('pong');
+    expect(await agent.invoke('PING', undefined, { timeout: 200 })).toBe(
+      'pong'
+    );
 
     childIwpc.unregister('PING');
     const caught = await agent
