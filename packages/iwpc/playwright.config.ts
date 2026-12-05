@@ -1,6 +1,10 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const PORT = 4180;
+// `pnpm e2e` runs everything except the slow `*.soak.spec.ts` files (real
+// waits for heartbeat timeouts, emulated timer throttling); `pnpm e2e:soak`
+// runs only those. CI has a job for each.
+const soak = process.env['IWPC_SOAK'] === '1';
 
 /**
  * Real-browser tests of the v1 handshakes (`browser/`): fixture pages served
@@ -11,7 +15,8 @@ const PORT = 4180;
  */
 export default defineConfig({
   testDir: './browser',
-  testMatch: '**/*.spec.ts',
+  testMatch: soak ? '**/*.soak.spec.ts' : '**/*.spec.ts',
+  testIgnore: soak ? [] : '**/*.soak.spec.ts',
   outputDir: './browser/test-results',
   fullyParallel: true,
   forbidOnly: !!process.env['CI'],

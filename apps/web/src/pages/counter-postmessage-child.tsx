@@ -1,7 +1,7 @@
-import { mount } from '@/mount';
 import { CounterChildBody } from '@/components/counter-child';
-import CONTRACT from '@/snippets/counter/contract.ts?highlight';
+import { mount } from '@/mount';
 import SNIPPET from '@/snippets/counter/child.tsx?highlight';
+import CONTRACT from '@/snippets/counter/contract.ts?highlight';
 
 function Page() {
   return (

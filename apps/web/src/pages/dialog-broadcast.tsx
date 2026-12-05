@@ -1,8 +1,8 @@
-import { mount } from '@/mount';
 import { ReturnValueParentBody } from '@/components/return-value-parent';
+import { mount } from '@/mount';
+import CHILD_SNIPPET from '@/snippets/dialog/child.tsx?highlight';
 import CONTRACT from '@/snippets/dialog/contract.ts?highlight';
 import PARENT_SNIPPET from '@/snippets/dialog/parent.broadcast.tsx?highlight';
-import CHILD_SNIPPET from '@/snippets/dialog/child.tsx?highlight';
 
 function Page() {
   return (

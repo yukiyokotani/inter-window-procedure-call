@@ -14,7 +14,7 @@ export const CLOSED_POLL_INTERVAL = 250;
 export function watchClosed(
   target: ClosableWindow,
   onClosed: () => void,
-  interval = CLOSED_POLL_INTERVAL
+  interval: number = CLOSED_POLL_INTERVAL
 ): () => void {
   const isClosed = (): boolean => {
     try {

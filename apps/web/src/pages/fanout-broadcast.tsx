@@ -1,5 +1,5 @@
-import { mount } from '@/mount';
 import { FanoutParentBody } from '@/components/fanout-parent';
+import { mount } from '@/mount';
 import CONTRACT from '@/snippets/fanout/contract.ts?highlight';
 import SNIPPET from '@/snippets/fanout/parent.broadcast.tsx?highlight';
 

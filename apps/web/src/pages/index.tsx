@@ -1,4 +1,3 @@
-import { mount } from '@/mount';
 import { ArrowRight, Megaphone, MessagesSquare, Repeat } from 'lucide-react';
 
 import { CodeBlock } from '@/components/code-block';
@@ -11,6 +10,7 @@ import {
   CardHeader,
   CardTitle
 } from '@/components/ui/card';
+import { mount } from '@/mount';
 import QUICK_START from '@/snippets/quick-start.ts?highlight&lang=ts';
 
 type Demo = {
@@ -90,10 +90,14 @@ function Home() {
       <div className='absolute inset-0 bg-grid opacity-30' />
       <div className='absolute inset-0 bg-radial-fade' />
       <div className='relative mx-auto flex max-w-5xl flex-col gap-16 px-6 py-10 sm:py-16'>
-        <Nav />
-        <Hero />
-        <QuickStart />
-        <Demos />
+        <header>
+          <Nav />
+        </header>
+        <main className='flex flex-col gap-16'>
+          <Hero />
+          <QuickStart />
+          <Demos />
+        </main>
         <Footer />
       </div>
     </div>

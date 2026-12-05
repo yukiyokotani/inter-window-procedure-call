@@ -12,7 +12,6 @@ import {
 import { useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
-import type { Highlighted } from '@/lib/highlight';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -22,6 +21,7 @@ import {
   CardTitle
 } from '@/components/ui/card';
 import { WindowFrame, type Session } from '@/components/window-frame';
+import type { Highlighted } from '@/lib/highlight';
 import { dialogApi } from '@/snippets/dialog/contract';
 
 type Result =

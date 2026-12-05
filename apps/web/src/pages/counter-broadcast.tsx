@@ -1,5 +1,5 @@
-import { mount } from '@/mount';
 import { CounterParentBody } from '@/components/counter-parent';
+import { mount } from '@/mount';
 import CONTRACT from '@/snippets/counter/contract.ts?highlight';
 import SNIPPET from '@/snippets/counter/parent.broadcast.tsx?highlight';
 

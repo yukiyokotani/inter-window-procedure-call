@@ -8,6 +8,7 @@
  * the `spec/deep/` configs (minutes; nightly in CI).
  */
 import { describe, expect, test } from 'vitest';
+
 import { explore } from './explorer';
 import type { Bounds, Report } from './explorer';
 import { MUTANTS, mutantRun } from './mutants';
