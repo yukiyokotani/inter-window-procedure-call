@@ -8,6 +8,7 @@ import { createPeer } from '../peer';
 import type { PeerHandle } from '../peer';
 import { flush } from '../test-helpers/scripted';
 import {
+  OPAQUE_ORIGIN,
   checkOrigin,
   childWindowHandshake,
   parentWindowHandshake
@@ -19,7 +20,7 @@ import type { HandshakeWindow, TargetWindow } from './window';
  * a proxy of the child (`childRef`) and the child a proxy of its opener
  * (`openerRef`); a message the parent posts through `childRef` arrives at
  * the child with `source === openerRef`, and the other way round. A post is
- * dropped when its `targetOrigin` is not the receiver's origin. Delivery is
+ * dropped when its `targetOrigin` is neither `'*'` nor the receiver's origin. Delivery is
  * a macrotask, as for `postMessage`.
  */
 class Host implements HandshakeWindow {
@@ -57,7 +58,11 @@ function ref(
     postMessage(data, options) {
       const ports = (options.transfer ?? []) as MessagePort[];
       log.push({ data, ports });
-      if (options.targetOrigin !== receiver.origin) return;
+      if (
+        options.targetOrigin !== '*' &&
+        options.targetOrigin !== receiver.origin
+      )
+        return;
       setTimeout(() =>
         receiver.dispatch({
           data,
@@ -412,6 +417,43 @@ describe('window handshake', () => {
     await flush();
     // Only the JSON-RPC message reached the peer (and is not a $/connect).
     expect(errors).toHaveLength(1);
+  });
+});
+
+describe('sandboxed frame (opaque origin)', () => {
+  const pair = (childOrigin: string) => {
+    const w = windows('https://parent.test', childOrigin);
+    const parent = peer({
+      ...common,
+      role: 'parent',
+      pin: true,
+      handshake: parentWindowHandshake(w.parentHost, w.childRef, OPAQUE_ORIGIN)
+    });
+    const child = peer({
+      ...common,
+      role: 'child',
+      handshake: childWindowHandshake(
+        w.childHost,
+        w.openerRef,
+        'https://parent.test'
+      )
+    });
+    return { w, parent, child };
+  };
+
+  it("accepts the frame with origin 'null' and answers with targetOrigin '*'", async () => {
+    const { w, parent, child } = pair('null');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(parent.peer.state).toBe('connected');
+    expect(child.peer.state).toBe('connected');
+    expect(w.toChild).toHaveLength(1);
+  });
+
+  it('ignores the same frame when its origin is not opaque', async () => {
+    const { w, parent } = pair('https://child.test');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(w.toChild).toEqual([]);
+    expect(parent.peer.state).toBe('connecting');
   });
 });
 

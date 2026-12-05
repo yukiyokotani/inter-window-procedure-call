@@ -33,6 +33,20 @@ windows); the API, the wire format and the guarantees are new, and there is
 - The connection and call lifecycles are specified in TLA+ and model-checked;
   the implementation's state machine is tested against the model state for
   state.
+- The back/forward cache: a page restored from it (`pageshow` with
+  `persisted`) reconnects; `pagehide` with `persisted` suspends the
+  instance's peers and buses instead of disposing them.
+- `attach(frame, { sandboxed: true })` for sandboxed iframes with an opaque
+  origin (an explicit opt-in; see the README's security notes).
+- `parent()` connects anew once its previous connection failed or closed
+  (for instance after the parent page reloaded).
+- A request delivered twice runs its handler once (the callee remembers the
+  last 1024 request ids of a session).
+- `open()` and `attach()` refuse a window that already has a live peer of the
+  same instance.
+- The model covers parent reloads, the back/forward cache, duplicated
+  requests and pinned (sandboxed) parents; the bus and several children per
+  parent are checked by exhaustive and differential tests.
 
 ### Removed
 

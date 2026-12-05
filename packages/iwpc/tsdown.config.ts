@@ -11,6 +11,8 @@ export default defineConfig({
   format: 'esm',
   platform: 'neutral',
   target: 'es2022',
+  // isolatedDeclarations (tsconfig.lib.json): declarations per file.
+  tsconfig: 'tsconfig.lib.json',
   dts: true,
   sourcemap: true,
   clean: true,

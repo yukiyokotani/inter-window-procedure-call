@@ -73,7 +73,7 @@
     "build": "tsdown",
     "dev": "tsdown --watch",
     "lint": "oxlint --type-aware --deny-warnings",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.lib.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:model": "IWPC_MODEL=large vitest run src/core/model",

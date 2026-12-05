@@ -8,7 +8,11 @@ import {
 import { watchClosed } from './connect/liveness';
 import { transportHandshake } from './connect/transport';
 import type { Handshake } from './connect/types';
-import { childWindowHandshake, parentWindowHandshake } from './connect/window';
+import {
+  OPAQUE_ORIGIN,
+  childWindowHandshake,
+  parentWindowHandshake
+} from './connect/window';
 import type { ContractDefinition, Implementation } from './contract';
 import {
   IwpcAbortError,
@@ -82,6 +86,16 @@ export interface AttachOptions<
 > extends ConnectionOptions<R> {
   /** The attached window's origin. Default: this window's origin. */
   readonly origin?: string | undefined;
+  /**
+   * The frame is sandboxed without `allow-same-origin`, so its pages have an
+   * opaque origin (`'null'`) that no origin check can tell apart. Accepts
+   * `$/connect` only from this frame with origin `'null'`, posts with
+   * `targetOrigin` `'*'`, and serves only the first page that connects: a
+   * page the frame navigates to later is ignored, and when the first page
+   * leaves the peer closes (reason `bye`). Read the README's security notes
+   * before using it. Not with `origin`. Default `false`.
+   */
+  readonly sandboxed?: boolean | undefined;
 }
 
 export interface ParentOptions<
@@ -111,7 +125,12 @@ export interface Iwpc {
     url: string | URL,
     options: OpenOptions<R>
   ): Promise<Peer<R>>;
-  /** Connects to a window this page already has, typically `iframe.contentWindow`. */
+  /**
+   * Connects to a window this page already has, typically
+   * `iframe.contentWindow`. One peer per window: a second `attach()` or
+   * `open()` of a window that has a live peer rejects with
+   * `IwpcHandshakeError`.
+   */
   attach<R extends ContractDefinition>(
     target: Window,
     options: AttachOptions<R>
@@ -127,7 +146,9 @@ export interface Iwpc {
   /**
    * In a window opened or embedded by an iwpc parent: connects to it
    * (`window.opener`, `window.parent`, or the `noopener` channel named in the
-   * URL). Calling it again returns the same promise.
+   * URL). Calling it again returns the same promise while that connection
+   * is live; once its handshake failed or its peer closed (for instance
+   * because the parent page reloaded), it connects anew.
    */
   parent<R extends ContractDefinition>(
     options: ParentOptions<R>
@@ -136,6 +157,13 @@ export interface Iwpc {
   bus<C extends BusContract>(name: string, contract: C): Bus<C>;
   /** Closes every peer (sending `$/bye`) and bus. Also done on `pagehide`. */
   dispose(): void;
+}
+
+/** A peer or bus of this instance, as the page lifecycle sees it. */
+interface Live {
+  close(): void;
+  suspend(): void;
+  resume(): void;
 }
 
 const DEFAULT_TIMEOUT = 30_000;
@@ -160,17 +188,42 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
   // `implement()` checked the handlers against their contract; from here on
   // the peer only looks them up by name.
   const serve = options.serve as Implementation<ContractDefinition> | undefined;
-  const live = new Set<{ close(): void }>();
+  const live = new Set<Live>();
   let disposed = false;
-  let parentPromise: Promise<Peer<ContractDefinition>> | undefined;
+  /** The connection to this page's parent: the latest `parent()` call's. */
+  let parentEntry:
+    | {
+        readonly promise: Promise<Peer<ContractDefinition>>;
+        /** Its handshake failed, or its peer closed: `parent()` starts anew. */
+        readonly over: { value: boolean };
+      }
+    | undefined;
+  /** Windows with a live parent-side peer of this instance (one each). */
+  const attached = new Set<Window>();
 
-  const onPageHide = (): void => dispose();
+  // Obligation 7. A page that goes into the back/forward cache
+  // (`persisted`) is suspended, not disposed, and resumed when it comes
+  // back (R13): the instance and its peers stay usable. Any other
+  // `pagehide` is the end of this page (the model's reload): dispose.
+  const onPageHide = (event: PageTransitionEvent): void => {
+    if (event.persisted) {
+      for (const item of [...live]) item.suspend();
+    } else {
+      dispose();
+    }
+  };
+  const onPageShow = (event: PageTransitionEvent): void => {
+    if (!event.persisted) return;
+    for (const item of [...live]) item.resume();
+  };
   host.addEventListener('pagehide', onPageHide);
+  host.addEventListener('pageshow', onPageShow);
 
   function dispose(): void {
     if (disposed) return;
     disposed = true;
     host.removeEventListener('pagehide', onPageHide);
+    host.removeEventListener('pageshow', onPageShow);
     // On `pagehide` this is the model's reload: `$/bye` when connected.
     for (const item of [...live]) item.close();
     live.clear();
@@ -183,10 +236,15 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
     extra: {
       readonly maxAttempts?: number;
       readonly watch?: (handle: PeerHandle<R>) => () => void;
+      /** Called once when the peer closes (or never starts). */
+      readonly onClosed?: () => void;
+      /** Parent: serve only the first child page (R14). */
+      readonly pin?: boolean;
     } = {}
   ): Promise<Peer<R>> {
     if (disposed) {
       handshake.close();
+      extra.onClosed?.();
       return Promise.reject(
         new IwpcDisposedError('This iwpc instance was disposed')
       );
@@ -194,6 +252,7 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
     const signal = connection.signal;
     if (signal?.aborted === true) {
       handshake.close();
+      extra.onClosed?.();
       return Promise.reject(new IwpcAbortError('connect', signal.reason));
     }
     const handle = createPeer({
@@ -208,16 +267,22 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
         DEFAULT_HANDSHAKE_TIMEOUT,
       connectRetryInterval: CONNECT_RETRY_INTERVAL,
       maxAttempts: extra.maxAttempts,
+      pin: extra.pin,
       heartbeat: connection.heartbeat,
       onProtocolError: options.onProtocolError
     });
     const stopWatch = extra.watch?.(handle) ?? (() => {});
-    const item = { close: () => handle.close() };
+    const item: Live = {
+      close: () => handle.close(),
+      suspend: () => handle.suspend(),
+      resume: () => handle.resume()
+    };
     live.add(item);
     handle.peer.onStateChange((state) => {
       if (state !== 'closed') return;
       stopWatch();
       live.delete(item);
+      extra.onClosed?.();
     });
     if (signal === undefined) return handle.ready;
     let aborted = false;
@@ -234,6 +299,37 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       (error: unknown) => {
         signal.removeEventListener('abort', onAbort);
         throw aborted ? new IwpcAbortError('connect', signal.reason) : error;
+      }
+    );
+  }
+
+  /**
+   * A parent-side peer for `target`. One per window: two would both answer
+   * its `$/connect`, and each acceptance ends the other's session (R8).
+   */
+  function startFor<R extends ContractDefinition>(
+    target: Window,
+    origin: string,
+    connection: ConnectionOptions<R>,
+    pin = false
+  ): Promise<Peer<R>> {
+    if (attached.has(target)) {
+      return Promise.reject(
+        new IwpcHandshakeError(
+          'This window already has a peer of this iwpc instance; close it first'
+        )
+      );
+    }
+    attached.add(target);
+    return start(
+      'parent',
+      parentWindowHandshake(host, target, origin),
+      connection,
+      {
+        watch: (handle) =>
+          watchClosed(target, () => handle.gone('windowClosed')),
+        onClosed: () => attached.delete(target),
+        pin
       }
     );
   }
@@ -276,30 +372,24 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
               )
         );
       }
-      return start(
-        'parent',
-        parentWindowHandshake(host, child, openOptions.origin ?? href.origin),
-        openOptions,
-        {
-          watch: (handle) =>
-            watchClosed(child, () => handle.gone('windowClosed'))
-        }
-      );
+      return startFor(child, openOptions.origin ?? href.origin, openOptions);
     },
 
     attach(target, attachOptions) {
-      return start(
-        'parent',
-        parentWindowHandshake(
-          host,
-          target,
-          attachOptions.origin ?? host.location.origin
-        ),
-        attachOptions,
-        {
-          watch: (handle) =>
-            watchClosed(target, () => handle.gone('windowClosed'))
+      if (attachOptions.sandboxed === true) {
+        if (attachOptions.origin !== undefined) {
+          return Promise.reject(
+            new TypeError(
+              "attach(): 'sandboxed' frames have an opaque origin; do not pass 'origin'"
+            )
+          );
         }
+        return startFor(target, OPAQUE_ORIGIN, attachOptions, true);
+      }
+      return startFor(
+        target,
+        attachOptions.origin ?? host.location.origin,
+        attachOptions
       );
     },
 
@@ -318,21 +408,39 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
     },
 
     parent<R extends ContractDefinition>(parentOptions: ParentOptions<R>) {
-      // One connection to the parent per page: two would each heal the
-      // other away (R7) forever.
-      if (parentPromise !== undefined) {
-        return parentPromise as unknown as Promise<Peer<R>>;
+      // One live connection to the parent per page: two would each heal
+      // the other away (R7) forever. Once it is over (its handshake failed,
+      // or its peer closed, e.g. because the parent page went away, R15), a
+      // new call starts a new peer with a new epoch: the model's child
+      // reload, without reloading the page.
+      if (parentEntry !== undefined && !parentEntry.over.value) {
+        return parentEntry.promise as unknown as Promise<Peer<R>>;
       }
-      const handshake = parentHandshake(host, parentOptions);
-      const promise =
+      const over = { value: false };
+      const markOver = (): void => {
+        over.value = true;
+      };
+      let handshake: Handshake | null;
+      try {
+        handshake = parentHandshake(host, parentOptions);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      const promise: Promise<Peer<R>> =
         handshake === null
           ? Promise.reject(
               new IwpcHandshakeError(
                 'This window has no opener, no parent frame and no iwpc channel in its URL'
               )
             )
-          : start('child', handshake, parentOptions);
-      parentPromise = promise as unknown as Promise<Peer<ContractDefinition>>;
+          : start('child', handshake, parentOptions, { onClosed: markOver });
+      // A rejected handshake is over too (start() also reports it through
+      // onClosed; this covers the missing opener).
+      promise.catch(markOver);
+      parentEntry = {
+        promise: promise as unknown as Promise<Peer<ContractDefinition>>,
+        over
+      };
       return promise;
     },
 
@@ -340,7 +448,11 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       if (disposed)
         throw new IwpcDisposedError('This iwpc instance was disposed');
       const bus = createBus(name, contract, options.onProtocolError);
-      const item = { close: () => bus.close() };
+      const item: Live = {
+        close: () => bus.close(),
+        suspend: () => bus.suspend(),
+        resume: () => bus.resume()
+      };
       live.add(item);
       return Object.freeze({
         emit: bus.emit,
@@ -376,6 +488,11 @@ function parentHandshake(
         ? host.parent
         : null;
   if (target === null) return null;
+  if (options.origin === undefined && host.origin === OPAQUE_ORIGIN) {
+    throw new TypeError(
+      "parent(): this page has an opaque origin (a sandboxed iframe), so the parent's origin cannot be guessed; pass it: parent({ origin: 'https://parent.example', … })"
+    );
+  }
   return childWindowHandshake(
     host,
     target,

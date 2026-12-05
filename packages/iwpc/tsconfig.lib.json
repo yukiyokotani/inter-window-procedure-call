@@ -1,0 +1,12 @@
+{
+  // The published library: declarations must be derivable file by file
+  // (isolatedDeclarations), so tsdown emits them without type inference
+  // across modules. Examples and test fixtures (which export inferred
+  // contracts) are checked by tsconfig.json only.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "declaration": true,
+    "isolatedDeclarations": true
+  },
+  "include": ["src"]
+}
