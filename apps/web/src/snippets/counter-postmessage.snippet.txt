@@ -1,0 +1,13 @@
+import { useIwpcWindow } from '@silurus/iwpc';
+
+const iwpc = useIwpcWindow();
+
+// Register a procedure callers can invoke on this window.
+useEffect(() => {
+  iwpc?.register('INCREMENT_COUNTER', () => setCount((c) => c + 1));
+  return () => iwpc?.unregister('INCREMENT_COUNTER');
+}, [iwpc]);
+
+// Open a child window and invoke its procedure remotely.
+const child = await iwpc?.open('./child', { width: 520, height: 540 });
+child?.invoke('INCREMENT_COUNTER');

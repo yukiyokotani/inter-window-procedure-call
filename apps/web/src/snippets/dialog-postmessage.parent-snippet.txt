@@ -1,0 +1,20 @@
+// Parent: open the popup and await a typed value.
+// The postMessage transport keeps `window.opener` wired up, so the
+// parent and child share an event loop. Same call shape as the
+// BroadcastChannel demo — only the option differs.
+const child = await iwpc.open(`./child?kind=color`, {
+  width: 520,
+  height: 540
+});
+
+const hex = await child.invoke<void, string | null>(
+  'PICK_COLOR',
+  undefined,
+  { timeout: 5 * 60 * 1000 } // generous, the user is in the loop
+);
+
+if (hex === null) {
+  // user cancelled
+} else {
+  setColor(hex);
+}

@@ -1,0 +1,18 @@
+// Parent
+const iwpc = useIwpcWindow({ transport: 'broadcastChannel' });
+
+for (let i = 0; i < 3; i++) {
+  await iwpc?.open('./child', { width: 480, height: 460 });
+}
+
+// Same call, regardless of transport. `broadcast()` always travels
+// over the same BroadcastChannel that powers `invoke()`'s routing.
+iwpc?.broadcast('INCREMENT_COUNTER');
+
+// Child
+const iwpc = useIwpcWindow({ transport: 'broadcastChannel' });
+
+useEffect(() => {
+  iwpc?.register('INCREMENT_COUNTER', () => setCount((c) => c + 1));
+  return () => iwpc?.unregister('INCREMENT_COUNTER');
+}, [iwpc]);
