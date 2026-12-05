@@ -413,8 +413,26 @@ iwpc.dispose(); // also on pagehide: $/bye to every peer
   parent answers only the first `$/connect` id (a later one is answered
   "method not found" on the session), and when the transport closes the peer
   closes (`transportClosed`).
+- **Page lifecycle.** `pagehide` without `persisted` disposes the instance
+  (every peer says `$/bye`). With `persisted` (the back/forward cache) the
+  instance suspends its peers (R13) and buses (a bus closes its channel; it
+  opens a new one on `pageshow`, so nothing emitted meanwhile is dispatched)
+  and resumes them on `pageshow` with `persisted`. A `connect()` peer whose
+  session ends that way closes (`transportClosed`).
+- **`parent()`** returns the same promise while its connection is live; once
+  its handshake failed or its peer closed it starts a new peer (new epoch).
+- **One peer per window.** `open()` / `attach()` reject with
+  `IwpcHandshakeError` for a window that already has a live peer of the
+  instance.
+- **`attach(frame, { sandboxed: true })`** (opaque-origin frames): accepts
+  `$/connect` from `event.source === frame` with `event.origin === 'null'`,
+  posts with `targetOrigin` `'*'`, and pins the peer to the first child
+  page (R14). The child must pass the parent's origin to `parent()` (a
+  `TypeError` otherwise). The threat model is in the package README's
+  security notes: it trusts the frame's content, whichever page that is.
 - **Close reasons** (`onStateChange`'s second argument with `closed`):
-  `disposed`, `bye` (child: the parent said goodbye), `handshakeTimeout`,
+  `disposed`, `bye` (child: the parent page left; pinned parent: its child
+  page left), `handshakeTimeout`,
   `attemptsExhausted`, `windowClosed`, `transportClosed`.
 - **`onProtocolError`** receives an `IwpcProtocolError` for everything that
   was dropped: invalid or unexpected messages (the core's reasons),

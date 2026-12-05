@@ -135,7 +135,10 @@ The proof covers `step` composed with an environment that behaves as below.
    not), so its one response is always sendable.
 7. **The handshake path** delivers `$/connect` to the parent and results to
    the child; on `pagehide` the shell feeds `dispose` (the model's reload
-   posts `$/bye` exactly when connected).
+   posts `$/bye` exactly when connected), except that `pagehide` with
+   `persisted` feeds `suspend` and the matching `pageshow` feeds `resume`
+   (the model's `Suspend` / `Resume`; the page is frozen in between, so
+   nothing else is fed).
 8. **`Inbound.request`** is set when the raw message had a `method`
    (taken from `wire`'s `ParseFailure.request`).
 
@@ -144,16 +147,16 @@ The proof covers `step` composed with an environment that behaves as below.
 Each obligation is marked `Obligation <n>` in `src/peer.ts` where it is
 enforced; `src/peer.test.ts` has one `describe` per obligation.
 
-| #   | enforced in `peer.ts`                                                                                                                                                         | tested                                                                                          |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| 1   | `#drain`: a queue and a `#running` flag; all effects of a step run before the next event is taken. Re-entrant feeds (listeners, abort listeners, synchronous `onClose`) wait. | `peer.test.ts` "obligation 1"                                                                   |
-| 2   | `#register`: each transport's `onMessage` / `onClose` closure carries its id, also after `step` left it                                                                       | "obligation 2" (a transport that keeps delivering after close)                                  |
-| 3   | `#armTimer` / `#clearTimer`: one timer per `timerKey`; a firing timer checks it is still the table's entry and removes itself before feeding                                  | "obligation 3"                                                                                  |
-| 4   | `#call` (fresh ref), `#settle` (entry removed first), `#reportHandler` (`reported` flag; every path of `runHandler` ends in it; an abort reports at once)                     | "obligation 4" (sync throw, rejection, abort-only, ignored signal, session end, invalid params) |
-| 5   | `#drain` forgets an unopened offer after its step; `#openTransport` opens only offers; `closeTransport` is idempotent; `#send` ignores a throw from a closed transport        | "obligation 5"                                                                                  |
-| 6   | `#send` feeds `sendFailed` for a call's request; `runHandler` checks the result with `structuredClone`; an unsendable notification is reported (`unsendable`)                 | "obligation 6"                                                                                  |
-| 7   | the `connect/` adapters; `createIwpc` disposes every peer on `pagehide`                                                                                                       | "obligation 7", `connect/*.test.ts`, `browser/handshake.spec.ts` (reloads)                      |
-| 8   | `toInbound`                                                                                                                                                                   | "obligation 8", `wire/jsonrpc.test.ts` "ParseFailure.request"                                   |
+| #   | enforced in `peer.ts`                                                                                                                                                         | tested                                                                                                             |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 1   | `#drain`: a queue and a `#running` flag; all effects of a step run before the next event is taken. Re-entrant feeds (listeners, abort listeners, synchronous `onClose`) wait. | `peer.test.ts` "obligation 1"                                                                                      |
+| 2   | `#register`: each transport's `onMessage` / `onClose` closure carries its id, also after `step` left it                                                                       | "obligation 2" (a transport that keeps delivering after close)                                                     |
+| 3   | `#armTimer` / `#clearTimer`: one timer per `timerKey`; a firing timer checks it is still the table's entry and removes itself before feeding                                  | "obligation 3"                                                                                                     |
+| 4   | `#call` (fresh ref), `#settle` (entry removed first), `#reportHandler` (`reported` flag; every path of `runHandler` ends in it; an abort reports at once)                     | "obligation 4" (sync throw, rejection, abort-only, ignored signal, session end, invalid params)                    |
+| 5   | `#drain` forgets an unopened offer after its step; `#openTransport` opens only offers; `closeTransport` is idempotent; `#send` ignores a throw from a closed transport        | "obligation 5"                                                                                                     |
+| 6   | `#send` feeds `sendFailed` for a call's request; `runHandler` checks the result with `structuredClone`; an unsendable notification is reported (`unsendable`)                 | "obligation 6"                                                                                                     |
+| 7   | the `connect/` adapters; `createIwpc` disposes every peer on `pagehide`, or suspends and resumes them (`persisted`)                                                           | "obligation 7", `connect/*.test.ts`, `lifecycle.test.ts`, `browser/handshake.spec.ts`, `browser/lifecycle.spec.ts` |
+| 8   | `toInbound`                                                                                                                                                                   | "obligation 8", `wire/jsonrpc.test.ts` "ParseFailure.request"                                                      |
 
 The shell adds two inputs that are model actions already: the parent's
 `childWindow.closed` watch and a custom transport closing feed
