@@ -67,7 +67,9 @@ export function CounterParentBody({
   }, [iwpcWindow]);
 
   const invokeChild = useCallback(() => {
-    void childRef.current?.invoke(PROCEDURES.INCREMENT_COUNTER, undefined);
+    childRef.current
+      ?.invoke(PROCEDURES.INCREMENT_COUNTER, undefined)
+      .catch(console.warn);
   }, []);
 
   return (

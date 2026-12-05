@@ -76,10 +76,9 @@ export function CounterChildBody({
           </div>
           <Button
             onClick={() =>
-              iwpcWindow?.parentIwpcWindow?.invoke(
-                PROCEDURES.INCREMENT_COUNTER,
-                undefined
-              )
+              void iwpcWindow?.parentIwpcWindow
+                ?.invoke(PROCEDURES.INCREMENT_COUNTER, undefined)
+                .catch(console.warn)
             }
             disabled={!iwpcWindow?.parentIwpcWindow}
           >

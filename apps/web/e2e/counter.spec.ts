@@ -89,3 +89,30 @@ for (const t of TRANSPORTS) {
     });
   });
 }
+
+for (const t of TRANSPORTS) {
+  test(`counter / ${t}: popup blocked leaves the parent usable`, async ({
+    page,
+    errors
+  }) => {
+    // A popup blocker makes window.open() return null.
+    await page.addInitScript(() => {
+      window.open = () => null;
+    });
+    await page.goto(`/counter/${t}/`);
+    await page.getByRole('button', { name: 'Open child' }).click();
+
+    await expect(
+      page.getByRole('button', { name: 'Increment child remotely' })
+    ).toBeDisabled();
+    await page.getByRole('button', { name: 'Local +' }).click();
+    await expect(count(page)).toHaveText('1');
+
+    // postMessage: open() rejects and the demo logs it with console.error.
+    // BroadcastChannel opens with `noopener`, where window.open() returns null
+    // even on success, so a blocked popup is only noticed when the handshake
+    // times out later (after this test has finished): nothing is logged yet.
+    expect(errors).toHaveLength(t === 'postmessage' ? 1 : 0);
+    errors.length = 0;
+  });
+}
