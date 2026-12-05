@@ -13,8 +13,9 @@ The model keeps these abstract; the code makes them concrete without adding
 a behaviour the model forbids.
 
 - **Ids.** Calls and pings: `"<epoch>:<n>"`, `n` from `nextSeq` (the model's
-  `issued`). `$/connect`: `"<epoch>:<attempt>"`. The epoch comes in the
-  options; `core` creates nothing random.
+  `issued`). `$/connect`: `"<epoch>:c<attempt>"`, never a request id
+  (R16: `iwpc.connect` routes by id). The epoch comes in the options; `core`
+  creates nothing random.
 - **Transports** are numbers. The parent allocates them (`nextTransport` =
   the model's `nextLink`) and emits `openTransport` with the `$/connect` id
   (R1 names the broadcast channel after it); the child adopts the one its
@@ -172,7 +173,8 @@ reports `windowClosed` / `transportClosed`).
   included) up to `MaxFaults`, ports a child has not taken yet (`held`), timers firing whenever armed),
   searched breadth-first. Every state is checked for TypeOK, SettleOnce,
   NoStaleDelivery, ClosedIsQuiet, SessionIsolation, SingleTransport,
-  CancelIsSafe, AnswerOnce, RunOnce, SuspendIsQuiet and PinnedToFirstPage,
+  CancelIsSafe, AnswerOnce, RunOnce, SuspendIsQuiet, PinnedToFirstPage and
+  IdSpaces,
   computed from the effects (ghost variables),
   plus conformance (armed timers = `armedTimers(state)`, ghost pending calls
   = the state's, one `stateChanged` per status change, no stray

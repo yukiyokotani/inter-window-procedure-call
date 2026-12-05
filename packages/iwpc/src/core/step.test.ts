@@ -93,7 +93,7 @@ const recv = (transport: number, message: JsonRpcMessage): PeerEvent => ({
 
 /** A parent connected on transport 1 to child page `C`, attempt 1. */
 function connectedParent(heartbeat?: typeof HB): PeerState {
-  return run(parent(heartbeat), connect('C:1'))[0];
+  return run(parent(heartbeat), connect('C:c1'))[0];
 }
 
 /** A child connected on transport 7. */
@@ -102,7 +102,7 @@ function connectedChild(
 ): PeerState {
   return run(child(options), {
     type: 'handshakeReceived',
-    inbound: inbound(success('C:1', { protocol: 1, epoch: 'P' })),
+    inbound: inbound(success('C:c1', { protocol: 1, epoch: 'P' })),
     offered: 7
   })[0];
 }
@@ -138,20 +138,20 @@ describe('initial state and handshake', () => {
     expect(posted).toEqual([
       {
         type: 'sendHandshake',
-        message: request('C:1', '$/connect', { protocol: 1, epoch: 'C' })
+        message: request('C:c1', '$/connect', { protocol: 1, epoch: 'C' })
       },
       { type: 'armTimer', timer: { kind: 'connectRetry' }, ms: 50 }
     ]);
   });
 
   test('the parent opens a new transport per accepted $/connect and replies on it (R1)', () => {
-    const [state, effects] = run(parent(HB), connect('C:1'));
+    const [state, effects] = run(parent(HB), connect('C:c1'));
     expect(effects).toEqual([
       { type: 'clearTimer', timer: { kind: 'handshake' } },
-      { type: 'openTransport', transport: 1, connectId: 'C:1' },
+      { type: 'openTransport', transport: 1, connectId: 'C:c1' },
       {
         type: 'sendHandshake',
-        message: success('C:1', { protocol: 1, epoch: 'P' }),
+        message: success('C:c1', { protocol: 1, epoch: 'P' }),
         transport: 1
       },
       { type: 'armTimer', timer: { kind: 'heartbeat' }, ms: 100 },
@@ -183,14 +183,16 @@ describe('initial state and handshake', () => {
 
   test('a retry of the accepted $/connect is ignored (R3)', () => {
     const state = connectedParent();
-    expect(step(state, connect('C:1'))).toEqual([state, []]);
+    expect(step(state, connect('C:c1'))).toEqual([state, []]);
   });
 
   test('$/connect with wrong params, or anything else on the handshake path, is a protocol error', () => {
     const state = parent();
     const bad = step(state, {
       type: 'handshakeReceived',
-      inbound: inbound(request('C:1', '$/connect', { protocol: 2, epoch: 'C' }))
+      inbound: inbound(
+        request('C:c1', '$/connect', { protocol: 2, epoch: 'C' })
+      )
     });
     expect(bad).toEqual([
       state,
@@ -215,7 +217,7 @@ describe('initial state and handshake', () => {
 
   test('the child takes a result for its attempt only with a transport', () => {
     const state = child();
-    const result = inbound(success('C:1', { protocol: 1, epoch: 'P' }));
+    const result = inbound(success('C:c1', { protocol: 1, epoch: 'P' }));
     expect(
       step(state, { type: 'handshakeReceived', inbound: result })[1]
     ).toEqual([
@@ -233,19 +235,19 @@ describe('initial state and handshake', () => {
     expect(effects).toContainEqual({
       type: 'openTransport',
       transport: 3,
-      connectId: 'C:1'
+      connectId: 'C:c1'
     });
   });
 
   test('a result for another attempt while connected starts a new attempt (R7)', () => {
     const [state, effects] = step(connectedChild(), {
       type: 'handshakeReceived',
-      inbound: inbound(success('C:9', { protocol: 1, epoch: 'P' })),
+      inbound: inbound(success('C:c9', { protocol: 1, epoch: 'P' })),
       offered: 8
     });
     expect(status(state)).toBe('reconnecting');
     if (state.role !== 'child') throw new Error('role');
-    expect(connectId(state)).toBe('C:2');
+    expect(connectId(state)).toBe('C:c2');
     expect(effects).toContainEqual({ type: 'closeTransport', transport: 7 });
     expect(effects).not.toContainEqual(
       expect.objectContaining({ type: 'openTransport' })
@@ -426,7 +428,7 @@ describe('calls', () => {
 
 describe('handlers', () => {
   const started = (state: PeerState): [PeerState, number] => {
-    const [next, effects] = step(state, recv(1, request('C:0', 'work', [1])));
+    const [next, effects] = step(state, recv(1, request('C:c0', 'work', [1])));
     const start = effects[0];
     if (start?.type !== 'startHandler') throw new Error('no handler');
     expect(start).toEqual({
@@ -439,18 +441,18 @@ describe('handlers', () => {
   };
 
   test.each([
-    [{ ok: true, result: 3 }, success('C:0', 3)],
+    [{ ok: true, result: 3 }, success('C:c0', 3)],
     [
       { ok: false, kind: 'methodNotFound' },
-      failure('C:0', -32601, 'Method not found')
+      failure('C:c0', -32601, 'Method not found')
     ],
     [
       { ok: false, kind: 'invalidParams', issues: [{ message: 'x' }] },
-      failure('C:0', -32602, 'Invalid params', { issues: [{ message: 'x' }] })
+      failure('C:c0', -32602, 'Invalid params', { issues: [{ message: 'x' }] })
     ],
     [
       { ok: false, kind: 'threw', name: 'TypeError', message: 'boom' },
-      failure('C:0', -32000, 'boom', { name: 'TypeError' })
+      failure('C:c0', -32000, 'boom', { name: 'TypeError' })
     ]
   ] as const)('outcome %j is answered as %j', (outcome, response) => {
     const [state, handler] = started(connectedParent());
@@ -463,8 +465,8 @@ describe('handlers', () => {
     const [state, handler] = started(connectedParent());
     const [cancelled, aborted] = run(
       state,
-      recv(1, notification('$/cancel', { id: 'C:0' })),
-      recv(1, notification('$/cancel', { id: 'C:0' }))
+      recv(1, notification('$/cancel', { id: 'C:c0' })),
+      recv(1, notification('$/cancel', { id: 'C:c0' }))
     );
     expect(aborted).toEqual([{ type: 'abortHandler', handler }]);
     expect(
@@ -477,7 +479,7 @@ describe('handlers', () => {
       {
         type: 'send',
         transport: 1,
-        message: failure('C:0', -32001, 'Request cancelled')
+        message: failure('C:c0', -32001, 'Request cancelled')
       }
     ]);
   });
@@ -495,7 +497,7 @@ describe('handlers', () => {
 
   test("a request with a running handler's id is dropped", () => {
     const [state] = started(connectedParent());
-    expect(step(state, recv(1, request('C:0', 'work')))).toEqual([
+    expect(step(state, recv(1, request('C:c0', 'work')))).toEqual([
       state,
       [
         expect.objectContaining({

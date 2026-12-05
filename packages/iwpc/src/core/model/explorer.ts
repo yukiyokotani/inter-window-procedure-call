@@ -80,6 +80,7 @@ export const INVARIANTS = [
   'RunOnce',
   'SuspendIsQuiet',
   'PinnedToFirstPage',
+  'IdSpaces',
   /** The code agrees with itself and with the model's abstractions (timers, effects vs state). */
   'Conformance'
 ] as const;
@@ -347,6 +348,38 @@ export function explore(options: ExploreOptions): Report {
     maxParentEpoch * bounds.parentCalls + bounds.maxEpoch * bounds.childCalls;
   const slots: Pair<number> = [bounds.parentCalls, bounds.childCalls];
 
+  /**
+   * `IdSpaces` (R16): per child page, the ids of the `$/connect` posts and of
+   * the requests it sent, over the whole exploration. One `connect()`
+   * transport carries both, so the two sets must never meet. Kept outside
+   * the worlds: an id is a function of the page and its counter, so this
+   * adds no state.
+   */
+  const childIds = new Map<
+    string,
+    { readonly connect: Set<string>; readonly requests: Set<string> }
+  >();
+  function noteChildId(
+    page: string,
+    kind: 'connect' | 'requests',
+    id: string,
+    issues: Issue[]
+  ): void {
+    let ids = childIds.get(page);
+    if (ids === undefined) {
+      ids = { connect: new Set(), requests: new Set() };
+      childIds.set(page, ids);
+    }
+    ids[kind].add(id);
+    const other = kind === 'connect' ? ids.requests : ids.connect;
+    if (other.has(id)) {
+      issues.push([
+        'IdSpaces',
+        `child page ${page}: id ${id} is both a $/connect id and a request id`
+      ]);
+    }
+  }
+
   // --- transitions -------------------------------------------------------
 
   function post(d: Draft, g: number, to: R, msg: Msg): void {
@@ -388,6 +421,9 @@ export function explore(options: ExploreOptions): Report {
         case 'send': {
           if (preClosed) d.loud[r] = true;
           const message = effect.message;
+          if (r === CHILD && 'method' in message && 'id' in message) {
+            noteChildId(pre.epoch, 'requests', String(message.id), issues);
+          }
           let uid = 0;
           if ('method' in message) {
             if ('id' in message && ctx.callUid > 0) {
@@ -426,6 +462,14 @@ export function explore(options: ExploreOptions): Report {
         case 'sendHandshake':
           if (preClosed) d.loud[r] = true;
           if (r === CHILD) {
+            if ('id' in effect.message) {
+              noteChildId(
+                pre.epoch,
+                'connect',
+                String(effect.message.id),
+                issues
+              );
+            }
             d.hs[d.epoch - 1]?.push(toInbound(effect.message));
           } else if (d.alive && !d.frozen[CHILD]) {
             d.hsBack.push({

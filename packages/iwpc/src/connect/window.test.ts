@@ -160,7 +160,7 @@ describe('window handshake', () => {
     // answered with one port.
     expect(w.toParent[0]?.data).toMatchObject({
       method: '$/connect',
-      id: expect.stringMatching(/:1$/)
+      id: expect.stringMatching(/:c1$/)
     });
     expect(w.toChild).toHaveLength(1);
     expect(w.toChild[0]?.ports).toHaveLength(1);

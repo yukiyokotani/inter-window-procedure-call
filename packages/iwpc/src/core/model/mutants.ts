@@ -225,6 +225,56 @@ const CALLS: Bounds = {
   heartbeat: false
 };
 
+/**
+ * `mutants/IdSpaces.cfg`: one child page making two calls. Code request ids
+ * count from 0 and attempts from 1, so the second call meets the first
+ * `$/connect` (the spec counts calls from 1 and needs one).
+ */
+const SHARED_ID_SPACE: Bounds = {
+  maxEpoch: 1,
+  maxAttempts: 1,
+  maxSends: 1,
+  parentCalls: 0,
+  childCalls: 2,
+  maxFaults: 0,
+  heartbeat: false
+};
+
+/** MutantSharedIdSpace: `$/connect` ids are `"<epoch>:<attempt>"`, the shape of request ids (#38). */
+const sharedIdSpace: Step = (pre, event) => {
+  // Its results come back with the old id: map it to the one `step` expects.
+  if (
+    pre.role === 'child' &&
+    event.type === 'handshakeReceived' &&
+    event.inbound.ok &&
+    event.inbound.message.kind === 'success' &&
+    event.inbound.message.id === `${pre.epoch}:${pre.attempt}`
+  ) {
+    event = {
+      ...event,
+      inbound: {
+        ...event.inbound,
+        message: { ...event.inbound.message, id: connectId(pre) }
+      }
+    };
+  }
+  const [next, effects] = step(pre, event);
+  return [
+    next,
+    effects.map((e) =>
+      e.type === 'sendHandshake' &&
+      'method' in e.message &&
+      'id' in e.message &&
+      pre.role === 'child'
+        ? {
+            ...e,
+            message: { ...e.message, id: `${pre.epoch}:${pre.attempt}` }
+          }
+        : e
+    )
+  ];
+};
+
 /** The spec's mutants, in its order. Full-size runs use `IwpcCalls.cfg`'s bounds, as the spec does. */
 export const MUTANTS: readonly Mutant[] = [
   {
@@ -343,6 +393,13 @@ export const MUTANTS: readonly Mutant[] = [
     machine: parentOnly(noPin),
     smallBounds: { ...CALLS, parentCalls: 0, childCalls: 0, pin: true },
     bounds: { ...CALLS, parentCalls: 0, childCalls: 0, pin: true }
+  },
+  {
+    name: 'MutantSharedIdSpace',
+    property: 'IdSpaces',
+    machine: childOnly(sharedIdSpace),
+    smallBounds: SHARED_ID_SPACE,
+    bounds: SHARED_ID_SPACE
   }
 ];
 
