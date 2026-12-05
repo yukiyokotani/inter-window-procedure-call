@@ -203,6 +203,11 @@ export type PeerEvent =
     }
   /** The call's `AbortSignal` fired. */
   | { readonly type: 'abort'; readonly ref: CallRef }
+  /**
+   * Sending the call's request threw (`IwpcTransportError`, e.g. a payload
+   * that cannot be cloned). Rejects the call; nothing is sent.
+   */
+  | { readonly type: 'sendFailed'; readonly ref: CallRef }
   /** `dispose()` or `pagehide`. */
   | { readonly type: 'dispose' }
   /** A message arrived on a session transport. */
@@ -253,7 +258,9 @@ export type CallErrorKind =
   /** `IwpcRemoteError` (-32603, -32000, -32001 and any other code) */
   | 'remote'
   /** `IwpcProtocolError` (-32700, -32600) */
-  | 'protocol';
+  | 'protocol'
+  /** `IwpcTransportError` (`sendFailed`) */
+  | 'transport';
 
 export type CallOutcome =
   /** Raw result: the shell validates it against the result schema. */

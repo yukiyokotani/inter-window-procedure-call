@@ -375,6 +375,20 @@ describe('calls', () => {
     ]);
   });
 
+  test('a request that could not be sent rejects the call with a transport error', () => {
+    const [state, effects] = run(
+      connectedParent(),
+      { type: 'call', ref: 1, method: 'm', timeout: 1 },
+      { type: 'sendFailed', ref: 1 }
+    );
+    expect(effects.slice(2)).toEqual([
+      { type: 'clearTimer', timer: { kind: 'call', ref: 1 } },
+      { type: 'settle', ref: 1, outcome: { ok: false, kind: 'transport' } }
+    ]);
+    expect(pendingCallCount(state)).toBe(0);
+    expect(step(state, { type: 'sendFailed', ref: 1 })).toEqual([state, []]);
+  });
+
   test('a failure with id null is a protocol error and settles nothing', () => {
     const state = run(connectedParent(), {
       type: 'call',

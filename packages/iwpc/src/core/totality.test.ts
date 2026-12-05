@@ -50,6 +50,7 @@ function hostile(): unknown[] {
 /** Events that are stale or unknown in every state: each must be `[state, []]`. */
 const noOps: readonly PeerEvent[] = [
   { type: 'abort', ref: STALE },
+  { type: 'sendFailed', ref: STALE },
   {
     type: 'handlerSettled',
     handler: STALE,

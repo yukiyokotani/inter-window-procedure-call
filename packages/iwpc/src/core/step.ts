@@ -94,6 +94,8 @@ export function step(state: PeerState, event: PeerEvent): StepResult {
       return onNotify(state, event.method, event.params);
     case 'abort':
       return onAbort(state, event.ref);
+    case 'sendFailed':
+      return onCallFailed(state, event.ref, 'transport');
     case 'dispose':
       return onDispose(state);
     case 'received':
@@ -194,8 +196,15 @@ function onAbort(state: PeerState, ref: CallRef): StepResult {
   ];
 }
 
-/** `CallTimeout(r, k)`. */
-function onCallTimeout(state: PeerState, ref: CallRef): StepResult {
+/**
+ * `CallTimeout(r, k)`; also `sendFailed`, a refinement with the same shape
+ * (the call settles, nothing is sent) and another error kind.
+ */
+function onCallFailed(
+  state: PeerState,
+  ref: CallRef,
+  kind: 'timeout' | 'transport'
+): StepResult {
   const conn = state.conn;
   if (conn.status !== 'connected') return [state, NO_EFFECTS];
   const session = conn.session;
@@ -206,7 +215,9 @@ function onCallTimeout(state: PeerState, ref: CallRef): StepResult {
       ...session,
       pending: session.pending.filter((c) => c !== call)
     }),
-    [settleError(ref, 'timeout')]
+    kind === 'timeout'
+      ? [settleError(ref, kind)]
+      : [clear({ kind: 'call', ref }), settleError(ref, kind)]
   ];
 }
 
@@ -733,7 +744,7 @@ function onChildHandshake(
 function onTimer(state: PeerState, timer: TimerId): StepResult {
   switch (timer.kind) {
     case 'call':
-      return onCallTimeout(state, timer.ref);
+      return onCallFailed(state, timer.ref, 'timeout');
     case 'handshake':
       return onHandshakeTimeout(state);
     case 'connectRetry':

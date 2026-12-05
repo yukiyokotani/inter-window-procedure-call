@@ -1208,6 +1208,9 @@ function howOf(outcome: CallOutcome): How {
       return 'lost';
     case 'disposed':
       return 'disposed';
+    case 'transport':
+      // `sendFailed` has `CallTimeout`'s shape; the explorer never feeds it.
+      return 'timeout';
     default:
       // A response that carries an error settles the call like any response.
       return 'ok';
