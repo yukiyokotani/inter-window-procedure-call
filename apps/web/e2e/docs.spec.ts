@@ -154,6 +154,24 @@ test('the landing page links to the verification page', async ({ page }) => {
   await expect(page).toHaveURL(/\/docs\/verification\/$/);
 });
 
+for (const lang of LANGS) {
+  test(`${lang}: the landing page explains the concept and shows no code sample`, async ({
+    page
+  }) => {
+    await page.goto(localize('/', lang));
+    await expect(page.locator('#concept')).toBeVisible();
+    await expect(page.locator('#verification')).toBeVisible();
+    await expect(page.locator('#demos').getByRole('link')).toHaveCount(7);
+    await expect(page.locator('figure, pre')).toHaveCount(0);
+    await page
+      .getByRole('link', {
+        name: lang === 'ja' ? 'はじめに' : 'Getting started'
+      })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`${localize('/docs/', lang)}$`));
+  });
+}
+
 test('the Japanese counter demo connects and calls', async ({ page }) => {
   await page.goto('/ja/counter/postmessage/');
   const child = await openPopup(page, () =>

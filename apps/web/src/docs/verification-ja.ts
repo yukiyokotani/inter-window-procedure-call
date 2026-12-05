@@ -79,6 +79,12 @@ export const PROPERTIES_JA: Record<
     harm: 'sandbox 付きのフレームが自分で別の文書へ遷移すると（ウィジェット内のリンクなど）、その文書が親のデータとプロシージャごとセッションを引き継ぎます。',
     mutant:
       '`MutantNoPin`: ピン留めされた親が、どの子ページからの `$/connect` も受理する。'
+  },
+  IdSpaces: {
+    says: '子ページの呼び出しが、そのページの `$/connect` の試行と同じ id を持つことはありません。',
+    harm: '`iwpc.connect`（トランスポートが 1 本）で、子が呼び出しへの応答を `$/connect` の結果として受け取る。呼び出しと ping が 1 回おきにタイムアウトします（#38）。',
+    mutant:
+      '`MutantSharedIdSpace`: `$/connect` の id を、呼び出しの id と同じ形式の `<epoch>:<attempt>` にする。'
   }
 };
 
