@@ -55,7 +55,15 @@ type CommonOptions = {
   readonly heartbeat?: HeartbeatOptions | undefined;
 };
 
-export type ParentOptions = CommonOptions & { readonly role: 'parent' };
+export type ParentOptions = CommonOptions & {
+  readonly role: 'parent';
+  /**
+   * Serve only the child page (epoch) accepted first; a final `$/bye` from
+   * it closes the peer (R14). For sandboxed iframes, whose opaque origin
+   * cannot tell one document from the next.
+   */
+  readonly pin?: boolean | undefined;
+};
 
 export type ChildOptions = CommonOptions & {
   readonly role: 'child';
@@ -100,6 +108,12 @@ export type Session = {
   readonly handlers: readonly RunningHandler[];
   /** Id of the `$/ping` awaiting its answer, if any. */
   readonly ping: string | null;
+  /**
+   * Ids of the requests started in this session, oldest first, at most
+   * `REQUEST_MEMORY` (`step.ts`) (model: `seen`, R12). A request whose id is here
+   * is dropped: it already ran.
+   */
+  readonly seen: readonly JsonRpcId[];
 };
 
 export type Connecting = { readonly status: 'connecting' };
@@ -129,6 +143,10 @@ export type ParentState = CommonState & {
   readonly accepted: JsonRpcId | null;
   /** Id of the next session transport (model: `nextLink`). */
   readonly nextTransport: TransportId;
+  /** `pin` option (model: `PinChild`). */
+  readonly pin: boolean;
+  /** Epoch of the child page served when pinned (model: `pinned`). */
+  readonly pinned: string | null;
 };
 
 export type ChildState = CommonState & {
@@ -137,6 +155,11 @@ export type ChildState = CommonState & {
   readonly maxAttempts: number;
   /** Current `$/connect` attempt, from 1 (model: `attempt`). */
   readonly attempt: number;
+  /**
+   * The page is in the back/forward cache: (re)connecting, but no attempt
+   * runs until `resume` (model: `frozen["child"]`, R13).
+   */
+  readonly suspended: boolean;
 };
 
 export type PeerState = ParentState | ChildState;
@@ -208,8 +231,12 @@ export type PeerEvent =
    * that cannot be cloned). Rejects the call; nothing is sent.
    */
   | { readonly type: 'sendFailed'; readonly ref: CallRef }
-  /** `dispose()` or `pagehide`. */
+  /** `dispose()` or `pagehide` (not `persisted`). */
   | { readonly type: 'dispose' }
+  /** `pagehide` with `persisted`: the page goes into the back/forward cache (R13). */
+  | { readonly type: 'suspend' }
+  /** `pageshow` with `persisted`: the page came back from the back/forward cache (R13). */
+  | { readonly type: 'resume' }
   /** A message arrived on a session transport. */
   | {
       readonly type: 'received';
@@ -274,7 +301,10 @@ export type CallOutcome =
 
 export type ClosedReason =
   | 'disposed'
-  /** `$/bye` from the parent (child only, R9). */
+  /**
+   * A final `$/bye` from the other side: from the parent (child, R9), or
+   * from the pinned child page (pinned parent, R14).
+   */
   | 'bye'
   /** Handshake timeout (R4; child: also while reconnecting). */
   | 'handshakeTimeout'
@@ -288,7 +318,7 @@ export type ProtocolErrorReason =
   | 'nullIdFailure'
   /** A method that is not allowed on this path or in this form. */
   | 'unexpectedMethod'
-  /** A request whose id equals a running handler's id: dropped. */
+  /** A request whose id was already started in this session (running or answered): dropped (R12). */
   | 'duplicateRequestId'
   /** `$/cancel` without a valid `{ id }`. */
   | 'invalidCancel'

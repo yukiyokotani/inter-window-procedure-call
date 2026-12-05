@@ -55,6 +55,12 @@ export type Bounds = {
   readonly childCalls: number;
   readonly maxFaults: number;
   readonly heartbeat: boolean;
+  /** Parent page loads (model `MaxParentEpoch`); default 1. */
+  readonly maxParentEpoch?: number;
+  /** Back/forward-cache freezes in all (model `MaxFreezes`); default 0. */
+  readonly maxFreezes?: number;
+  /** The parent pins its first child page (model `PinChild`); default false. */
+  readonly pin?: boolean;
 };
 
 export type Step = (state: PeerState, event: PeerEvent) => StepResult;
@@ -71,6 +77,9 @@ export const INVARIANTS = [
   'SingleTransport',
   'CancelIsSafe',
   'AnswerOnce',
+  'RunOnce',
+  'SuspendIsQuiet',
+  'PinnedToFirstPage',
   /** The code agrees with itself and with the model's abstractions (timers, effects vs state). */
   'Conformance'
 ] as const;
@@ -158,6 +167,11 @@ export type World = {
   readonly child: PeerState;
   readonly epoch: number;
   readonly alive: boolean;
+  readonly pepoch: number;
+  readonly frozen: Pair<boolean>;
+  readonly freezes: number;
+  /** Links whose port the live child page has taken (sorted). */
+  readonly held: readonly number[];
   readonly sends: number;
   readonly open: readonly number[];
   readonly hs: readonly (readonly Inbound[])[];
@@ -169,11 +183,14 @@ export type World = {
   readonly handlers: Pair<readonly GhostHandler[]>;
   readonly aborts: readonly number[];
   readonly answers: readonly number[];
+  readonly runs: readonly number[];
   readonly loud: Pair<boolean>;
   readonly faults: number;
   /** Armed timer keys per role, sorted. */
   readonly timers: Pair<readonly string[]>;
   readonly pings: Pair<number>;
+  /** (pin) Epoch of the first child page the parent page accepted; 0 = none. */
+  readonly firstPage: number;
 };
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -189,7 +206,10 @@ type Draft = Mutable<
     | 'hs'
     | 'aborts'
     | 'answers'
+    | 'runs'
     | 'hsBack'
+    | 'frozen'
+    | 'held'
   >
 > & {
   calls: [GhostCall[], GhostCall[]];
@@ -201,7 +221,10 @@ type Draft = Mutable<
   hs: Inbound[][];
   aborts: number[];
   answers: number[];
+  runs: number[];
   hsBack: Back[];
+  frozen: [boolean, boolean];
+  held: number[];
 };
 
 function draft(w: World): Draft {
@@ -215,6 +238,9 @@ function draft(w: World): Draft {
     handlers: [[...w.handlers[0]], [...w.handlers[1]]],
     aborts: [...w.aborts],
     answers: [...w.answers],
+    runs: [...w.runs],
+    frozen: [w.frozen[0], w.frozen[1]],
+    held: [...w.held],
     loud: [w.loud[0], w.loud[1]],
     timers: [[...w.timers[0]], [...w.timers[1]]],
     pings: [w.pings[0], w.pings[1]]
@@ -234,10 +260,11 @@ const NO_CALL: GhostCall = {
 const CALL_TIMEOUT = 1000;
 const DISCONNECTED_REF = -1;
 
-function parentOptions(bounds: Bounds): ParentOptions {
+function parentOptions(bounds: Bounds, pepoch: number): ParentOptions {
   return {
     role: 'parent',
-    epoch: 'p',
+    epoch: `p${pepoch}`,
+    pin: bounds.pin ?? false,
     handshakeTimeout: 5000,
     heartbeat: bounds.heartbeat ? { interval: 100, timeout: 300 } : undefined
   };
@@ -313,7 +340,11 @@ export function explore(options: ExploreOptions): Report {
     options.check ?? [...INVARIANTS, ...LIVENESS]
   );
   const maxLinks = bounds.maxEpoch * bounds.maxAttempts * bounds.maxSends;
-  const maxUid = bounds.parentCalls + bounds.maxEpoch * bounds.childCalls;
+  const maxParentEpoch = bounds.maxParentEpoch ?? 1;
+  const maxFreezes = bounds.maxFreezes ?? 0;
+  const pin = bounds.pin ?? false;
+  const maxUid =
+    maxParentEpoch * bounds.parentCalls + bounds.maxEpoch * bounds.childCalls;
   const slots: Pair<number> = [bounds.parentCalls, bounds.childCalls];
 
   // --- transitions -------------------------------------------------------
@@ -396,7 +427,7 @@ export function explore(options: ExploreOptions): Report {
           if (preClosed) d.loud[r] = true;
           if (r === CHILD) {
             d.hs[d.epoch - 1]?.push(toInbound(effect.message));
-          } else if (d.alive) {
+          } else if (d.alive && !d.frozen[CHILD]) {
             d.hsBack.push({
               inbound: toInbound(effect.message),
               transport: effect.transport ?? 0
@@ -405,8 +436,19 @@ export function explore(options: ExploreOptions): Report {
           break;
         case 'openTransport':
           if (preClosed) d.loud[r] = true;
-          if (r === PARENT && d.alive && !d.open.includes(effect.transport)) {
+          if (
+            r === PARENT &&
+            d.alive &&
+            !d.frozen[CHILD] &&
+            !d.open.includes(effect.transport)
+          ) {
             d.open = [...d.open, effect.transport].sort((a, b) => a - b);
+          }
+          if (r === PARENT && pin && d.firstPage === 0) {
+            d.firstPage = pageOf(effect.connectId);
+          }
+          if (r === CHILD && !d.held.includes(effect.transport)) {
+            d.held = [...d.held, effect.transport].sort((a, b) => a - b);
           }
           break;
         case 'closeTransport':
@@ -449,6 +491,7 @@ export function explore(options: ExploreOptions): Report {
           break;
         }
         case 'startHandler':
+          d.runs[ctx.msgUid - 1] = (d.runs[ctx.msgUid - 1] ?? 0) + 1;
           d.handlers[r].push({
             ref: effect.handler,
             uid: ctx.msgUid,
@@ -477,7 +520,11 @@ export function explore(options: ExploreOptions): Report {
           ]);
           break;
         case 'protocolError':
-          issues.push(['Conformance', `protocol error ${effect.reason}`]);
+          // A repeated request is the model's `RecvRequestRepeated` (R12);
+          // the code reports it. Nothing else is expected here.
+          if (effect.reason !== 'duplicateRequestId') {
+            issues.push(['Conformance', `protocol error ${effect.reason}`]);
+          }
           break;
         case 'stateChanged':
           changes += 1;
@@ -560,13 +607,17 @@ export function explore(options: ExploreOptions): Report {
   }
 
   function initialWorld(): World {
-    const [parent, parentEffects] = initialState(parentOptions(bounds));
+    const [parent, parentEffects] = initialState(parentOptions(bounds, 1));
     const [child, childEffects] = initialState(childOptions(bounds, 1));
     return {
       parent,
       child,
       epoch: 1,
       alive: true,
+      pepoch: 1,
+      frozen: [false, false],
+      freezes: 0,
+      held: [],
       sends: 0,
       open: [],
       hs: Array.from({ length: bounds.maxEpoch }, () => []),
@@ -580,10 +631,12 @@ export function explore(options: ExploreOptions): Report {
       handlers: [[], []],
       aborts: Array.from({ length: maxUid }, () => 0),
       answers: Array.from({ length: maxUid }, () => 0),
+      runs: Array.from({ length: maxUid }, () => 0),
       loud: [false, false],
       faults: 0,
       timers: [timerKeys(parentEffects), timerKeys(childEffects)],
-      pings: [0, 0]
+      pings: [0, 0],
+      firstPage: 0
     };
   }
 
@@ -601,6 +654,59 @@ export function explore(options: ExploreOptions): Report {
       const name = roleName(r);
       const state = stateOf(w, r);
       const st = status(state);
+      // Faults on messages to r (environment; also while r is frozen).
+      w.chan.forEach((queues, i) => {
+        const g = i + 1;
+        const head = queues[r][0];
+        if (head === undefined || w.faults >= bounds.maxFaults) return;
+        if (r === CHILD && !shared && !w.held.includes(g)) return;
+        const lost = draft(w);
+        lost.chan[i]?.[r].shift();
+        lost.faults += 1;
+        add(
+          NONE,
+          () => `fault: ${describe(head.inbound)} to ${name} on link ${g} lost`,
+          { world: lost, issues: [] }
+        );
+        if (isDuplicable(head)) {
+          const dup = draft(w);
+          dup.chan[i]?.[r].unshift(head);
+          dup.faults += 1;
+          add(
+            NONE,
+            () =>
+              `fault: ${describe(head.inbound)} to ${name} on link ${g} duplicated`,
+            { world: dup, issues: [] }
+          );
+        }
+      });
+      if (w.frozen[r]) {
+        // Resume: pageshow with `persisted`.
+        const d = draft(w);
+        d.frozen[r] = false;
+        add(
+          NONE,
+          () => `env: ${name} page restored from the back/forward cache`,
+          fire(w, r, { type: 'resume' }, NO_CTX, d)
+        );
+        continue; // a frozen page runs nothing else
+      }
+      // Suspend: pagehide with `persisted`. The browser may close the
+      // frozen page's ports.
+      if (w.freezes < maxFreezes && st !== 'closed') {
+        const d = draft(w);
+        d.frozen[r] = true;
+        d.freezes += 1;
+        const result = fire(w, r, { type: 'suspend' }, NO_CTX, d);
+        const g = link(state);
+        const world: Draft = draft(result.world);
+        world.open = world.open.filter((x) => x !== g);
+        add(
+          NONE,
+          () => `env: ${name} page frozen into the back/forward cache`,
+          { world, issues: result.issues }
+        );
+      }
       // Call / CallWhileDisconnected
       const issued = w.calls[r].filter((c) => c.st !== 'idle').length;
       if (st === 'connected') {
@@ -666,12 +772,13 @@ export function explore(options: ExploreOptions): Report {
           )
         );
       }
-      // Deliver(r), LoseMessage, DuplicateMessage
+      // Deliver(r): only from a port r holds (the child: one it took).
       w.chan.forEach((queues, i) => {
         const g = i + 1;
         const queue = queues[r];
         const head = queue[0];
         if (head === undefined) return;
+        if (r === CHILD && !shared && !w.held.includes(g)) return;
         const d = draft(w);
         d.chan[i]?.[r].shift();
         add(
@@ -685,28 +792,6 @@ export function explore(options: ExploreOptions): Report {
             d
           )
         );
-        if (w.faults < bounds.maxFaults) {
-          const lost = draft(w);
-          lost.chan[i]?.[r].shift();
-          lost.faults += 1;
-          add(
-            NONE,
-            () =>
-              `fault: ${describe(head.inbound)} to ${name} on link ${g} lost`,
-            { world: lost, issues: [] }
-          );
-          if (isResponseOrCancel(head.inbound)) {
-            const dup = draft(w);
-            dup.chan[i]?.[r].unshift(head);
-            dup.faults += 1;
-            add(
-              NONE,
-              () =>
-                `fault: ${describe(head.inbound)} to ${name} on link ${g} duplicated`,
-              { world: dup, issues: [] }
-            );
-          }
-        }
       });
       // Dispose
       if (st !== 'closed') {
@@ -772,14 +857,22 @@ export function explore(options: ExploreOptions): Report {
     w.hs.forEach((queue, i) => {
       const head = queue[0];
       if (head === undefined) return;
-      const d = draft(w);
-      d.hs[i]?.shift();
-      add(
-        G_HANDSHAKE,
-        () => `parent: receive ${describe(head)} from page ${i + 1}`,
-        fire(w, PARENT, { type: 'handshakeReceived', inbound: head }, NO_CTX, d)
-      );
-      if (status(w.parent) === 'connecting') {
+      if (!w.frozen[PARENT]) {
+        const d = draft(w);
+        d.hs[i]?.shift();
+        add(
+          G_HANDSHAKE,
+          () => `parent: receive ${describe(head)} from page ${i + 1}`,
+          fire(
+            w,
+            PARENT,
+            { type: 'handshakeReceived', inbound: head },
+            NO_CTX,
+            d
+          )
+        );
+      }
+      if (status(w.parent) === 'connecting' || w.frozen[PARENT]) {
         const lost = draft(w);
         lost.hs[i]?.shift();
         add(
@@ -792,7 +885,7 @@ export function explore(options: ExploreOptions): Report {
     });
     // Handshake: RecvConnectResult / Foreign / Ignored
     const back = w.hsBack[0];
-    if (back !== undefined) {
+    if (back !== undefined && w.alive && !w.frozen[CHILD]) {
       const d = draft(w);
       d.hsBack.shift();
       add(
@@ -815,7 +908,9 @@ export function explore(options: ExploreOptions): Report {
     // ChildReload: the old page's pagehide runs dispose; only what it posts
     // outlives the page. The new page starts at Init.
     if (w.alive && w.epoch < bounds.maxEpoch) {
-      const [, effects] = machine.child(w.child, { type: 'dispose' });
+      const [, effects] = w.frozen[CHILD]
+        ? [w.child, []]
+        : machine.child(w.child, { type: 'dispose' });
       const d = draft(w);
       for (const effect of effects) {
         if (effect.type === 'send') {
@@ -837,6 +932,8 @@ export function explore(options: ExploreOptions): Report {
       d.sends = 0;
       d.open = [];
       d.hsBack = [];
+      d.held = [];
+      d.frozen[CHILD] = false;
       d.pings[CHILD] = 0;
       add(NONE, () => `env: child page reloads (page ${w.epoch + 1})`, {
         world: d,
@@ -849,15 +946,66 @@ export function explore(options: ExploreOptions): Report {
     if (w.alive) {
       const d = draft(w);
       d.alive = false;
-      d.child = { ...w.child, nextHandler: 0, conn: { status: 'closed' } };
+      d.child =
+        w.child.role === 'child'
+          ? {
+              ...w.child,
+              nextHandler: 0,
+              suspended: false,
+              conn: { status: 'closed' }
+            }
+          : w.child;
       d.timers[CHILD] = [];
       d.calls[CHILD] = Array.from({ length: slots[1] }, () => NO_CALL);
       d.handlers[CHILD] = [];
       d.open = [];
       d.hsBack = [];
+      d.held = [];
+      d.frozen[CHILD] = false;
       d.chan = d.chan.map(([toParent]) => [toParent, []]);
       d.pings[CHILD] = 0;
       add(NONE, () => 'env: child page vanishes', { world: d, issues: [] });
+    }
+    // ParentReload: the old page's pagehide runs dispose (unless frozen: it
+    // said goodbye when it froze); only what it posts outlives it. The new
+    // page starts at Init and attaches to the same child window.
+    if (w.pepoch < maxParentEpoch) {
+      const [, effects] = w.frozen[PARENT]
+        ? [w.parent, []]
+        : machine.parent(w.parent, { type: 'dispose' });
+      const d = draft(w);
+      for (const effect of effects) {
+        if (effect.type === 'send') {
+          post(d, effect.transport, CHILD, {
+            inbound: toInbound(effect.message),
+            uid: 0
+          });
+        }
+      }
+      d.chan = d.chan.map(([, toChild]) => [[], toChild]);
+      const [parent, parentEffects] = initialState(
+        parentOptions(bounds, w.pepoch + 1)
+      );
+      d.pepoch += 1;
+      // A new page's ports are new objects: transport numbers (the model's
+      // `nextLink`) are never reused across pages.
+      d.parent =
+        parent.role === 'parent' && w.parent.role === 'parent'
+          ? { ...parent, nextTransport: w.parent.nextTransport }
+          : parent;
+      d.timers[PARENT] = timerKeys(parentEffects);
+      d.calls[PARENT] = Array.from({ length: slots[0] }, () => NO_CALL);
+      d.handlers[PARENT] = [];
+      d.open = [];
+      d.hs = d.hs.map(() => []);
+      d.frozen[PARENT] = false;
+      d.loud[PARENT] = false;
+      d.pings[PARENT] = 0;
+      d.firstPage = 0;
+      add(NONE, () => `env: parent page reloads (page ${w.pepoch + 1})`, {
+        world: d,
+        issues: []
+      });
     }
     return out;
   }
@@ -935,6 +1083,28 @@ export function explore(options: ExploreOptions): Report {
       if (n > 1)
         issues.push(['AnswerOnce', `uid ${i + 1} answered ${n} times`]);
     });
+    w.runs.forEach((n, i) => {
+      if (n > 1) issues.push(['RunOnce', `uid ${i + 1} ran ${n} times`]);
+    });
+    for (const r of ROLES) {
+      if (!w.frozen[r]) continue;
+      const state = stateOf(w, r);
+      const quiet =
+        status(state) !== 'connected' &&
+        w.handlers[r].length === 0 &&
+        w.calls[r].every((c) => c.st !== 'pending');
+      if (!quiet) {
+        issues.push(['SuspendIsQuiet', `${roleName(r)} frozen with a session`]);
+      }
+    }
+    if (pin && parent.role === 'parent' && parent.accepted !== null) {
+      if (pageOf(parent.accepted) !== w.firstPage) {
+        issues.push([
+          'PinnedToFirstPage',
+          `serving page ${pageOf(parent.accepted)}, pinned ${w.firstPage}`
+        ]);
+      }
+    }
     return issues;
   }
 
@@ -947,7 +1117,9 @@ export function explore(options: ExploreOptions): Report {
         link(w.parent) === link(w.child)) ||
       p === 'closed' ||
       c === 'closed' ||
-      !w.alive
+      !w.alive ||
+      w.frozen[PARENT] ||
+      w.frozen[CHILD]
     );
   }
 
@@ -1119,9 +1291,25 @@ export function modelKey(w: World): string {
   });
   const parent = w.parent;
   const child = w.child;
+  const seen = roles.map((r) => {
+    const state = stateOf(w, r);
+    if ((r === CHILD && !w.alive) || state.conn.status !== 'connected')
+      return [];
+    return state.conn.session.seen.map(String).sort();
+  });
   return JSON.stringify([
     w.epoch,
     w.alive,
+    w.pepoch,
+    w.frozen,
+    w.freezes,
+    seen,
+    w.held,
+    parent.role === 'parent' && parent.pinned !== null
+      ? pageOf(parent.pinned)
+      : 0,
+    w.runs,
+    w.firstPage,
     st,
     links,
     w.calls.map((cs) =>
@@ -1160,8 +1348,13 @@ function modelMsg(inbound: Inbound): readonly unknown[] {
     case 'failure':
       return ['res', m.id];
     case 'notification':
-      return m.method === ReservedMethod.Cancel
-        ? ['cancel', readId(m.params)]
+      if (m.method === ReservedMethod.Cancel)
+        return ['cancel', readId(m.params)];
+      return m.method === ReservedMethod.Bye &&
+        typeof m.params === 'object' &&
+        m.params !== null &&
+        'suspended' in m.params
+        ? [m.method, 'suspended']
         : [m.method];
     default:
       return ['?'];
@@ -1225,14 +1418,23 @@ function isPing(message: JsonRpcMessage): boolean {
   );
 }
 
-function isResponseOrCancel(inbound: Inbound): boolean {
+/** What the model's `DuplicateMessage` may repeat: a call's request, a response, `$/cancel`. */
+function isDuplicable(msg: Msg): boolean {
+  const inbound = msg.inbound;
   if (!inbound.ok) return false;
   const m = inbound.message;
   return (
+    (m.kind === 'request' && msg.uid > 0) ||
     m.kind === 'success' ||
     m.kind === 'failure' ||
     (m.kind === 'notification' && m.method === ReservedMethod.Cancel)
   );
+}
+
+/** The child page of a `$/connect` id or epoch: `"c2:1"` or `"c2"` -> 2. */
+function pageOf(id: unknown): number {
+  const match = /^c(\d+)/.exec(String(id));
+  return match === null ? -1 : Number(match[1]);
 }
 
 function describe(inbound: Inbound): string {

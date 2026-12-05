@@ -33,8 +33,14 @@ Yes if it changes any of:
 - `docs/DESIGN.md` sections Wire (reserved methods, ids, error codes),
   Connection and Core state machine.
 
-Not covered: payload validation, the wire parser, `contract/`, `bus.ts`,
-`react/`. Those have tests.
+Not covered by the model: payload validation, the wire parser, `contract/`,
+`react/` (they have tests). Two things are checked by exhaustive or
+differential tests instead of the model, and those tests are part of this
+check: `bus.ts` (`src/bus.model.test.ts`, every interleaving of emits,
+deliveries, validations and a close) and several children per parent
+(`src/isolation.test.ts`: a child's trace does not depend on its siblings,
+with one shared `serve`). A change to `bus.ts`, to what `createIwpc` shares
+between peers, or to `serve` dispatch must keep them passing.
 
 The shell is covered by obligation, not by the model checker: the model's
 proof holds for the running system only while `peer.ts` keeps the
@@ -62,13 +68,17 @@ print `CAUGHT`), and exits non-zero otherwise. Full TLC output for each run is
 in `packages/iwpc/spec/.cache/out/<config>.out`. One config runs in well under
 a couple of minutes; if a change pushes one past that, split or shrink the
 config rather than letting the check become something people skip.
+Larger bounds live in `spec/deep/` and run with `check.sh --deep` (nightly
+in CI, `.github/workflows/model-deep.yml`, and on demand); run them too
+after a model change that touches the handshake, reloads or faults.
 
 `./check.sh Iwpc.cfg` or `./check.sh mutants/SettleOnce.cfg` runs one.
 
 ## Check the code
 
 ```sh
-pnpm --filter @silurus/iwpc test:model   # about 50 s
+pnpm --filter @silurus/iwpc test:model        # a few minutes
+pnpm --filter @silurus/iwpc test:model:deep   # the deep/ configs (nightly)
 ```
 
 `src/core/model/explorer.ts` composes a parent and a child `step` with an
@@ -77,8 +87,8 @@ searches every config's state space. It checks every invariant in every
 state, both liveness properties (an SCC check under the model's weak
 fairness), and that the explored states map onto exactly TLC's
 distinct-state count and depth (`CONFIGS` in
-`src/core/model/conformance.test.ts` holds TLC's numbers). The spec's nine
-mutants, as wrappers around `step` (`src/core/model/mutants.ts`), must each
+`src/core/model/conformance.test.ts` holds TLC's numbers; `DEEP_CONFIGS`
+those of `spec/deep/`). The spec's mutants, as wrappers around `step` (`src/core/model/mutants.ts`), must each
 be caught. `pnpm test` runs a subset in a few seconds. `src/core/README.md`
 lists the refinements beyond the model and what `peer.ts` must guarantee
 for the result to hold in the running system.

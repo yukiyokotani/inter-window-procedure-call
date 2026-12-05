@@ -23,6 +23,8 @@ export type Mutant = {
   readonly sharedChannel?: boolean;
   /** Smallest bounds at which the bug shows, for the fast suite. */
   readonly smallBounds: Bounds;
+  /** The spec's mutant config bounds, when not `IwpcCalls.cfg`'s. */
+  readonly bounds?: Bounds;
 };
 
 const both = (s: Step): Machine => ({ parent: s, child: s });
@@ -175,6 +177,44 @@ const cancelReplies: Step = (pre, event): StepResult => {
   return [next, [...effects, ...extra]];
 };
 
+/**
+ * MutantNoRequestMemory: the callee drops a repeated request id only while
+ * its handler runs (the code before R12), so a duplicate that arrives after
+ * the answer runs again.
+ */
+const noRequestMemory: Step = (pre, event) => {
+  if (pre.conn.status !== 'connected') return step(pre, event);
+  const session = pre.conn.session;
+  const running = session.handlers.map((h) => h.id);
+  const forgetful: PeerState = {
+    ...pre,
+    conn: { status: 'connected', session: { ...session, seen: running } }
+  };
+  return step(forgetful, event);
+};
+
+/** MutantFreezeKeepsSession: pagehide/pageshow with `persisted` do nothing. */
+const freezeKeepsSession: Step = (pre, event) =>
+  event.type === 'suspend' || event.type === 'resume'
+    ? [pre, []]
+    : step(pre, event);
+
+/** MutantNoPin: a pinned parent accepts `$/connect` from any child page. */
+const noPin: Step = (pre, event) => {
+  if (
+    pre.role !== 'parent' ||
+    event.type !== 'handshakeReceived' ||
+    pre.pinned === null
+  ) {
+    return step(pre, event);
+  }
+  const [next, effects] = step({ ...pre, pinned: null }, event);
+  return [
+    next.role === 'parent' ? { ...next, pinned: pre.pinned } : next,
+    effects
+  ];
+};
+
 const CALLS: Bounds = {
   maxEpoch: 2,
   maxAttempts: 1,
@@ -263,6 +303,46 @@ export const MUTANTS: readonly Mutant[] = [
     property: 'AnswerOnce',
     machine: both(cancelReplies),
     smallBounds: { ...CALLS, maxEpoch: 1, childCalls: 0 }
+  },
+  {
+    name: 'MutantNoRequestMemory',
+    property: 'RunOnce',
+    machine: both(noRequestMemory),
+    smallBounds: { ...CALLS, maxEpoch: 1, childCalls: 0, maxFaults: 1 },
+    bounds: { ...CALLS, maxFaults: 1 }
+  },
+  {
+    name: 'MutantFreezeKeepsSession',
+    property: 'SuspendIsQuiet',
+    machine: both(freezeKeepsSession),
+    smallBounds: { ...CALLS, maxEpoch: 1, childCalls: 0, maxFreezes: 1 },
+    bounds: { ...CALLS, maxEpoch: 1, maxFreezes: 1 }
+  },
+  {
+    name: 'MutantFreezeKeepsSession (no heartbeat)',
+    property: 'HandshakeConverges',
+    machine: both(freezeKeepsSession),
+    smallBounds: {
+      ...CALLS,
+      maxEpoch: 1,
+      parentCalls: 0,
+      childCalls: 0,
+      maxFreezes: 1
+    },
+    bounds: {
+      ...CALLS,
+      maxEpoch: 1,
+      parentCalls: 0,
+      childCalls: 0,
+      maxFreezes: 1
+    }
+  },
+  {
+    name: 'MutantNoPin',
+    property: 'PinnedToFirstPage',
+    machine: parentOnly(noPin),
+    smallBounds: { ...CALLS, parentCalls: 0, childCalls: 0, pin: true },
+    bounds: { ...CALLS, parentCalls: 0, childCalls: 0, pin: true }
   }
 ];
 

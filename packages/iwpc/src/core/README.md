@@ -60,6 +60,21 @@ a behaviour the model forbids.
   or result, and anything on the handshake path that is not one, are
   `protocolError`s only. Reserved methods cannot be called (`protocol`
   rejection, nothing sent).
+- **Request memory (R12).** The model remembers every request id run in a
+  session (`seen`); the code remembers the last `REQUEST_MEMORY` (1024) in
+  `Session.seen`, oldest first out. A repeated id is a `protocolError`
+  (`duplicateRequestId`) and nothing is sent. `$/ping` is not remembered
+  (it runs nothing); a duplicated ping is answered twice and the pinger
+  ignores the extra answer as unexpected.
+- **Suspend and resume (R13)** are the events `suspend` and `resume`
+  (`pagehide` / `pageshow` with `persisted`). A suspended child
+  (`ChildState.suspended`) runs no attempt: no timer is armed, a result
+  that arrives is ignored, and only `resume` starts a new attempt. The
+  model's `frozen` flag is the environment's (a frozen page takes no step);
+  the code's flag only says which state the page was frozen in.
+- **Pinned parent (R14).** `ParentOptions.pin` and `ParentState.pinned`
+  (the first accepted child epoch). The model's pinned value is the page
+  number; the code reads `childEpoch` from `$/connect`'s params.
 - **Closed reasons** travel in `stateChanged`, not in the state, so closed
   states stay one state as in the model.
 
@@ -149,11 +164,13 @@ reports `windowClosed` / `transportClosed`).
 
 - `model/explorer.ts`: the real parent and child `step` composed with an
   environment that offers exactly the model's environment actions (FIFO
-  links per session, handshake path, reload, vanish, `$/connect` lost, loss
-  and duplication up to `MaxFaults`, timers firing whenever armed),
+  links per session, handshake path, child reload, vanish, parent reload,
+  freeze and restore, `$/connect` lost, loss and duplication (requests
+  included) up to `MaxFaults`, ports a child has not taken yet (`held`), timers firing whenever armed),
   searched breadth-first. Every state is checked for TypeOK, SettleOnce,
   NoStaleDelivery, ClosedIsQuiet, SessionIsolation, SingleTransport,
-  CancelIsSafe and AnswerOnce, computed from the effects (ghost variables),
+  CancelIsSafe, AnswerOnce, RunOnce, SuspendIsQuiet and PinnedToFirstPage,
+  computed from the effects (ghost variables),
   plus conformance (armed timers = `armedTimers(state)`, ghost pending calls
   = the state's, one `stateChanged` per status change, no stray
   `protocolError`, a forgotten handler was aborted and its late settle is a
@@ -165,10 +182,10 @@ reports `windowClosed` / `transportClosed`).
   fails iff a fair component exists among states where one call is pending;
   HandshakeConverges (`<>[]Q`) fails iff a fair component contains a `~Q`
   state. Both are exact for the explored graph, not approximations.
-- **Counts.** `modelKey` maps a world onto the model's variables. For all
-  seven configs its image has exactly TLC's distinct-state count and depth;
+- **Counts.** `modelKey` maps a world onto the model's variables. For every
+  config in `spec/` (the `deep/` ones included, under `IWPC_MODEL=deep`) its image has exactly TLC's distinct-state count and depth;
   the explorer's own worlds exceed it only by the handler-ref counter.
-- **Mutants** (`model/mutants.ts`): the spec's nine mutants as wrappers
+- **Mutants** (`model/mutants.ts`): the spec's mutants as wrappers
   around `step`; each is caught, at minimal bounds by `pnpm test` and at
   `IwpcCalls.cfg`'s bounds by `pnpm --filter @silurus/iwpc test:model`
   (about 50 s; everything above, plus the `$/ping` exchange on the wire at
