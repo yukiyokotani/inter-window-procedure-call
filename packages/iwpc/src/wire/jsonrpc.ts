@@ -260,8 +260,16 @@ export function parseMessage(data: unknown): ParseResult {
   }
 }
 
+/**
+ * A random page-load nonce. `crypto.randomUUID` exists only in secure
+ * contexts; `crypto.getRandomValues` exists everywhere, so a plain-http
+ * page (a LAN address, an intranet host) gets 128 random bits in hex
+ * instead (#42). The epoch only has to be unique and hard to guess.
+ */
 export function createEpoch(): string {
-  return crypto.randomUUID();
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 export function createIdGenerator(epoch: string): () => string {

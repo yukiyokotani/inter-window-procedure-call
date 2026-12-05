@@ -172,6 +172,8 @@ export function createPeer<R extends ContractDefinition>(
 interface PendingCallEntry {
   readonly method: string;
   readonly timeout: number;
+  /** `Date.now()` when the call was made: its deadline is `started + timeout`. */
+  readonly started: number;
   readonly signal: AbortSignal | undefined;
   readonly resolve: (value: unknown) => void;
   readonly reject: (error: unknown) => void;
@@ -213,6 +215,8 @@ class PeerShell<R extends ContractDefinition> {
   #nextOffer = 1;
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
   readonly #calls = new Map<CallRef, PendingCallEntry>();
+  /** Results being validated: each ends its call with this error on close. */
+  readonly #validating = new Set<(error: unknown) => void>();
   #nextCall = 1;
   readonly #handlers = new Map<HandlerRef, HandlerEntry>();
   readonly #listeners = new Set<StateListener>();
@@ -368,8 +372,15 @@ class PeerShell<R extends ContractDefinition> {
         this.#transports.delete(effect.transport);
         open.session.abort();
         // May fire `onClose` synchronously: that `transportClosed` waits in
-        // the queue and `step` drops it (not the current transport).
-        open.transport.close();
+        // the queue and `step` drops it (not the current transport). A
+        // transport whose close() throws must not stop the effects after
+        // it (the `stateChanged` that tells everyone the peer closed): its
+        // error is rethrown asynchronously, as a listener's is (#46).
+        try {
+          open.transport.close();
+        } catch (error) {
+          rethrow(error);
+        }
         return;
       }
       case 'armTimer':
@@ -507,6 +518,7 @@ class PeerShell<R extends ContractDefinition> {
       const entry: PendingCallEntry = {
         method,
         timeout,
+        started: Date.now(),
         signal,
         resolve,
         reject,
@@ -550,10 +562,30 @@ class PeerShell<R extends ContractDefinition> {
       entry.resolve(raw);
       return;
     }
+    // Validation runs after the call's timer was cleared: it still ends by
+    // the call's deadline and when the peer closes, whatever the schema
+    // does (#50).
+    let done = false;
+    const finish = (settle: () => void): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(deadline);
+      this.#validating.delete(fail);
+      settle();
+    };
+    const fail = (error: unknown): void => finish(() => entry.reject(error));
+    const remaining = entry.started + entry.timeout - Date.now();
+    const deadline = setTimeout(
+      () => fail(new IwpcTimeoutError(entry.method, entry.timeout)),
+      Math.min(Math.max(remaining, 0), MAX_DELAY)
+    );
+    this.#validating.add(fail);
     void validate(schema, raw).then((result) => {
-      if (result.ok) entry.resolve(result.value);
-      else
-        entry.reject(new IwpcInvalidResultError(entry.method, result.issues));
+      finish(() => {
+        if (result.ok) entry.resolve(result.value);
+        else
+          entry.reject(new IwpcInvalidResultError(entry.method, result.issues));
+      });
     });
   }
 
@@ -717,8 +749,17 @@ class PeerShell<R extends ContractDefinition> {
             : new IwpcHandshakeError(handshakeFailure(closeReason))
         );
       }
-      this.#config.handshake.close();
+      try {
+        this.#config.handshake.close();
+      } catch (error) {
+        rethrow(error);
+      }
       this.#offers.clear();
+      for (const fail of [...this.#validating]) {
+        fail(
+          new IwpcDisposedError('The peer closed while validating a result')
+        );
+      }
     }
     for (const listener of [...this.#listeners]) {
       try {

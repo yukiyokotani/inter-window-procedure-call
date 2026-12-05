@@ -119,7 +119,8 @@ describe('README: open / attach / parent', () => {
   // throws TypeError synchronously (not a rejected promise), leaving an
   // orphan popup (iwpc.ts:267-281: host.open before checkOrigin).
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/47
-  it.fails('open() with origin "*" refuses before opening a window', () => {
+  // Fixed (#47): options and the signal are checked before any window opens.
+  it('open() with origin "*" refuses before opening a window', () => {
     const fakeChild = { closed: false, postMessage() {} };
     const open = vi
       .spyOn(window, 'open')
@@ -140,7 +141,8 @@ describe('README: open / attach / parent', () => {
   // but still opens the popup (window mode: host.open before start();
   // noopener: start() rejects, then `if (!disposed) host.open(...)`).
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/47
-  it.fails.each([false, true])(
+  // Fixed (#47).
+  it.each([false, true])(
     'open() with an aborted signal does not open a window (noopener=%s)',
     async (noopener) => {
       const fakeChild = { closed: false, postMessage() {} };
@@ -212,7 +214,8 @@ describe('DESIGN: "ids come from crypto.randomUUID"', () => {
   // needs a secure context. Simulated by removing randomUUID, keeping
   // getRandomValues (which insecure contexts do have).
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/42
-  it.fails('connect() works where crypto.randomUUID is unavailable (non-secure context)', async () => {
+  // Fixed (#42): createEpoch falls back to crypto.getRandomValues.
+  it('connect() works where crypto.randomUUID is unavailable (non-secure context)', async () => {
     const real = globalThis.crypto;
     vi.stubGlobal('crypto', {
       getRandomValues: real.getRandomValues.bind(real)
