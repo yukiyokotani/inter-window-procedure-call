@@ -117,8 +117,8 @@ Reserved methods use the `$/` prefix; user contracts may not define them.
 ## Contract and validation
 
 ```ts
-import * as v from 'valibot';
 import { defineContract } from '@silurus/iwpc';
+import * as v from 'valibot';
 
 export const childApi = defineContract({
   add: {

@@ -12,5 +12,6 @@
     ".pack/**",
     "pnpm-lock.yaml",
     "**/*.txt"
-  ]
+  ],
+  "sortImports": {}
 }

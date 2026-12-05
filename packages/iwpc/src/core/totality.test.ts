@@ -6,6 +6,7 @@
  * exact no-ops (`[state, []]`).
  */
 import { describe, expect, test } from 'vitest';
+
 import { failure, notification, request, success } from '../wire';
 import type { JsonRpcMessage, ParsedMessage } from '../wire';
 import { explore } from './model/explorer';

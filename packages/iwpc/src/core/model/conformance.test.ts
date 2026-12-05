@@ -8,6 +8,7 @@
  * the `spec/deep/` configs (minutes; nightly in CI).
  */
 import { describe, expect, test } from 'vitest';
+
 import { explore } from './explorer';
 import type { Bounds, Report } from './explorer';
 import { MUTANTS, mutantRun } from './mutants';
@@ -189,7 +190,7 @@ const DEEP_CONFIGS: readonly {
       childCalls: 1,
       maxFreezes: 2
     },
-    tlc: { states: 0, depth: 0 }
+    tlc: { states: 2_905_336, depth: 30 }
   }
 ];
 

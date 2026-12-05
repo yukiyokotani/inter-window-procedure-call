@@ -3,7 +3,6 @@ import { useIwpc, useParent } from '@silurus/iwpc/react';
 import { useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
-import type { Highlighted } from '@/lib/highlight';
 import {
   Card,
   CardContent,
@@ -12,6 +11,7 @@ import {
   CardTitle
 } from '@/components/ui/card';
 import { WindowFrame, type Session } from '@/components/window-frame';
+import type { Highlighted } from '@/lib/highlight';
 import { childApi, parentApi } from '@/snippets/fanout/contract';
 
 type Props = {
