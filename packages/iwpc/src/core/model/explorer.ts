@@ -258,7 +258,7 @@ function toInbound(message: JsonRpcMessage): Inbound {
   const parsed = parseMessage(message);
   return parsed.ok
     ? { ok: true, message: parsed.message }
-    : { ok: false, error: parsed.error, request: 'method' in message };
+    : { ok: false, error: parsed.error, request: parsed.error.request };
 }
 
 function stateOf(w: { parent: PeerState; child: PeerState }, r: R): PeerState {

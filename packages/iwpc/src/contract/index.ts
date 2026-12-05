@@ -9,6 +9,7 @@ export { defineContract, implement } from './contract';
 export type {
   CallApi,
   CallArgs,
+  CallerPeer,
   Contract,
   ContractDefinition,
   HandlerContext,

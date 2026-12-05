@@ -36,6 +36,18 @@ Yes if it changes any of:
 Not covered: payload validation, the wire parser, `contract/`, `bus.ts`,
 `react/`. Those have tests.
 
+The shell is covered by obligation, not by the model checker: the model's
+proof holds for the running system only while `peer.ts` keeps the
+obligations listed in `src/core/README.md` ("What the shell must
+guarantee"). `peer.ts` marks each with an `Obligation <n>` comment and
+`src/peer.test.ts` has one `describe` per obligation; the table under
+"Where `peer.ts` keeps them" maps them. When you change `peer.ts` or
+`connect/`, check that table first: a change that breaks an obligation is a
+protocol change even if `step` is untouched. Handshake adapters are tested
+against fake windows and real `BroadcastChannel`s (`src/connect/*.test.ts`)
+and in Chromium, Firefox and WebKit (`browser/handshake.spec.ts`, run by
+`pnpm e2e`).
+
 ## Run it
 
 ```sh
@@ -137,6 +149,17 @@ fixed.
   `test:model` explores all seven configs with no violation, and the
   explored states map onto exactly the counts above and TLC's depths; all
   nine code mutants are caught.
+
+- Shell confirmed at the commit that adds this line on branch
+  `claude/v1-peer-43b204`: `src/peer.ts` and `src/connect/` added with no
+  model change (every input the shell feeds is an existing model action:
+  the closed-window watch and a custom transport closing feed
+  `TransportClosed` then `Dispose`; a handler is reported settled at its
+  abort, a `HandlerSettles` step). `check.sh --all`: every config passes
+  with the counts above, every mutant is caught; `test:model` passes with
+  the same counts; `step` unchanged. Outside the model, recorded in
+  `docs/DESIGN.md`: a custom transport given to `connect()` carries one
+  session, so its parent answers only the first `$/connect` id.
 
 Move this record forward only after you have run `check.sh --all` with every
 config passing and every mutant caught, and `test:model` passing with the

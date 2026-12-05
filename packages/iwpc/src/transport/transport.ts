@@ -9,9 +9,6 @@ export interface Transport {
   readonly closed: boolean;
 }
 
-export class IwpcTransportError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = 'IwpcTransportError';
-  }
-}
+// The error class lives with the others in `errors.ts`; re-exported here so
+// that this layer's API is unchanged.
+export { IwpcTransportError } from '../errors';

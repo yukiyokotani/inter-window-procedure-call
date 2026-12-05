@@ -88,7 +88,7 @@ function oddEvents(): PeerEvent[] {
       transport: STALE,
       inbound: {
         ok: false,
-        error: { code: -32600, id: null, message: 'x' },
+        error: { code: -32600, id: null, message: 'x', request: true },
         request: true
       }
     },
@@ -96,7 +96,7 @@ function oddEvents(): PeerEvent[] {
       type: 'handshakeReceived',
       inbound: {
         ok: false,
-        error: { code: -32600, id: 1, message: 'x' },
+        error: { code: -32600, id: 1, message: 'x', request: true },
         request: true
       }
     },

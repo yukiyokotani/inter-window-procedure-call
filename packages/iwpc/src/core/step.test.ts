@@ -583,7 +583,8 @@ describe('invalid inbound messages', () => {
     error: {
       code: -32600,
       id: 'x',
-      message: 'params must be an array or object'
+      message: 'params must be an array or object',
+      request
     },
     request
   });
