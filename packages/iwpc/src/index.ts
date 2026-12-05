@@ -26,9 +26,13 @@ export type {
 export type { Bus, BusContract, BusListeners } from './bus';
 export { defineContract, implement } from './contract';
 export type {
+  AnyHandler,
   CallApi,
+  CallArgs,
   CallerPeer,
+  CheckedProcedure,
   Contract,
+  ContractInput,
   ContractDefinition,
   HandlerContext,
   Handlers,

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ContractDefinition } from '../contract';
 import type { Iwpc, ParentOptions } from '../iwpc';
@@ -25,10 +25,16 @@ export interface ParentConnection<R extends ContractDefinition> {
  * has connected and stays the same object across reloads of either window;
  * `state` follows its connection state.
  *
- * `iwpc.parent()` is memoized, so this is safe under StrictMode and
- * re-renders. The connection ends when `iwpc` is disposed (when the
- * component that called `useIwpc` unmounts), not when this component does.
- * Only the first set of options takes effect for a given `iwpc`.
+ * Write `options` (and an inline `defineContract(...)`) in the component
+ * body without memoising: `remote` is read when the connection is made and
+ * object identities never reconnect. `iwpc.parent()` is memoized per `iwpc`
+ * while it is connecting or connected, so changing options then has no
+ * effect; after a failed handshake a change of `origin`, `channel`, `timeout`,
+ * `handshakeTimeout` or the heartbeat numbers tries again. Safe under
+ * StrictMode.
+ *
+ * The connection ends when `iwpc` is disposed (when the component that
+ * called `useIwpc` unmounts), not when this component does.
  */
 export function useParent<R extends ContractDefinition>(
   iwpc: Iwpc | null,
@@ -39,14 +45,23 @@ export function useParent<R extends ContractDefinition>(
     readonly peer: Peer<R> | null;
     readonly error: unknown;
   } | null>(null);
-  const { remote, origin, channel, timeout, handshakeTimeout, heartbeat } =
-    options;
-  const heartbeatInterval = heartbeat?.interval;
-  const heartbeatTimeout = heartbeat?.timeout;
+  const latestOptions = useRef(options);
+  useEffect(() => {
+    latestOptions.current = options;
+  });
+  // The primitive options re-run the effect: once a handshake has failed,
+  // `parent()` connects anew, so a corrected `channel` or timeout is tried.
+  // `remote` (usually an inline object) and the `heartbeat` object are not
+  // dependencies: a changed identity must not reconnect.
+  const { origin, channel, timeout, handshakeTimeout } = options;
+  const heartbeatInterval = options.heartbeat?.interval;
+  const heartbeatTimeout = options.heartbeat?.timeout;
 
   useEffect(() => {
     if (iwpc === null) return;
     let active = true;
+    const { remote, origin, channel, timeout, handshakeTimeout, heartbeat } =
+      latestOptions.current;
     iwpc
       .parent({
         remote,
@@ -55,9 +70,9 @@ export function useParent<R extends ContractDefinition>(
         timeout,
         handshakeTimeout,
         heartbeat:
-          heartbeatInterval === undefined || heartbeatTimeout === undefined
+          heartbeat === undefined
             ? undefined
-            : { interval: heartbeatInterval, timeout: heartbeatTimeout }
+            : { interval: heartbeat.interval, timeout: heartbeat.timeout }
       })
       .then(
         (peer) => {
@@ -72,7 +87,6 @@ export function useParent<R extends ContractDefinition>(
     };
   }, [
     iwpc,
-    remote,
     origin,
     channel,
     timeout,
@@ -86,9 +100,6 @@ export function useParent<R extends ContractDefinition>(
   const peer = current?.peer ?? null;
   const error = current?.error ?? null;
   const state = usePeerState(peer);
-  return {
-    peer,
-    state: state ?? (error === null ? 'connecting' : 'closed'),
-    error
-  };
+  const status = state ?? (error === null ? 'connecting' : 'closed');
+  return useMemo(() => ({ peer, state: status, error }), [peer, status, error]);
 }

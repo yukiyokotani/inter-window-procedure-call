@@ -30,6 +30,15 @@ windows); the API, the wire format and the guarantees are new, and there is
 - `@silurus/iwpc/react`: `useIwpc`, `useParent`, `usePeerState`, `useBus`,
   `useBusListener` (React 18 and 19, StrictMode and SSR safe).
 - `@silurus/iwpc/testing`: `createMemoryTransportPair`.
+- Contract types that work in generic code (`Peer<C>` for a constrained `C`,
+  `Implementation<C>` widening to `Implementation<ContractDefinition>`), and
+  contracts that cannot work at run time are rejected up front: hand-written
+  contracts (only `defineContract` makes one), `any` / function `params`, and
+  the method names `__proto__`, `then` and numbers. `implement` rejects extra
+  handlers at compile time, and notification handlers may return a value.
+- The React hooks accept inline contracts, options and listeners (no
+  `useMemo` needed): `useParent` reads its options once per `iwpc`, `useBus`
+  is keyed on `iwpc` and `name`, `usePeerState` subscribes once per peer.
 - The connection and call lifecycles are specified in TLA+ and model-checked;
   the implementation's state machine is tested against the model state for
   state.

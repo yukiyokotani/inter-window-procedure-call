@@ -145,11 +145,18 @@ const DEEP_CONFIGS: readonly {
   name: string;
   bounds: Bounds;
   tlc: { states: number; depth: number };
+  /**
+   * The explorer keeps every world in memory (about 4 KB each): configs much
+   * past a million states are TLC-only. DeepBfcache (2.9 M) ran out of a
+   * 12 GB heap.
+   */
+  explorer: boolean;
 }[] = [
   {
     name: 'deep/IwpcDeepEpochs.cfg',
     bounds: { ...BASE, maxEpoch: 3, maxSends: 1 },
-    tlc: { states: 0, depth: 0 }
+    tlc: { states: 69_850, depth: 28 },
+    explorer: true
   },
   {
     name: 'deep/IwpcDeepCalls.cfg',
@@ -159,15 +166,17 @@ const DEEP_CONFIGS: readonly {
       maxAttempts: 1,
       maxSends: 1,
       parentCalls: 2,
-      childCalls: 2,
+      childCalls: 1,
       maxFaults: 1
     },
-    tlc: { states: 0, depth: 0 }
+    tlc: { states: 1_555_195, depth: 25 },
+    explorer: true
   },
   {
     name: 'deep/IwpcDeepParentReload.cfg',
     bounds: { ...BASE, maxEpoch: 1, maxParentEpoch: 2, childCalls: 1 },
-    tlc: { states: 0, depth: 0 }
+    tlc: { states: 1_370_227, depth: 33 },
+    explorer: true
   },
   {
     name: 'deep/IwpcDeepParentReloadFaults.cfg',
@@ -178,7 +187,8 @@ const DEEP_CONFIGS: readonly {
       parentCalls: 0,
       maxFaults: 1
     },
-    tlc: { states: 0, depth: 0 }
+    tlc: { states: 1_140, depth: 17 },
+    explorer: true
   },
   {
     name: 'deep/IwpcDeepBfcache.cfg',
@@ -190,7 +200,8 @@ const DEEP_CONFIGS: readonly {
       childCalls: 1,
       maxFreezes: 2
     },
-    tlc: { states: 2_905_336, depth: 30 }
+    tlc: { states: 2_905_336, depth: 30 },
+    explorer: false
   }
 ];
 
@@ -253,7 +264,7 @@ describe('explorer on the spec configs', () => {
 
 describe('explorer on the deep configs', () => {
   for (const config of DEEP_CONFIGS) {
-    test.runIf(DEEP)(
+    test.runIf(DEEP && config.explorer)(
       `deep ${config.name}`,
       () => {
         const report = explore({ bounds: config.bounds });

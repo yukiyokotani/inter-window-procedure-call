@@ -1,9 +1,9 @@
 import type {
+  CheckedProcedure,
   ContractDefinition,
   NotificationNames,
   NotifyApi,
-  ParamsOutput,
-  StandardSchemaV1
+  ParamsOutput
 } from './contract';
 import { validate } from './contract';
 import {
@@ -19,13 +19,7 @@ import type { JsonRpcParams } from './wire';
  * no addressee to answer a request.
  */
 export type BusContract = Readonly<
-  Record<
-    string,
-    {
-      readonly params?: StandardSchemaV1 | undefined;
-      readonly result?: undefined;
-    }
-  >
+  Record<string, CheckedProcedure & { readonly result?: undefined }>
 >;
 
 export type BusListeners<C extends ContractDefinition> = {

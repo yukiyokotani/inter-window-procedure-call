@@ -10,7 +10,9 @@ import type { Handshake } from './types';
  * - parent: a request for `$/connect` goes to the handshake, everything else
  *   to the session;
  * - child: a response whose id is one of its own `$/connect` ids goes to the
- *   handshake, everything else to the session.
+ *   handshake, everything else to the session. `$/connect` ids
+ *   (`<epoch>:c<attempt>`) are never request ids (`<epoch>:<n>`), so a
+ *   response to a call or ping cannot be taken for one (R16, #38).
  *
  * One transport gives one session: the transport cannot be replaced, so when
  * it closes the peer closes too (`iwpc.connect` arranges that), and the child

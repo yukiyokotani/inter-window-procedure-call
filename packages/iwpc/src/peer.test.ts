@@ -509,7 +509,7 @@ describe('obligation 7: the handshake path and pagehide', () => {
     await vi.advanceTimersByTimeAsync(250);
     const ids = s.posts.map((m) => ('id' in m ? m.id : undefined));
     expect(ids.length).toBeGreaterThanOrEqual(3);
-    expect(new Set(ids)).toEqual(new Set(['E:1']));
+    expect(new Set(ids)).toEqual(new Set(['E:c1']));
   });
 
   it('closing (pagehide) sends $/bye when connected', async () => {

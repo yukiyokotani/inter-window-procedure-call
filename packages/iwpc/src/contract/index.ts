@@ -8,9 +8,12 @@ export type { ValidationIssue, ValidationResult } from './validate';
 export { defineContract, implement } from './contract';
 export type {
   CallApi,
+  AnyHandler,
   CallArgs,
   CallerPeer,
+  CheckedProcedure,
   Contract,
+  ContractInput,
   ContractDefinition,
   HandlerContext,
   Handlers,

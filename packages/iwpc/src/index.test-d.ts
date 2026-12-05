@@ -68,9 +68,9 @@ async function parentPage(): Promise<void> {
   });
   child.notify.reset();
   // @ts-expect-error notifications are not calls
-  void child.call.reset;
+  void child.call.reset();
   // @ts-expect-error requests are not notifications
-  void child.notify.read;
+  void child.notify.read();
   // @ts-expect-error not in the contract
   void child.call.missing;
   // @ts-expect-error read takes no params
