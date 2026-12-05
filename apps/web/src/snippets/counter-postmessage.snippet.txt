@@ -9,5 +9,5 @@ useEffect(() => {
 }, [iwpc]);
 
 // Open a child window and invoke its procedure remotely.
-const child = await iwpc?.open('./child', { width: 520, height: 540 });
+const child = await iwpc?.open('./child/', { width: 520, height: 540 });
 child?.invoke('INCREMENT_COUNTER');

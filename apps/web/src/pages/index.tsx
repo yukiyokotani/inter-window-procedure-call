@@ -29,7 +29,7 @@ const BADGE_CLASS: Record<Demo['badge'], string> = {
 
 const demos: Demo[] = [
   {
-    href: './counter/postmessage',
+    href: './counter/postmessage/',
     title: 'Counter sync',
     subtitle: 'Fire-and-forget RPC',
     description:
@@ -38,7 +38,7 @@ const demos: Demo[] = [
     icon: Repeat
   },
   {
-    href: './counter/broadcast',
+    href: './counter/broadcast/',
     title: 'Counter sync',
     subtitle: 'Fire-and-forget RPC',
     description:
@@ -47,7 +47,7 @@ const demos: Demo[] = [
     icon: Repeat
   },
   {
-    href: './dialog/postmessage',
+    href: './dialog/postmessage/',
     title: 'Async return values',
     subtitle: 'await invoke<…, T>()',
     description:
@@ -56,7 +56,7 @@ const demos: Demo[] = [
     icon: MessagesSquare
   },
   {
-    href: './dialog/broadcast',
+    href: './dialog/broadcast/',
     title: 'Async return values',
     subtitle: 'await invoke<…, T>()',
     description:
@@ -65,7 +65,7 @@ const demos: Demo[] = [
     icon: MessagesSquare
   },
   {
-    href: './fanout/postmessage',
+    href: './fanout/postmessage/',
     title: 'Broadcast to all',
     subtitle: 'broadcast()',
     description:
@@ -74,7 +74,7 @@ const demos: Demo[] = [
     icon: Megaphone
   },
   {
-    href: './fanout/broadcast',
+    href: './fanout/broadcast/',
     title: 'Broadcast to all',
     subtitle: 'broadcast()',
     description:

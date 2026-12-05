@@ -3,7 +3,7 @@ const iwpc = useIwpcWindow();
 
 // Open several children — each registers the same handler.
 for (let i = 0; i < 3; i++) {
-  await iwpc?.open('./child', { width: 480, height: 460 });
+  await iwpc?.open('./child/', { width: 480, height: 460 });
 }
 
 // One call fires INCREMENT_COUNTER on every other window

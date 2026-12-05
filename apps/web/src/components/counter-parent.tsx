@@ -51,7 +51,7 @@ export function CounterParentBody({
 
   const openChild = useCallback(async () => {
     try {
-      const agent = await iwpcWindow?.open('./child', {
+      const agent = await iwpcWindow?.open('./child/', {
         width: 520,
         height: 540,
         top: 80,
@@ -88,7 +88,10 @@ export function CounterParentBody({
             <span className='font-mono text-xs uppercase tracking-widest text-muted-foreground'>
               Count
             </span>
-            <span className='font-mono text-5xl font-semibold tabular-nums'>
+            <span
+              data-testid='count'
+              className='font-mono text-5xl font-semibold tabular-nums'
+            >
               {count}
             </span>
           </div>

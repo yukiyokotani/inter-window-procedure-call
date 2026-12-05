@@ -2,7 +2,7 @@
 // The postMessage transport keeps `window.opener` wired up, so the
 // parent and child share an event loop. Same call shape as the
 // BroadcastChannel demo — only the option differs.
-const child = await iwpc.open(`./child?kind=color`, {
+const child = await iwpc.open(`./child/?kind=color`, {
   width: 520,
   height: 540
 });

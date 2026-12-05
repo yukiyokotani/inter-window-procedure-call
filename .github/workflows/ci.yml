@@ -41,3 +41,94 @@ jobs:
 
       - name: Check the packed library (publint, are-the-types-wrong)
         run: pnpm check:package
+
+  pages-build:
+    # Runs the same steps as the `build` job of pages.yml (minus the deploy), so
+    # edits to that workflow are exercised on pull requests.
+    name: Pages build (no deploy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build demo
+        run: pnpm --filter web build
+
+      - name: Check the deployable artifact
+        run: |
+          test -f apps/web/dist/index.html
+          test -f apps/web/dist/CNAME
+          for d in counter dialog fanout; do
+            for t in postmessage broadcast; do
+              test -f "apps/web/dist/$d/$t/index.html"
+              test -f "apps/web/dist/$d/$t/child/index.html"
+            done
+          done
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          name: github-pages-preview
+          path: apps/web/dist
+          retention-days: 3
+
+  e2e:
+    name: E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Resolve Playwright version
+        id: playwright
+        working-directory: apps/web
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install browsers
+        working-directory: apps/web
+        run: |
+          if [ "${{ steps.browsers.outputs.cache-hit }}" = "true" ]; then
+            pnpm exec playwright install-deps
+          else
+            pnpm exec playwright install --with-deps
+          fi
+
+      - name: Run E2E suite
+        run: pnpm e2e
+
+      - name: Upload Playwright report and traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+          retention-days: 7

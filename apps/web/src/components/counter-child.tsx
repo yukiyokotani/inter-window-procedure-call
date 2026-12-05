@@ -67,7 +67,10 @@ export function CounterChildBody({
             <span className='font-mono text-xs uppercase tracking-widest text-muted-foreground'>
               Count
             </span>
-            <span className='font-mono text-5xl font-semibold tabular-nums'>
+            <span
+              data-testid='count'
+              className='font-mono text-5xl font-semibold tabular-nums'
+            >
               {count}
             </span>
           </div>

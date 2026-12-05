@@ -45,7 +45,7 @@ export function FanoutParentBody({
     seq.current += 1;
     const offset = (seq.current - 1) * 24;
     try {
-      const agent = await iwpcWindow.open('./child', {
+      const agent = await iwpcWindow.open('./child/', {
         ...OPEN_OPTS,
         top: 80 + offset,
         left: 720 + offset
