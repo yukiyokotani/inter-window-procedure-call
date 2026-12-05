@@ -73,6 +73,9 @@ while the action it fires is enabled.
 - A dead link is noticed only with the heartbeat on (`Heartbeat = TRUE`).
   Browsers do not reliably report a `MessagePort` closing, and nobody is told
   when a `BroadcastChannel` peer goes away.
+- The heartbeat timeout may fire at any time while connected: spuriously,
+  when an answer is merely slow, and for certain when the other side is not
+  on the link. Fairness assumes only the second.
 - The parent page does not reload (a reloaded parent is a new, unrelated
   peer).
 
@@ -83,8 +86,8 @@ while the action it fires is enabled.
 | `Iwpc.cfg`               | 2        | 2           | 2        | 1           | 0          | 0         | off       | 134,844         | 29    | 7 s      |
 | `IwpcChildCalls.cfg`     | 2        | 2           | 2        | 0           | 1          | 0         | off       | 271,533         | 33    | 14 s     |
 | `IwpcCalls.cfg`          | 2        | 1           | 1        | 1           | 1          | 0         | off       | 327,526         | 28    | 17 s     |
-| `IwpcHeartbeat.cfg`      | 2        | 2           | 1        | 1           | 0          | 0         | on        | 31,563          | 27    | 1 s      |
-| `IwpcHeartbeatChild.cfg` | 2        | 2           | 1        | 0           | 1          | 0         | on        | 39,993          | 32    | 2 s      |
+| `IwpcHeartbeat.cfg`      | 2        | 2           | 1        | 1           | 0          | 0         | on        | 39,195          | 25    | 3 s      |
+| `IwpcHeartbeatChild.cfg` | 2        | 2           | 1        | 0           | 1          | 0         | on        | 143,597         | 29    | 8 s      |
 | `IwpcFaults.cfg`         | 2        | 2           | 2        | 1           | 0          | 1         | off       | 300,452         | 30    | 16 s     |
 | `IwpcFaultsChild.cfg`    | 2        | 2           | 1        | 0           | 1          | 1         | off       | 31,095          | 27    | 1 s      |
 
@@ -192,7 +195,7 @@ reports their consequences as the events above them.
 | `RecvStale(r, g)`                             | `message` from a non-current transport or while not connected   | drop (R2)                                                                     |
 | `Dispose(r)`                                  | `dispose`                                                       | send `$/bye`, reject all `IwpcDisposedError`, abort handlers, close           |
 | `TransportClosed(r)`                          | `transportClose`                                                | end session; parent `reconnecting`, child new attempt (R10)                   |
-| `HeartbeatTimeout(r)`                         | `heartbeatTimeout`                                              | as `transportClose`                                                           |
+| `HeartbeatTimeout(r)`                         | `timer` `heartbeatTimeout` (also spurious: slow answer)         | as `transportClose`                                                           |
 | `ConnectRetry`                                | `connectTimer` (child)                                          | post `$/connect` for the current attempt (R3)                                 |
 | `ChildHandshakeTimeout`                       | `handshakeTimeout` (child)                                      | `closed`, `IwpcHandshakeError`                                                |
 | `ParentHandshakeTimeout`                      | `handshakeTimeout` (parent)                                     | `closed`, `IwpcHandshakeError` (R4)                                           |

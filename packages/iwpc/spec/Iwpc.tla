@@ -148,6 +148,9 @@ Loud(r) == [loud EXCEPT ![r] = @ \/ st[r] = "closed"]
 \* step() acts on a session message only from the peer's current transport,
 \* and only while connected.
 Readable(r, g) == MutantSharedChannel \/ g = link[r]
+
+\* The other side is not on r's link: no $/ping answer will ever come.
+PeerAway(r) == ~(st[Other(r)] = "connected" /\ link[Other(r)] = link[r])
 Acceptable(r, g) == Readable(r, g) /\ st[r] = "connected"
 
 HasMsg(r, g) == chan[g][r] # <<>>
@@ -373,12 +376,13 @@ TransportClosed(r) ==
     /\ UNCHANGED <<epoch, pageAlive, issued, accepted, nextLink, hs, hsBack, chan,
                    nextUid, answers, loud, faults>>
 
-\* heartbeatTimeout: no $/ping answer in time.  Enabled whenever the other side
-\* is not on this link (it may also fire spuriously while the answer is slow).
+\* heartbeatTimeout: no valid $/ping answer in time.  Its timer runs for the
+\* whole session, so it can fire whenever r is connected: spuriously, while
+\* an answer is merely slow, and for certain (Fairness) when the other side is
+\* not on this link.
 HeartbeatTimeout(r) ==
     /\ Heartbeat
     /\ st[r] = "connected"
-    /\ ~(st[Other(r)] = "connected" /\ link[Other(r)] = link[r])
     /\ LoseSession(r)
     /\ UNCHANGED <<epoch, pageAlive, issued, accepted, nextLink, hs, hsBack, chan,
                    nextUid, answers, loud, faults>>
@@ -603,7 +607,9 @@ Next ==
 (* the user (calls, aborts, dispose), of the page (reload, vanish), of     *)
 (* handlers (they may never settle) or of faults.  A dead link is noticed  *)
 (* only when the heartbeat is on: browsers do not reliably report a        *)
-(* MessagePort closing, and a BroadcastChannel never does.                 *)
+(* MessagePort closing, and a BroadcastChannel never does.  A heartbeat    *)
+(* timeout is certain only when the peer is away; a spurious one (slow     *)
+(* answer) may happen but is never assumed.                                *)
 (***************************************************************************)
 Fairness ==
     /\ \A r \in Roles : WF_vars(Deliver(r))
@@ -613,7 +619,7 @@ Fairness ==
     /\ WF_vars(ParentHandshakeTimeout)
     /\ \A r \in Roles : WF_vars(\E k \in Slots(r) : CallTimeout(r, k))
     /\ \A r \in {x \in Roles : Heartbeat} :
-           WF_vars(TransportClosed(r) \/ HeartbeatTimeout(r))
+           WF_vars(TransportClosed(r) \/ (PeerAway(r) /\ HeartbeatTimeout(r)))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
