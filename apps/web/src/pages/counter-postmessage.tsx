@@ -1,4 +1,5 @@
 import { CounterParentBody } from '@/components/counter-parent';
+import { tr } from '@/lib/i18n';
 import { mount } from '@/mount';
 import CONTRACT from '@/snippets/counter/contract.ts?highlight';
 import SNIPPET from '@/snippets/counter/parent.port.tsx?highlight';
@@ -10,7 +11,7 @@ function Page() {
       session='MessagePort'
       contract={CONTRACT}
       snippet={SNIPPET}
-      intro={
+      intro={tr(
         <>
           Either side tells the other to{' '}
           <code className='font-mono'>increment</code>: a notification, so no
@@ -20,9 +21,19 @@ function Page() {
           <strong className='font-semibold text-foreground'>
             dedicated MessagePort
           </strong>{' '}
-          that nobody else can observe.
+          that no other script can observe.
+        </>,
+        <>
+          どちらの側からも、相手に <code className='font-mono'>increment</code>{' '}
+          を送れます。これは通知なので、戻り値はありません。ポップアップは通常の方法で開くので、2
+          つのウィンドウは <code className='font-mono'>window.opener</code>{' '}
+          経由でハンドシェイクを行い、その後は
+          <strong className='font-semibold text-foreground'>
+            専用の MessagePort
+          </strong>
+          で通信します。このポートは、ほかのスクリプトからは見えません。
         </>
-      }
+      )}
     />
   );
 }

@@ -15,14 +15,15 @@ import {
 import { Input } from '@/components/ui/input';
 import { WindowFrame, type Session } from '@/components/window-frame';
 import type { Highlighted } from '@/lib/highlight';
+import { tr } from '@/lib/i18n';
 import { dialogApi, parentApi } from '@/snippets/dialog/contract';
 
 type Kind = 'color' | 'confirm' | 'text';
 
 const KIND_TITLE: Record<Kind, string> = {
-  color: 'Pick a color',
-  confirm: 'Confirm action',
-  text: 'Enter text'
+  color: tr('Pick a color', '色を選ぶ'),
+  confirm: tr('Confirm action', '操作の確認'),
+  text: tr('Enter text', 'テキストの入力')
 };
 
 const SWATCHES = [
@@ -107,7 +108,9 @@ export function ReturnValueChildBody({
 
   return (
     <WindowFrame
-      title={kind ? KIND_TITLE[kind] : 'Remote dialog'}
+      title={
+        kind ? KIND_TITLE[kind] : tr('Remote dialog', 'リモートのダイアログ')
+      }
       role='Child'
       session={session}
       status={state}
@@ -143,9 +146,12 @@ export function ReturnValueChildBody({
       )}
       <Card className='bg-card/60 backdrop-blur-sm'>
         <CardHeader>
-          <CardTitle>Code</CardTitle>
+          <CardTitle>{tr('Code', 'コード')}</CardTitle>
           <CardDescription>
-            The dialog side: handlers that resolve when the user answers.
+            {tr(
+              'The dialog side: handlers that resolve when the user answers.',
+              'ダイアログ側のコードです。ハンドラーは、利用者が答えた時点で resolve します。'
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-col gap-3'>
@@ -165,7 +171,10 @@ function CancelledByParent() {
     >
       <Ban className='size-5 text-muted-foreground' />
       <span className='text-sm'>
-        The parent cancelled this request: the handler&apos;s signal fired.
+        {tr(
+          "The parent cancelled this request: the handler's signal fired.",
+          '親がこのリクエストをキャンセルしました。ハンドラーのシグナルが発火しています。'
+        )}
       </span>
     </div>
   );
@@ -182,10 +191,12 @@ function ColorPickerCard({
   return (
     <Card className='bg-card/60 backdrop-blur-sm'>
       <CardHeader>
-        <CardTitle>Pick a color</CardTitle>
+        <CardTitle>{tr('Pick a color', '色を選ぶ')}</CardTitle>
         <CardDescription>
-          Click any swatch — the hex string is returned to the parent
-          window&apos;s awaited call.
+          {tr(
+            'Click a swatch. Its hex string is returned to the call the parent window is awaiting.',
+            '色見本をクリックすると、その 16 進文字列が、親ウィンドウで await している呼び出しに返ります。'
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent className='flex flex-col gap-5'>
@@ -214,7 +225,7 @@ function ColorPickerCard({
             disabled={!isPending}
           >
             <X className='size-4' />
-            Cancel
+            {tr('Cancel', 'キャンセル')}
           </Button>
         </div>
       </CardContent>
@@ -230,14 +241,18 @@ function ConfirmDialogCard({
   onSettle: (v: boolean) => void;
 }) {
   const isPending = pending !== null;
-  const message = pending?.message ?? 'Are you sure you want to continue?';
+  const message =
+    pending?.message ??
+    tr('Are you sure you want to continue?', '続行してよろしいですか?');
   return (
     <Card className='bg-card/60 backdrop-blur-sm'>
       <CardHeader>
-        <CardTitle>Confirm action</CardTitle>
+        <CardTitle>{tr('Confirm action', '操作の確認')}</CardTitle>
         <CardDescription>
-          The parent passed a message as an argument. The child returns a
-          boolean.
+          {tr(
+            'The parent passed a message as an argument. The child returns a boolean.',
+            '親がメッセージを引数として渡しています。子は真偽値を返します。'
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent className='flex flex-col gap-6'>
@@ -255,11 +270,11 @@ function ConfirmDialogCard({
             disabled={!isPending}
           >
             <X className='size-4' />
-            Cancel
+            {tr('Cancel', 'キャンセル')}
           </Button>
           <Button onClick={() => onSettle(true)} disabled={!isPending}>
             <Check className='size-4' />
-            Confirm
+            {tr('Confirm', '確認')}
           </Button>
         </div>
       </CardContent>
@@ -275,15 +290,24 @@ function TextPromptCard({
   onSettle: (v: string | null) => void;
 }) {
   const isPending = pending !== null;
-  const prompt = pending?.prompt ?? 'What is your name?';
+  const prompt =
+    pending?.prompt ?? tr('What is your name?', 'お名前を入力してください。');
   const [value, setValue] = useState('');
   return (
     <Card className='bg-card/60 backdrop-blur-sm'>
       <CardHeader>
-        <CardTitle>Enter text</CardTitle>
+        <CardTitle>{tr('Enter text', 'テキストの入力')}</CardTitle>
         <CardDescription>
-          The parent supplies a prompt; the child returns the entered string (or{' '}
-          <code className='font-mono'>null</code> on cancel).
+          {tr(
+            <>
+              The parent supplies a prompt. The child returns the entered
+              string, or <code className='font-mono'>null</code> on cancel.
+            </>,
+            <>
+              親がプロンプトを渡します。子は入力された文字列を返し、キャンセルされた場合は{' '}
+              <code className='font-mono'>null</code> を返します。
+            </>
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent className='flex flex-col gap-5'>
@@ -312,11 +336,11 @@ function TextPromptCard({
               disabled={!isPending}
             >
               <X className='size-4' />
-              Cancel
+              {tr('Cancel', 'キャンセル')}
             </Button>
             <Button type='submit' disabled={!isPending || value.length === 0}>
               <Send className='size-4' />
-              Submit
+              {tr('Submit', '送信')}
             </Button>
           </div>
         </form>
@@ -329,8 +353,11 @@ function WaitingHint({ isPending }: { isPending: boolean }) {
   const text = useMemo(
     () =>
       isPending
-        ? 'Parent is awaiting your response…'
-        : 'Waiting for the parent to invoke this dialog.',
+        ? tr('The parent is awaiting your response…', '親が応答を待っています…')
+        : tr(
+            'Waiting for the parent to call this dialog.',
+            '親からの呼び出しを待っています。'
+          ),
     [isPending]
   );
   return (
@@ -351,11 +378,24 @@ function UnknownKindCard() {
   return (
     <Card className='bg-card/60 backdrop-blur-sm'>
       <CardHeader>
-        <CardTitle>Unknown kind</CardTitle>
+        <CardTitle>{tr('Unknown kind', '不明な kind')}</CardTitle>
         <CardDescription>
-          This window expects <code className='font-mono'>?kind=color</code>,
-          <code className='font-mono'> ?kind=confirm</code>, or
-          <code className='font-mono'> ?kind=text</code> in the URL.
+          {tr(
+            <>
+              This window expects{' '}
+              <code className='font-mono whitespace-nowrap'>?kind=color</code>,{' '}
+              <code className='font-mono whitespace-nowrap'>?kind=confirm</code>{' '}
+              or <code className='font-mono whitespace-nowrap'>?kind=text</code>{' '}
+              in the URL.
+            </>,
+            <>
+              このウィンドウは、URL に{' '}
+              <code className='font-mono whitespace-nowrap'>?kind=color</code>、
+              <code className='font-mono whitespace-nowrap'>?kind=confirm</code>
+              、<code className='font-mono whitespace-nowrap'>?kind=text</code>{' '}
+              のいずれかを必要とします。
+            </>
+          )}
         </CardDescription>
       </CardHeader>
     </Card>

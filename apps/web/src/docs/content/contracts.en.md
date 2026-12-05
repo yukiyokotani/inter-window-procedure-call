@@ -1,0 +1,37 @@
+A contract is an object of procedures. Each procedure may have a `params` schema and a `result` schema. Schemas from different libraries can be mixed in one contract.
+
+<!-- example: schemas.ts -->
+
+## Who validates {#who-validates}
+
+The receiver validates. The sender does not.
+
+- The window that receives a request validates `params` before the handler runs. The handler gets the schema's output type, with defaults and transforms applied.
+- The window that made the call validates `result` when the response arrives, and the promise resolves with the schema's output type.
+- The sender passes the schema's input type and sends it as is. A peer that sends wrong data, by mistake or on purpose, is stopped by the receiver's own check.
+
+A handler's return value is not validated before it is sent. The caller validates it.
+
+## When validation fails {#failures}
+
+| Case                             | What happens                                                                                                                                                      |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Request with invalid params      | The callee answers with JSON-RPC error `-32602`. The call rejects with `IwpcInvalidParamsError`; its `issues` are the schema's messages and paths, as plain data. |
+| Invalid result                   | The call rejects with `IwpcInvalidResultError`.                                                                                                                   |
+| Notification with invalid params | It is dropped and reported to `onProtocolError`. There is no caller to tell.                                                                                      |
+
+Schemas may validate asynchronously. A schema that throws counts as a failed validation.
+
+## Rules for procedures {#rules}
+
+- `params` must accept an object or an array (JSON-RPC by-name or by-position). A procedure without input omits `params` and is called with no argument.
+- Method names may not start with `$/`. That prefix is reserved for the protocol's own messages.
+- A contract for a [bus](doc:bus) holds notifications only.
+
+## How values travel {#structured-clone}
+
+Values are sent by [structured clone](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm), not as JSON text.
+
+- `Map`, `Set`, `Date`, typed arrays and `ArrayBuffer` arrive as the same type.
+- Class instances arrive as plain objects.
+- Functions and DOM nodes cannot be sent. The call rejects with `IwpcTransportError` and the session stays up.

@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/card';
 import { WindowFrame, type Session } from '@/components/window-frame';
 import type { Highlighted } from '@/lib/highlight';
+import { tr } from '@/lib/i18n';
 import { childApi } from '@/snippets/fanout/contract';
 
 type Child = Peer<typeof childApi>;
@@ -64,21 +65,21 @@ export function FanoutParentBody({
 
   return (
     <WindowFrame
-      title='Broadcast to all'
+      title={tr('Broadcast to all', '全ウィンドウへの通知')}
       role='Parent'
       session={session}
       status={null}
     >
       <Card className='bg-card/60 backdrop-blur-sm'>
         <CardHeader>
-          <CardTitle>One-to-many</CardTitle>
+          <CardTitle>{tr('One to many', '1 対多')}</CardTitle>
           <CardDescription>{intro}</CardDescription>
         </CardHeader>
         <CardContent className='flex flex-col gap-6'>
           <div className='flex items-center justify-between rounded-lg border border-border bg-background/50 p-6'>
             <div className='flex flex-col gap-1'>
               <span className='font-mono text-xs uppercase tracking-widest text-muted-foreground'>
-                Children open
+                {tr('Children open', '開いている子')}
               </span>
               <span className='font-mono text-3xl font-semibold tabular-nums'>
                 {children.length}
@@ -86,7 +87,7 @@ export function FanoutParentBody({
             </div>
             <div className='flex flex-col gap-1 text-right'>
               <span className='font-mono text-xs uppercase tracking-widest text-muted-foreground'>
-                Broadcasts sent
+                {tr('Broadcasts sent', '通知した回数')}
               </span>
               <span className='font-mono text-3xl font-semibold tabular-nums'>
                 {broadcastCount}
@@ -96,7 +97,7 @@ export function FanoutParentBody({
           <div className='flex flex-wrap items-center gap-2'>
             <Button onClick={openChild} disabled={iwpc === null}>
               <ExternalLink className='size-4' />
-              Open another child
+              {tr('Open another child', '子をもう 1 つ開く')}
             </Button>
             <Button
               variant='outline'
@@ -104,7 +105,7 @@ export function FanoutParentBody({
               disabled={children.length === 0}
             >
               <Megaphone className='size-4' />
-              Broadcast +1 to ALL children
+              {tr('Broadcast +1 to ALL children', 'すべての子に +1 を通知')}
             </Button>
           </div>
           {children.length > 0 && (
@@ -115,19 +116,26 @@ export function FanoutParentBody({
             </ul>
           )}
           <p className='text-xs text-muted-foreground'>
-            Open several popups, arrange them so you can see all of them, and
-            click <em>Broadcast</em>. Every child counter ticks up from the same
-            call.
+            {tr(
+              <>
+                Open several popups, arrange them so that all are visible, and
+                click <em>Broadcast</em>. One click increments the counter in
+                every child.
+              </>,
+              'ポップアップを複数開き、すべて見えるように並べてから通知のボタンを押してください。1 回のクリックで、すべての子のカウンターが増えます。'
+            )}
           </p>
         </CardContent>
       </Card>
 
       <Card className='bg-card/60 backdrop-blur-sm'>
         <CardHeader>
-          <CardTitle>Code</CardTitle>
+          <CardTitle>{tr('Code', 'コード')}</CardTitle>
           <CardDescription>
-            One loop over the peers on the parent, the same handler on every
-            child.
+            {tr(
+              'One loop over the peers on the parent, the same handler on every child.',
+              '親側ではピアに対するループを 1 つ、子側ではすべて同じハンドラーを使います。'
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-col gap-3'>
@@ -143,7 +151,7 @@ function ChildState({ child, index }: { child: Child; index: number }) {
   const state = usePeerState(child);
   return (
     <li className='inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-muted-foreground'>
-      child {index + 1}
+      {tr('child', '子')} {index + 1}
       <span className='text-foreground/90'>{state}</span>
     </li>
   );

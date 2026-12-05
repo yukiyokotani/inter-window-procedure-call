@@ -1,0 +1,118 @@
+/**
+ * Japanese wording for the properties and configurations of the protocol
+ * model. The English wording is read from `packages/iwpc/spec/` at build time
+ * (`vite/spec.ts`); the build fails when an entry is missing here or names
+ * something the spec no longer has, so this file cannot silently go stale.
+ * Backticks mark inline code.
+ */
+
+export const PROPERTIES_JA: Record<
+  string,
+  { says: string; harm: string; mutant: string }
+> = {
+  SettleOnce: {
+    says: 'どの呼び出しも、確定するのは高々 1 回です。',
+    harm: 'reject された Promise があとから resolve される、または二重に確定する。呼び出し側はタイムアウトを見たあとで、遅れて届いた結果を処理してしまいます。',
+    mutant:
+      '`MutantNoPendingGuard`: すでにタイムアウトした呼び出しを、あとから届いたレスポンスが確定させる。'
+  },
+  NoStaleDelivery: {
+    says: 'レスポンスで確定する呼び出しは、必ず自分自身のリクエストへの応答で確定します。',
+    harm: '呼び出し側が別の呼び出しの結果を受け取る。リロード前のページのデータが、現在のページのものとして渡されます。',
+    mutant:
+      '`MutantSharedChannel` + `MutantNoEpochInIds`: 1 ページ目の応答が、同じ id を持つ 2 ページ目の呼び出しを確定させる。'
+  },
+  EventualSettle: {
+    says: '保留中の呼び出しは、いずれ必ず確定します。',
+    harm: '相手ウィンドウが何も告げずに消えると、`await peer.call.x()` が永久に戻りません。',
+    mutant: '`MutantNoTimeout`: タイマーがない状態で、子ページが消える。'
+  },
+  ClosedIsQuiet: {
+    says: '閉じたピアには、保留中の呼び出しも、実行中のハンドラーも、トランスポートも、セットされたタイマーもなく、何も送信しません。',
+    harm: '破棄したピアがタイマーや Promise を残し、すでに次の状態へ進んだウィンドウに送信し続けます。',
+    mutant: '`MutantDisposeKeepsWork`: dispose しても呼び出しが保留のまま残る。'
+  },
+  SessionIsolation: {
+    says: '実行中のハンドラーと保留中の呼び出しは、すべてそのピアの現在のセッションに属します。',
+    harm: 'リロード前のページ宛てのリクエストが、リロード後のページで実行される（またはその逆）。セッションが変わったと通知したあとのことで、以後の abort も届きません。',
+    mutant:
+      '`MutantSharedChannel`: リロード後の子が、親がリロード前のページ宛てに送ったリクエストを実行する。'
+  },
+  SingleTransport: {
+    says: '親が、1 つの子に対して開いたトランスポートを同時に 2 つ持つことはありません。',
+    harm: '1 つのピアに生きたセッションが 2 つでき、メッセージが両者に分かれ、重複やリークが起こります。',
+    mutant:
+      '`MutantKeepOldLink`: 遅れて届いた `$/connect` が 2 つ目のポートを開く。'
+  },
+  HandshakeConverges: {
+    says: 'いずれは、両側が同じトランスポートで接続したままになるか、どちらかが閉じるか、子ページがなくなるかのいずれかに落ち着きます。',
+    harm: '両側とも `connected` なのに、メッセージが一切届かない状態がいつまでも続きます。',
+    mutant:
+      '`MutantNoHeal`: 2 ページ目が接続したあとで、親が 1 ページ目の遅れた `$/connect` を受理する。2 ページ目はそれを知る手段がない。'
+  },
+  CancelIsSafe: {
+    says: 'ハンドラーのシグナルが abort されるのは高々 1 回で、abort した呼び出しがあとから確定し直すことはありません。',
+    harm: 'abort リスナーが 2 回実行される（後始末やロールバックの二重実行）。キャンセルした呼び出しがあとで resolve されます。',
+    mutant:
+      '`MutantAbortTwice`: `$/cancel` のあと、dispose が同じハンドラーをもう一度 abort する。'
+  },
+  AnswerOnce: {
+    says: '呼び出された側が 1 つのリクエストに送るレスポンスは、高々 1 つです。',
+    harm: '1 つの id にレスポンスが 2 つ返る。JSON-RPC に違反し、iwpc 以外の実装のピアは 2 回処理するかもしれません。',
+    mutant:
+      '`MutantCancelReplies`: `$/cancel` に `-32001` を返したうえで、ハンドラーの結果も返す。'
+  },
+  RunOnce: {
+    says: '呼び出された側は、同じリクエストが 2 回届いても、ハンドラーを高々 1 回しか実行しません。',
+    harm: '重複して届いたリクエストが副作用（決済やデータの挿入など）を 2 回起こし、応答も 2 回返ります。',
+    mutant:
+      '`MutantNoRequestMemory`: 呼び出された側が、ハンドラーの実行中にしか重複した id を捨てない。'
+  },
+  SuspendIsQuiet: {
+    says: 'back/forward cache に入っているページはセッションを持ちません。保留中の呼び出しも、実行中のハンドラーも、トランスポートもありません。',
+    harm: '復元されたページが、相手側がすでに打ち切ったセッションを再開する。呼び出しは戻らず、ハンドラーは閉じたポートへ応答し、相手側はそれを知りません。',
+    mutant:
+      '`MutantFreezeKeepsSession`: `persisted` 付きの `pagehide` / `pageshow` で何もしない。'
+  },
+  PinnedToFirstPage: {
+    says: 'ピン留めされた親は、最初に受理した子ページにしか応じません。',
+    harm: 'sandbox 付きのフレームが自分で別の文書へ遷移すると（ウィジェット内のリンクなど）、その文書が親のデータとプロシージャごとセッションを引き継ぎます。',
+    mutant:
+      '`MutantNoPin`: ピン留めされた親が、どの子ページからの `$/connect` も受理する。'
+  }
+};
+
+export const CONFIGS_JA: Record<string, string> = {
+  'Iwpc.cfg':
+    'ハンドシェイクの競合（リロード、再送、古い $/connect や重複した $/connect、回復）。親からの呼び出し 1 回。',
+  'IwpcChildCalls.cfg':
+    'Iwpc.cfg と同じ条件で、親からの呼び出しの代わりに、子ページごとに呼び出し 1 回。',
+  'IwpcCalls.cfg':
+    '双方向の同時呼び出し。$/connect の試行は 1 ページにつき 1 回、送信も 1 回。',
+  'IwpcHeartbeat.cfg':
+    'ハートビートあり（切れたリンクや消えた相手に気づく）。親からの呼び出し 1 回。',
+  'IwpcHeartbeatChild.cfg': 'ハートビートあり。子ページごとに呼び出し 1 回。',
+  'IwpcFaults.cfg':
+    'セッションのメッセージが 1 通、消失または重複する。親からの呼び出し 1 回。',
+  'IwpcFaultsChild.cfg':
+    'セッションのメッセージが 1 通、消失または重複する。子ページごとに呼び出し 1 回。',
+  'IwpcParentReload.cfg':
+    '親ページがリロードされ、新しいページが同じ子ウィンドウに接続し直す。親からの呼び出し 1 回。',
+  'IwpcParentReloadHeartbeat.cfg':
+    'ハートビートありでの親のリロード。セッションを失った子が、新しい親ページに再接続する。',
+  'IwpcBfcache.cfg':
+    'back/forward cache。どちらかのページが凍結され、復元される（合計 2 回）。親からの呼び出し 1 回。',
+  'IwpcBfcacheChild.cfg':
+    'back/forward cache。どちらかのページが凍結され、復元される（合計 2 回）。子からの呼び出し 1 回。',
+  'IwpcPinned.cfg':
+    'ピン留めされた親（sandbox 付き iframe）。子がリロードや凍結をしても、最初のページにしか応じない。',
+  'deep/IwpcDeepBfcache.cfg': '凍結 2 回と、双方向の呼び出し。',
+  'deep/IwpcDeepCalls.cfg':
+    '両側で同時に 2 つずつの呼び出し、障害 1 回、子ページは 1 つ。',
+  'deep/IwpcDeepEpochs.cfg':
+    '子ページの読み込み 3 回、試行 2 回、親からの呼び出し 1 回。',
+  'deep/IwpcDeepParentReload.cfg':
+    '親のリロードに、双方向の呼び出しと、1 試行あたり 2 回の送信を組み合わせる。',
+  'deep/IwpcDeepParentReloadFaults.cfg':
+    '親のリロードに、セッションのメッセージ 1 通の消失または重複を組み合わせる（最後の $/bye が失われた場合は、仕様のルール R7 で回復する）。'
+};

@@ -1,22 +1,18 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 
+import { LANGS, localize, ROUTES as SITE_ROUTES } from '../src/site';
 import { connected, expect, openPopup, test, TRANSPORTS } from './fixtures';
 
 /**
- * Accessibility (axe, WCAG 2.x A/AA + best practices) of every route, and no
- * horizontal page scroll at phone width. The demo is the library's public face.
+ * Accessibility (axe, WCAG 2.x A/AA + best practices) of every route in both
+ * languages, and no horizontal page scroll at phone width. The site is the
+ * library's public face.
  */
 
-const ROUTES = [
-  '/',
-  ...['counter', 'dialog', 'fanout'].flatMap((demo) =>
-    ['postmessage', 'broadcast'].flatMap((t) => [
-      `/${demo}/${t}/`,
-      `/${demo}/${t}/child/`
-    ])
-  )
-];
+const ROUTES = SITE_ROUTES.flatMap((route) =>
+  LANGS.map((lang) => localize(route.path, lang))
+);
 
 for (const route of ROUTES) {
   test(`${route}: no axe violations`, async ({ page }) => {

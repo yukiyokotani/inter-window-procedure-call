@@ -1,0 +1,54 @@
+`@silurus/iwpc` is an RPC library for browser windows: popups, tabs, iframes and `noopener` windows. You declare the procedures in a contract, both windows import it, and calls are typed and validated from it. Messages are JSON-RPC 2.0.
+
+## What it adds to postMessage {#why}
+
+`window.postMessage` delivers one message. For call and return you have to build the rest:
+
+- Nothing ties a response to its request.
+- A payload is `unknown` until you narrow it, and nothing checks it.
+- When the other window reloads or closes, the promises waiting on it stay pending.
+- A `noopener` window has no `window.opener` to post to.
+
+The library covers these four points: request and response are correlated, the receiving side validates every payload, a call always ends (response, timeout, abort, or the session ending), and `noopener` windows connect over a `BroadcastChannel`. How the connection behaves under reloads and races is specified in a TLA+ model and checked; see [Verification](doc:verification).
+
+## Install {#install}
+
+```sh
+pnpm add @silurus/iwpc
+```
+
+The package has no runtime dependencies. You bring a schema library: the examples use `valibot`, and `zod`, `arktype` or anything else that implements [Standard Schema](https://standardschema.dev) works the same way. React is needed only for the `@silurus/iwpc/react` entry point.
+
+| Entry point             | Contents                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No React.    |
+| `@silurus/iwpc/react`   | Hooks: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. React 18 and 19. |
+| `@silurus/iwpc/testing` | `createMemoryTransportPair`, an in-memory pipe for tests.                                   |
+
+## A first call {#example}
+
+A contract describes what one window offers. Both windows import the same file.
+
+<!-- example: contract.ts -->
+
+The parent opens the child and calls it:
+
+<!-- example: parent.ts -->
+
+The child serves its side and connects to the window that opened it:
+
+<!-- example: child.ts -->
+
+## The API in three parts {#api}
+
+- `defineContract` declares procedures. A procedure with a `result` is a request: `peer.call.name(params)` returns a promise. A procedure without one is a notification: `peer.notify.name(params)` returns nothing and gets no answer.
+- `implement(contract, handlers)` is the serving side. The handlers are type-checked against the contract and receive params that have already been validated.
+- `createIwpc(window, { serve })` is the entry point, one per window. On the parent side `open`, `attach` and `connect` each resolve with a `Peer`; on the child side `parent` does. A `Peer` is the typed handle on one connection.
+
+Handlers are passed when the instance is created, so a peer can call as soon as it connects. There is no separate registration step that could run too late.
+
+## Next {#next}
+
+- [Contracts and validation](doc:contracts): which side validates what.
+- [Connection modes](doc:connection-modes): popups, `noopener`, iframes, custom transports.
+- [Reload and reconnect](doc:reconnect): what happens when a window goes away.
