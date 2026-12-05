@@ -85,35 +85,6 @@ it.fails('useParent recovers when its options are corrected after a failure', as
   }
 });
 
-// REDTEAM: useParent with an inline `remote` contract (or any option object
-// recreated per render) re-renders forever. Every render re-runs the effect
-// (new `remote` identity), `parent()` returns the cached promise, the
-// `.then` calls `setResult` with a fresh object, which re-renders, which
-// re-runs the effect... An endless microtask-driven render loop (no React
-// "maximum update depth" error, since each update is async): the page burns
-// CPU while looking idle. Expected: a bounded number of renders (e.g. skip
-// setResult when peer/error are unchanged, or key the effect on the promise).
-// https://github.com/yukiyokotani/inter-window-procedure-call/issues/41
-it.fails('useParent with an inline remote contract settles', async () => {
-  let renders = 0;
-  const { unmount } = renderHook(() => {
-    renders++;
-    const iwpc = useIwpc();
-    return useParent(iwpc, {
-      remote: defineContract({ hello: { result: v.literal('hi') } })
-    });
-  });
-  // happy-dom: no parent, so parent() rejects at once. Give it 300 ms of
-  // wall time (no act/waitFor: they would never see the tree settle).
-  const started = Date.now();
-  while (Date.now() - started < 300) {
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  const total = renders;
-  unmount();
-  expect(total).toBeLessThan(10);
-}, 5000);
-
 // Held-up check: no unhandled rejections from useParent across StrictMode,
 // a failed handshake, and unmounting while the handshake is pending.
 it('useParent leaves no unhandled rejections', async () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ContractDefinition } from '../contract';
 import type { Iwpc, ParentOptions } from '../iwpc';
@@ -25,10 +25,14 @@ export interface ParentConnection<R extends ContractDefinition> {
  * has connected and stays the same object across reloads of either window;
  * `state` follows its connection state.
  *
- * `iwpc.parent()` is memoized, so this is safe under StrictMode and
- * re-renders. The connection ends when `iwpc` is disposed (when the
- * component that called `useIwpc` unmounts), not when this component does.
- * Only the first set of options takes effect for a given `iwpc`.
+ * `iwpc.parent()` is memoized per `iwpc`, so only the options of the first
+ * call take effect, and `options` is read once, when `iwpc` becomes
+ * available: write the object (and an inline `defineContract(...)`) in the
+ * component body without memoising. A later change to `options` neither
+ * reconnects nor re-renders. Safe under StrictMode.
+ *
+ * The connection ends when `iwpc` is disposed (when the component that
+ * called `useIwpc` unmounts), not when this component does.
  */
 export function useParent<R extends ContractDefinition>(
   iwpc: Iwpc | null,
@@ -39,14 +43,16 @@ export function useParent<R extends ContractDefinition>(
     readonly peer: Peer<R> | null;
     readonly error: unknown;
   } | null>(null);
-  const { remote, origin, channel, timeout, handshakeTimeout, heartbeat } =
-    options;
-  const heartbeatInterval = heartbeat?.interval;
-  const heartbeatTimeout = heartbeat?.timeout;
+  const latestOptions = useRef(options);
+  useEffect(() => {
+    latestOptions.current = options;
+  });
 
   useEffect(() => {
     if (iwpc === null) return;
     let active = true;
+    const { remote, origin, channel, timeout, handshakeTimeout, heartbeat } =
+      latestOptions.current;
     iwpc
       .parent({
         remote,
@@ -55,9 +61,9 @@ export function useParent<R extends ContractDefinition>(
         timeout,
         handshakeTimeout,
         heartbeat:
-          heartbeatInterval === undefined || heartbeatTimeout === undefined
+          heartbeat === undefined
             ? undefined
-            : { interval: heartbeatInterval, timeout: heartbeatTimeout }
+            : { interval: heartbeat.interval, timeout: heartbeat.timeout }
       })
       .then(
         (peer) => {
@@ -70,25 +76,13 @@ export function useParent<R extends ContractDefinition>(
     return () => {
       active = false;
     };
-  }, [
-    iwpc,
-    remote,
-    origin,
-    channel,
-    timeout,
-    handshakeTimeout,
-    heartbeatInterval,
-    heartbeatTimeout
-  ]);
+  }, [iwpc]);
 
   // A result belongs to the `iwpc` that produced it.
   const current = result !== null && result.iwpc === iwpc ? result : null;
   const peer = current?.peer ?? null;
   const error = current?.error ?? null;
   const state = usePeerState(peer);
-  return {
-    peer,
-    state: state ?? (error === null ? 'connecting' : 'closed'),
-    error
-  };
+  const status = state ?? (error === null ? 'connecting' : 'closed');
+  return useMemo(() => ({ peer, state: status, error }), [peer, status, error]);
 }
