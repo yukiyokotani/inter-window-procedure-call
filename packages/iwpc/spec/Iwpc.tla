@@ -56,7 +56,8 @@ CONSTANTS
     MutantCancelReplies,    \* $/cancel is answered at once and again when the handler settles
     MutantNoRequestMemory,  \* the callee drops a repeated request id only while its handler runs
     MutantFreezeKeepsSession, \* pagehide/pageshow with persisted do nothing (the session is kept)
-    MutantNoPin             \* a pinned parent accepts $/connect from any child page
+    MutantNoPin,            \* a pinned parent accepts $/connect from any child page
+    MutantSharedIdSpace     \* $/connect ids and call ids are drawn from one space
 
 ASSUME
     /\ MaxEpoch \in Nat \ {0}
@@ -107,12 +108,12 @@ VARIABLES
     seen,       \* [Roles -> SUBSET id]  request ids started in the current session (R12)
     attempt,    \* child: current $/connect attempt of this page
     sends,      \* child: times the current attempt has been posted
-    accepted,   \* parent: the <<epoch, attempt>> of the $/connect it last accepted
+    accepted,   \* parent: the ConnectId of the $/connect it last accepted
     pinned,     \* parent (PinChild): epoch of the child page it serves; 0 = none yet
     \* --- network ---
     open,       \* links whose two ends are both still open
     nextLink,   \* id of the next link the parent creates
-    hs,         \* [Epochs -> Seq(<<epoch, attempt>>)]  $/connect in flight, per sending page
+    hs,         \* [Epochs -> Seq(ConnectId)]  $/connect in flight, per sending page
     hsBack,     \* Seq([cid, link])  $/connect results in flight to the live child page
     held,       \* links whose port the live child page has taken (from a result)
     chan,       \* [Links -> [Roles -> Seq(message)]]  chan[g][r]: in flight to r on link g
@@ -167,6 +168,10 @@ AbortAll(r) ==
 IdOf(r, n) ==
     IF r = "parent" THEN <<0, pepoch, n>>
     ELSE <<IF MutantNoEpochInIds THEN 0 ELSE epoch, n>>
+
+\* The id of a child page's $/connect attempt (rule R3).  It is never the id
+\* of a call (rule R16): call ids are pairs, attempt ids are triples.
+ConnectId(e, a) == IF MutantSharedIdSpace THEN <<e, a>> ELSE <<e, a, 0>>
 
 Loud(r) == [loud EXCEPT ![r] = @ \/ st[r] = "closed"]
 
@@ -538,7 +543,7 @@ ConnectRetry ==
     /\ Runs("child")
     /\ st["child"] \in {"connecting", "reconnecting"}
     /\ sends < MaxSends
-    /\ hs' = [hs EXCEPT ![epoch] = Append(@, <<epoch, attempt>>)]
+    /\ hs' = [hs EXCEPT ![epoch] = Append(@, ConnectId(epoch, attempt))]
     /\ sends' = sends + 1
     /\ UNCHANGED <<envVars, st, link, calls, issued, handlers, seen, attempt,
                    accepted, pinned, open, nextLink, hsBack, held, chan, nextUid,
@@ -611,7 +616,7 @@ RecvConnectDuplicate(e) ==
                    sends, accepted, pinned, open, nextLink, hsBack, held, chan,
                    nextUid, aborts, answers, runs, loud>>
 
-ResultIsMine(res) == res.cid = <<epoch, attempt>>
+ResultIsMine(res) == res.cid = ConnectId(epoch, attempt)
 ResultAccepts(res) == st["child"] \in {"connecting", "reconnecting"} /\ ResultIsMine(res)
 \* Any result while connected: a parent accepted a $/connect after the one this
 \* session came from (another page of the child, or the same attempt again
@@ -932,5 +937,14 @@ SuspendIsQuiet ==
 \* A pinned parent only ever serves the first child page it accepted.
 PinnedToFirstPage ==
     PinChild => (accepted = NoId \/ accepted[1] = firstPage)
+
+\* One transport can carry both the handshake and the session (iwpc.connect):
+\* the child then routes a response by its id alone, so no call of the
+\* current child page may carry the id of one of that page's $/connect
+\* attempts (rule R16).
+ChildConnectIds == {ConnectId(epoch, a) : a \in 1..MaxAttempts}
+IdSpaces ==
+    \A k \in Slots("child") :
+        calls["child"][k].st # "idle" => calls["child"][k].id \notin ChildConnectIds
 
 =============================================================================

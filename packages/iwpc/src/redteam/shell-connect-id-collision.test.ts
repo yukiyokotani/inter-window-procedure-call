@@ -7,7 +7,9 @@ import { createMemoryTransportPair } from '../transport';
 
 /**
  * Over `iwpc.connect()` the handshake and the session share one transport.
- * The child's `$/connect` id is `<epoch>:1` (step.ts `connectId`) and its
+ * Fixed (#38, R16): `$/connect` ids are now `<epoch>:c<attempt>`, and the
+ * model's IdSpaces invariant keeps them apart from request ids. Before, the
+ * child's `$/connect` id was `<epoch>:1` (step.ts `connectId`) and its
  * session request ids are `<epoch>:<nextSeq>` starting at 0 (step.ts
  * `wireId`). So the child's second session request also has id `<epoch>:1`,
  * and `transportHandshake` (connect/transport.ts `isHandshake`, child branch:
@@ -60,7 +62,8 @@ describe('connect(): child request ids collide with its $/connect id', () => {
   // is taken for a `$/connect` result (child reports `invalidConnectResult`),
   // the call stays pending and rejects with IwpcTimeoutError after its timeout.
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/38
-  it.fails('the child can make a second call to the parent', async () => {
+  // Fixed (#38).
+  it('the child can make a second call to the parent', async () => {
     const s = await connected();
     const first = s.child.call.add({ a: 1 }).catch((e: Error) => e.name);
     await vi.advanceTimersByTimeAsync(0);
@@ -84,7 +87,8 @@ describe('connect(): child request ids collide with its $/connect id', () => {
   // child cannot reconnect (`maxAttempts: 1`) and both ends close
   // (child `attemptsExhausted`, parent `transportClosed`) within ~400 ms.
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/38
-  it.fails('a child-side heartbeat keeps a healthy connect() session alive', async () => {
+  // Fixed (#38).
+  it('a child-side heartbeat keeps a healthy connect() session alive', async () => {
     const s = await connected({ interval: 100, timeout: 300 });
     await vi.advanceTimersByTimeAsync(1_000);
     try {

@@ -2,7 +2,6 @@ import * as v from 'valibot';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { defineContract, implement } from './contract';
-import type { ContractDefinition, Implementation } from './contract';
 import {
   IwpcAbortError,
   IwpcConnectionLostError,
@@ -84,8 +83,8 @@ function setup(
     shout: ({ text }) => void childLog.push(text)
   });
   const pair = windowPair({
-    parentServe: parentServe as unknown as Implementation<ContractDefinition>,
-    childServe: childServe as unknown as Implementation<ContractDefinition>,
+    parentServe: parentServe,
+    childServe: childServe,
     parentRemote: parentApi,
     childRemote: childApi,
     ...extra
@@ -555,12 +554,12 @@ describe('connect() over a custom transport', () => {
       serve: implement(parentApi, {
         add: ({ a, b }) => a + b,
         log: () => {}
-      }) as unknown as Implementation<ContractDefinition>
+      })
     });
     const childIwpc = createIwpc(window, {
       serve: implement(defineContract({ echo: childApi.echo }), {
         echo: ({ text }) => text
-      }) as unknown as Implementation<ContractDefinition>
+      })
     });
     const parentSide = parentIwpc.connect(a, {
       remote: childApi,

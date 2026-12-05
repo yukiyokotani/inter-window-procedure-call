@@ -27,6 +27,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createBus } from './bus';
+import { defineContract } from './contract';
 import type { StandardSchemaV1 } from './contract';
 import type { IwpcProtocolError } from './errors';
 
@@ -74,7 +75,10 @@ class FakeChannel {
 }
 
 /** A Standard Schema whose validation finishes when the search says so. */
-const tagged: StandardSchemaV1<unknown, { tag: string; n: number }> = {
+const tagged: StandardSchemaV1<
+  { tag?: unknown; n?: unknown },
+  { tag: string; n: number }
+> = {
   '~standard': {
     version: 1,
     vendor: 'test',
@@ -92,7 +96,7 @@ const tagged: StandardSchemaV1<unknown, { tag: string; n: number }> = {
     }
   }
 };
-const contract = { ping: { params: tagged } };
+const contract = defineContract({ ping: { params: tagged } });
 
 type Log = { bus: string; tag: string; n: number }[];
 
