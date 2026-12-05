@@ -42,7 +42,8 @@ Not covered: payload validation, the wire parser, `contract/`, `bus.ts`,
 packages/iwpc/spec/check.sh --all
 ```
 
-Needs Java 11+. The script fetches a pinned `tla2tools.jar` into
+Needs Java 11+, found via `$JAVA_HOME`, a working `java` on `PATH`, or
+`brew --prefix openjdk` (keg-only Homebrew install works as is). The script fetches a pinned `tla2tools.jar` into
 `packages/iwpc/spec/.cache/` (gitignored), verifies its checksum, runs TLC on
 every `*.cfg` (each must print `PASS`) and every `mutants/*.cfg` (each must
 print `CAUGHT`), and exits non-zero otherwise. Full TLC output for each run is
@@ -100,13 +101,14 @@ fixed.
 
 ## Sync record
 
-- Model last changed at commit `a6597f4` (branch `claude/v1-formal-8237b8`).
-- TLC confirmation: **none yet**. The model was written without Java. A Python
-  mirror predicted these distinct-state counts; the first TLC run should
-  reproduce them exactly, and a mismatch means the model and the mirror
-  differ: Iwpc 134,844; IwpcChildCalls 271,533; IwpcCalls 327,526;
-  IwpcHeartbeat 31,563; IwpcHeartbeatChild 39,993; IwpcFaults 300,452;
-  IwpcFaultsChild 31,095.
+- Model confirmed with TLC at the commit that adds this line on branch
+  `claude/v1-formal-8237b8` (find it with
+  `git log -1 --format=%h -- .claude/skills/verify-iwpc-protocol/SKILL.md`):
+  every config passes, every mutant is caught. Distinct states: Iwpc 134,844;
+  IwpcChildCalls 271,533; IwpcCalls 327,526; IwpcHeartbeat 31,563;
+  IwpcHeartbeatChild 39,993; IwpcFaults 300,452; IwpcFaultsChild 31,095.
+  A changed count after an edit is expected; an unchanged model with a
+  changed count is not.
 - Code confirmation: **none**. `packages/iwpc/src/core/` does not exist yet.
 
 Move this record forward only after you have run `check.sh --all` with every

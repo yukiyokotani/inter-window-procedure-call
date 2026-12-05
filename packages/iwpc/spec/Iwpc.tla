@@ -284,11 +284,11 @@ RecvRequest(r, g) ==
 
 \* handlerSettled: the handler returned or threw.  Exactly one response is
 \* sent per request, also when it was cancelled (rule R6).
-HandlerSettles(r, h) ==
-    /\ h \in handlers[r]
-    /\ handlers' = [handlers EXCEPT ![r] = @ \ {h}]
-    /\ chan' = Post(chan, link[r], Other(r), Msg("res", h.id, h.uid, link[r]))
-    /\ answers' = [answers EXCEPT ![h.uid] = @ + 1]
+HandlerSettles(r) ==
+    /\ \E h \in handlers[r] :
+        /\ handlers' = [handlers EXCEPT ![r] = @ \ {h}]
+        /\ chan' = Post(chan, link[r], Other(r), Msg("res", h.id, h.uid, link[r]))
+        /\ answers' = [answers EXCEPT ![h.uid] = @ + 1]
     /\ loud' = Loud(r)
     /\ UNCHANGED <<epoch, pageAlive, st, link, calls, issued, attempt, sends,
                    accepted, open, nextLink, hs, hsBack, nextUid, aborts, faults>>
@@ -583,7 +583,7 @@ Next ==
         \/ Call(r)
         \/ CallWhileDisconnected(r)
         \/ \E k \in Slots(r) : CallTimeout(r, k) \/ CallAbort(r, k)
-        \/ \E h \in handlers[r] : HandlerSettles(r, h)
+        \/ HandlerSettles(r)
         \/ Deliver(r)
         \/ Dispose(r)
         \/ TransportClosed(r)

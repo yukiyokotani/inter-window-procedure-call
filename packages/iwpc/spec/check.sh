@@ -19,8 +19,25 @@ here="$(cd "$(dirname "$0")" && pwd)"
 cache="${here}/.cache"
 jar="${cache}/tla2tools-${TLA_VERSION}.jar"
 
-if ! java -version >/dev/null 2>&1; then
-  echo "check.sh: java is not installed or not working; install a JDK 11 or newer and rerun." >&2
+# Find a Java that runs: $JAVA_HOME, then PATH (macOS ships a stub `java`
+# that exits non-zero), then Homebrew's keg-only openjdk.
+find_java() {
+  local candidates=()
+  [[ -n "${JAVA_HOME:-}" ]] && candidates+=("${JAVA_HOME}/bin/java")
+  command -v java >/dev/null 2>&1 && candidates+=("$(command -v java)")
+  if command -v brew >/dev/null 2>&1; then
+    local prefix
+    prefix="$(brew --prefix openjdk 2>/dev/null || true)"
+    [[ -n "$prefix" ]] && candidates+=("${prefix}/bin/java")
+  fi
+  local c
+  for c in "${candidates[@]+"${candidates[@]}"}"; do
+    if [[ -x "$c" ]] && "$c" -version >/dev/null 2>&1; then echo "$c"; return 0; fi
+  done
+  return 1
+}
+if ! JAVA="$(find_java)"; then
+  echo "check.sh: no working java found (tried \$JAVA_HOME, PATH, brew openjdk); install a JDK 11 or newer and rerun." >&2
   exit 2
 fi
 
@@ -53,7 +70,7 @@ run_tlc() {
   local start end
   start=$(date +%s)
   set +e
-  (cd "$here" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
+  (cd "$here" && "$JAVA" -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
       -workers auto -deadlock -cleanup \
       -metadir "${cache}/states/${name}" \
       -config "$cfg" Iwpc.tla) >"$out" 2>&1
@@ -65,7 +82,7 @@ run_tlc() {
 }
 
 summary() {
-  grep -E "distinct states found|depth of the complete state graph search" "$1" \
+  grep -E "distinct states found|depth of the complete state graph search" "$1" | grep -v "^Progress" \
     | sed -e 's/^/    /' || true
 }
 

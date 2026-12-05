@@ -13,15 +13,15 @@ disagree, the model is right until someone shows otherwise.
 ./check.sh IwpcCalls.cfg mutants/SettleOnce.cfg   # just these
 ```
 
-`check.sh` needs Java 11 or newer. It downloads `tla2tools.jar` v1.7.4 once
+`check.sh` needs Java 11 or newer and looks for it in `$JAVA_HOME`, then on
+`PATH` (skipping macOS's stub), then Homebrew's keg-only `openjdk`. It downloads `tla2tools.jar` v1.7.4 once
 into `.cache/` (gitignored), checks its SHA-256, and keeps each run's full TLC
 output in `.cache/out/`. Read results with pstack's `/statechart`.
 
-**Status:** not yet run under TLC (Java was not installed when it was
-written). A throwaway Python mirror of the same transitions explored every
-config with no violation and caught every mutant; the state counts below come
-from it. The first TLC run should report the same distinct-state counts; a
-different count means the mirror and this module differ, so find out why.
+**Status:** checked with TLC 1.7.4 on OpenJDK 27: every config passes and
+every mutant is caught (`check.sh --all` takes about 80 seconds on an M-series
+Mac with all cores). TLC's distinct-state counts match, state for state, an
+independent Python mirror written before Java was available.
 
 ## What is modelled
 
@@ -78,15 +78,15 @@ while the action it fires is enabled.
 
 ## Bounds
 
-| config | MaxEpoch | MaxAttempts | MaxSends | ParentCalls | ChildCalls | MaxFaults | Heartbeat | states (mirror) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `Iwpc.cfg` | 2 | 2 | 2 | 1 | 0 | 0 | off | 134,844 |
-| `IwpcChildCalls.cfg` | 2 | 2 | 2 | 0 | 1 | 0 | off | 271,533 |
-| `IwpcCalls.cfg` | 2 | 1 | 1 | 1 | 1 | 0 | off | 327,526 |
-| `IwpcHeartbeat.cfg` | 2 | 2 | 1 | 1 | 0 | 0 | on | 31,563 |
-| `IwpcHeartbeatChild.cfg` | 2 | 2 | 1 | 0 | 1 | 0 | on | 39,993 |
-| `IwpcFaults.cfg` | 2 | 2 | 2 | 1 | 0 | 1 | off | 300,452 |
-| `IwpcFaultsChild.cfg` | 2 | 2 | 1 | 0 | 1 | 1 | off | 31,095 |
+| config | MaxEpoch | MaxAttempts | MaxSends | ParentCalls | ChildCalls | MaxFaults | Heartbeat | distinct states | depth | TLC time |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `Iwpc.cfg` | 2 | 2 | 2 | 1 | 0 | 0 | off | 134,844 | 29 | 7 s |
+| `IwpcChildCalls.cfg` | 2 | 2 | 2 | 0 | 1 | 0 | off | 271,533 | 33 | 14 s |
+| `IwpcCalls.cfg` | 2 | 1 | 1 | 1 | 1 | 0 | off | 327,526 | 28 | 17 s |
+| `IwpcHeartbeat.cfg` | 2 | 2 | 1 | 1 | 0 | 0 | on | 31,563 | 27 | 1 s |
+| `IwpcHeartbeatChild.cfg` | 2 | 2 | 1 | 0 | 1 | 0 | on | 39,993 | 32 | 2 s |
+| `IwpcFaults.cfg` | 2 | 2 | 2 | 1 | 0 | 1 | off | 300,452 | 30 | 16 s |
+| `IwpcFaultsChild.cfg` | 2 | 2 | 1 | 0 | 1 | 1 | off | 31,095 | 27 | 1 s |
 
 `ParentCalls` counts the parent's calls over the whole run, `ChildCalls` the
 calls of each child page. Calls in both directions with the full handshake
@@ -187,7 +187,7 @@ reports their consequences as the events above them.
 | `RecvResponse(r, g)` | `message` response | settle the pending call with that id, else ignore |
 | `RecvRequest(r, g)` | `message` request | start handler |
 | `RecvCancel(r, g)` | `message` `$/cancel` | abort that handler's signal once, else no-op |
-| `HandlerSettles(r, h)` | `handlerSettled` | send the one response (R6) |
+| `HandlerSettles(r)` | `handlerSettled` | send the one response (R6) |
 | `RecvBye(r, g)` | `message` `$/bye` | end session; parent `reconnecting`, child `closed` (R9) |
 | `RecvStale(r, g)` | `message` from a non-current transport or while not connected | drop (R2) |
 | `Dispose(r)` | `dispose` | send `$/bye`, reject all `IwpcDisposedError`, abort handlers, close |
