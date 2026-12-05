@@ -58,39 +58,64 @@ const childCallsParent = (child: Page) =>
     );
   });
 
+const parentOutcome = (child: Page) =>
+  child.evaluate(() =>
+    (window as unknown as ChildWindow).t.parent.then(
+      () => 'connected',
+      (error: unknown) => (error instanceof Error ? error.name : String(error))
+    )
+  );
+
 test.describe('noopener mode', () => {
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/39
-  test.fail(
-    'a duplicated child tab does not break the connection of the original child',
-    async ({ page }) => {
-      await parentPage(page);
-      const original = await openChild(page, true);
-      const originalLoad = await childLoad(page);
+  // Fixed (#39): one live page per `noopener` connection. The duplicate's
+  // `parent()` is refused (a Web Lock named after the connection), so it
+  // never sends `$/connect` and the original keeps its session. Before,
+  // each child took the other's `$/connect` result on the shared handshake
+  // channel for "the parent moved" (R7) and reconnected, forever.
+  test('a duplicated child tab does not break the connection of the original child', async ({
+    page
+  }) => {
+    await parentPage(page);
+    const original = await openChild(page, true);
+    const originalLoad = await childLoad(page);
 
-      // "Duplicate tab", or pasting the child's URL into a new tab: same
-      // origin, same URL, so the same `__iwpc` connection id.
-      const duplicate = await page.context().newPage();
-      await duplicate.goto(original.url());
-      await expect(
-        duplicate.locator('body[data-state="connected"]')
-      ).toBeAttached();
+    // "Duplicate tab", or pasting the child's URL into a new tab: same
+    // origin, same URL, so the same `__iwpc` connection id.
+    const duplicate = await page.context().newPage();
+    await duplicate.goto(original.url());
+    expect(await parentOutcome(duplicate)).toBe('IwpcHandshakeError');
 
-      // Observed instead: each child, seeing the other's `$/connect` result
-      // on the shared handshake channel, takes it as "the parent moved"
-      // (R7) and reconnects, which ends the other's session: the two tabs
-      // take the session from each other for as long as both are open, and
-      // calls in both directions fail with IwpcConnectionLostError.
-      for (let round = 0; round < 8; round += 1) {
-        // The parent still talks to the window it opened ...
-        expect(await childLoad(page).catch((e: Error) => e.message)).toBe(
-          originalLoad
-        );
-        // ... and that window can still call the parent.
-        expect(await childCallsParent(original)).toBe('ok:3');
-        await page.waitForTimeout(250);
-      }
+    for (let round = 0; round < 8; round += 1) {
+      // The parent still talks to the window it opened ...
+      expect(await childLoad(page).catch((e: Error) => e.message)).toBe(
+        originalLoad
+      );
+      // ... and that window can still call the parent.
+      expect(await childCallsParent(original)).toBe('ok:3');
+      await page.waitForTimeout(250);
     }
-  );
+  });
+
+  test('once the original child tab is closed, a reloaded duplicate connects', async ({
+    page
+  }) => {
+    await parentPage(page);
+    const original = await openChild(page, true);
+    const duplicate = await page.context().newPage();
+    await duplicate.goto(original.url());
+    expect(await parentOutcome(duplicate)).toBe('IwpcHandshakeError');
+
+    await original.close();
+    await duplicate.reload();
+    expect(await parentOutcome(duplicate)).toBe('connected');
+    expect(await childCallsParent(duplicate)).toBe('ok:3');
+    expect(await childLoad(page)).toBe(
+      await duplicate.evaluate(
+        () => (window as unknown as ChildWindow).t.loadId
+      )
+    );
+  });
 });
 
 test.describe('window mode: hostile or navigating windows', () => {

@@ -90,6 +90,12 @@ while the action it fires is enabled.
 
 ## Assumptions
 
+- One live child page per connection. Window mode makes it so (the parent
+  talks to one window); in `noopener` mode, where a duplicated tab shares the
+  connection id, the shell enforces it with a Web Lock (#39). Two live pages
+  on one connection would each take the other's `$/connect` result for "the
+  parent moved" (R7) and heal the other away, forever: modelling that needs a
+  second child role, and the rule is to forbid it rather than survive it.
 - A message posted on a session transport reaches the child only once the
   child has taken that transport from a `$/connect` result; until then it
   waits (a `MessagePort` queues until started; the child's broadcast session
