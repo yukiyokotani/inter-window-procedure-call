@@ -240,6 +240,37 @@ Errors all extend `IwpcError`: `IwpcTimeoutError`, `IwpcAbortError`,
 Aborting a call sends `$/cancel`, so the remote handler's `ctx.signal` fires —
 unlike 0.x, where abort only abandoned the local promise.
 
+## Rules settled while building wire / contract / transport
+
+- Only an invalid **request** (a parse failure that has a `method`) is answered
+  with `-32600`. An invalid response-shaped message is never answered —
+  otherwise two peers could reply to each other's errors forever. It goes to
+  `onProtocolError`.
+- A failure with `id: null` settles no call; it goes to `onProtocolError`.
+- `-32700` is a constant only: messages are structured-clone values and are
+  never parsed from text.
+- `$/ping`'s result must be exactly `null`; `core` checks it.
+- Handlers always have the signature `(params, ctx)`; a procedure without
+  `params` receives `undefined`.
+- Handler lookup uses own properties only (`Object.hasOwn`), never `in`.
+- A handler's return value is not validated before sending; the caller's
+  result validation is the guard.
+- Validation issues sent to the other window are plain `{ message, path? }`
+  data and may include the schema's own message text.
+- `Transport.send` throws `IwpcTransportError` for a non-cloneable payload on
+  every transport and the transport stays open; the peer layer turns that into
+  a rejected call.
+- An `onClose` listener added after close fires once, asynchronously.
+- A `BroadcastChannel` transport never learns that its peer closed. Liveness
+  for `noopener` windows comes only from `$/bye`, heartbeat and call timeouts.
+
+## Tooling
+
+pnpm workspaces only (no Turborepo, no shared config packages): one root
+ESLint flat config, one root `tsconfig.base.json`, tsdown for the library
+build, vitest for tests, and `publint` + `@arethetypeswrong/cli` on the packed
+library in CI.
+
 ## Non-goals for v1
 
 - JSON-RPC batches.
