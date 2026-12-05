@@ -2,9 +2,9 @@
 
 import { useState, useSyncExternalStore } from 'react';
 
+import type { ContractDefinition } from '../contract';
 import { createIwpc } from '../iwpc';
 import type { Iwpc, IwpcOptions } from '../iwpc';
-import type { ContractDefinition } from '../contract';
 import { createLifecycleStore, getNull } from './lifecycle';
 
 export interface UseIwpcOptions<

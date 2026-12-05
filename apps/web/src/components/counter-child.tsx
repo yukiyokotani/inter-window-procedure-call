@@ -3,7 +3,6 @@ import { useIwpc, useParent } from '@silurus/iwpc/react';
 import { Plus, Power, X } from 'lucide-react';
 
 import { CodeBlock } from '@/components/code-block';
-import type { Highlighted } from '@/lib/highlight';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -13,6 +12,7 @@ import {
   CardTitle
 } from '@/components/ui/card';
 import { WindowFrame, type Session } from '@/components/window-frame';
+import type { Highlighted } from '@/lib/highlight';
 import { useCounter } from '@/lib/use-counter';
 import { childApi, parentApi } from '@/snippets/counter/contract';
 

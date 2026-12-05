@@ -5,6 +5,7 @@
  * `model/conformance.test.ts`.
  */
 import { describe, expect, test } from 'vitest';
+
 import {
   ErrorCode,
   failure,

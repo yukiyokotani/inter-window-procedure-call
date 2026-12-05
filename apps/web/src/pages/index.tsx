@@ -1,4 +1,3 @@
-import { mount } from '@/mount';
 import { ArrowRight, Megaphone, MessagesSquare, Repeat } from 'lucide-react';
 
 import { CodeBlock } from '@/components/code-block';
@@ -11,6 +10,7 @@ import {
   CardHeader,
   CardTitle
 } from '@/components/ui/card';
+import { mount } from '@/mount';
 import QUICK_START from '@/snippets/quick-start.ts?highlight&lang=ts';
 
 type Demo = {

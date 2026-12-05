@@ -4,12 +4,12 @@ import { renderToString } from 'react-dom/server';
 import * as v from 'valibot';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { useBus, useBusListener, useIwpc, useParent, usePeerState } from '.';
 import { defineContract, implement } from '../contract';
 import { createIwpc } from '../iwpc';
 import type { Iwpc } from '../iwpc';
 import type { Peer, PeerStatus, StateListener } from '../peer';
 import { createMemoryTransportPair } from '../transport';
-import { useBus, useBusListener, useIwpc, useParent, usePeerState } from '.';
 
 afterEach(() => {
   cleanup();
