@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { defineContract, implement, isStandardSchema } from './contract';
+import type { HandlerContext } from './contract';
 import { validate } from './validate';
+
+const ctx = (): HandlerContext => ({
+  signal: new AbortController().signal,
+  peer: { state: 'connected', close: () => {} }
+});
 
 describe('defineContract', () => {
   it('returns a frozen contract with the same entries', () => {
@@ -138,18 +144,10 @@ describe('implement', () => {
     });
     const impl = implement(c, { parse: ({ n }) => n + 1 });
     const params = await validate(c.parse.params, { n: '4' });
-    expect(
-      params.ok &&
-        impl.handlers.parse(params.value, {
-          signal: new AbortController().signal
-        })
-    ).toBe(5);
+    expect(params.ok && impl.handlers.parse(params.value, ctx())).toBe(5);
     const result = await validate(
       c.parse.result,
-      await impl.handlers.parse(
-        { n: 4 },
-        { signal: new AbortController().signal }
-      )
+      await impl.handlers.parse({ n: 4 }, ctx())
     );
     expect(result).toEqual({ ok: true, value: '5' });
   });

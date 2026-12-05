@@ -1,6 +1,6 @@
-import { type IwpcOptions, useIwpcReady, useIwpcWindow } from '@silurus/iwpc';
+import { implement } from '@silurus/iwpc';
+import { useIwpc, useParent } from '@silurus/iwpc/react';
 import { Plus, Power, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
 import type { Highlighted } from '@/lib/highlight';
@@ -12,46 +12,33 @@ import {
   CardHeader,
   CardTitle
 } from '@/components/ui/card';
-import { WindowFrame } from '@/components/window-frame';
-import { PROCEDURES } from '@/lib/procedures';
-import { readinessToStatus } from '@/lib/readiness';
-
-type Transport = NonNullable<IwpcOptions['transport']>;
+import { WindowFrame, type Session } from '@/components/window-frame';
+import { useCounter } from '@/lib/use-counter';
+import { childApi, parentApi } from '@/snippets/counter/contract';
 
 type Props = {
-  transport: Transport;
-  transportLabel: 'postMessage' | 'BroadcastChannel';
+  session: Session;
+  contract: Highlighted;
   snippet: Highlighted;
 };
 
-export function CounterChildBody({
-  transport,
-  transportLabel,
-  snippet
-}: Props) {
-  const iwpcWindow = useIwpcWindow({ debug: true, transport });
-  const readiness = useIwpcReady(iwpcWindow);
-  const [count, setCount] = useState(0);
-
-  const incrementCounter = useCallback(() => {
-    setCount((c) => c + 1);
-  }, []);
-
-  useEffect(() => {
-    iwpcWindow?.register(PROCEDURES.INCREMENT_COUNTER, incrementCounter);
-    return () => {
-      iwpcWindow?.unregister(PROCEDURES.INCREMENT_COUNTER);
-    };
-  }, [iwpcWindow, incrementCounter]);
+export function CounterChildBody({ session, contract, snippet }: Props) {
+  const counter = useCounter();
+  const iwpc = useIwpc({
+    serve: implement(childApi, {
+      increment: () => void counter.add(1),
+      // `by` is already validated here: a positive integer.
+      add: ({ by }) => counter.add(by)
+    })
+  });
+  const { peer: parent, state } = useParent(iwpc, { remote: parentApi });
 
   return (
     <WindowFrame
       title='Counter — Child'
       role='Child'
-      transport={transportLabel}
-      windowId={iwpcWindow?.windowId}
-      parentId={iwpcWindow?.parentWindowId}
-      status={readinessToStatus(readiness)}
+      session={session}
+      status={state}
     >
       <Card className='bg-card/60 backdrop-blur-sm'>
         <CardHeader>
@@ -71,16 +58,12 @@ export function CounterChildBody({
               data-testid='count'
               className='font-mono text-5xl font-semibold tabular-nums'
             >
-              {count}
+              {counter.count}
             </span>
           </div>
           <Button
-            onClick={() =>
-              void iwpcWindow?.parentIwpcWindow
-                ?.invoke(PROCEDURES.INCREMENT_COUNTER, undefined)
-                .catch(console.warn)
-            }
-            disabled={!iwpcWindow?.parentIwpcWindow}
+            onClick={() => parent?.notify.increment()}
+            disabled={state !== 'connected'}
           >
             <Plus className='size-4' />
             Increment parent remotely
@@ -92,27 +75,23 @@ export function CounterChildBody({
         <CardHeader>
           <CardTitle>Lifecycle</CardTitle>
           <CardDescription>
-            <code className='font-mono'>dispose()</code> tears down the IWPC
-            wiring but leaves the window open;
-            <code className='font-mono'> close()</code> also closes the window.
+            <code className='font-mono'>iwpc.dispose()</code> says goodbye to
+            the parent and tears down the wiring but leaves the window open;
+            closing the window does the same on its way out.
           </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-wrap items-center gap-2'>
           <Button
             variant='outline'
-            onClick={() => iwpcWindow?.dispose()}
-            disabled={!iwpcWindow}
+            onClick={() => iwpc?.dispose()}
+            disabled={iwpc === null}
           >
             <Power className='size-4' />
             dispose()
           </Button>
-          <Button
-            variant='destructive'
-            onClick={() => iwpcWindow?.close()}
-            disabled={!iwpcWindow}
-          >
+          <Button variant='destructive' onClick={() => window.close()}>
             <X className='size-4' />
-            close()
+            window.close()
           </Button>
         </CardContent>
       </Card>
@@ -122,7 +101,8 @@ export function CounterChildBody({
           <CardTitle>Code</CardTitle>
           <CardDescription>The child side, in full.</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className='flex flex-col gap-3'>
+          <CodeBlock snippet={contract} filename='contract.ts' />
           <CodeBlock snippet={snippet} filename='child.tsx' />
         </CardContent>
       </Card>

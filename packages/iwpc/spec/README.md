@@ -23,6 +23,18 @@ every mutant is caught (`check.sh --all` takes about 80 seconds on an M-series
 Mac with all cores). TLC's distinct-state counts match, state for state, an
 independent Python mirror written before Java was available.
 
+**Code:** `packages/iwpc/src/core/` exists and is checked against this model
+on the real `step` (`src/core/README.md`). Its explorer composes a parent
+and a child `step` with an environment offering exactly this model's
+environment actions, checks every invariant in every state and both
+liveness properties (weak-fairness SCC check), and maps each explored state
+onto this model's variables: for all seven configs the image has exactly
+TLC's distinct-state count and depth. The nine mutants, rebuilt as wrappers
+around `step`, are all caught. `pnpm --filter @silurus/iwpc test:model`
+runs it all (about 50 s); `pnpm test` runs a subset in a few seconds. The
+explorer found one gap in the model (a spurious heartbeat timeout, now
+allowed; see `HeartbeatTimeout`).
+
 ## What is modelled
 
 One **parent** peer (its page never reloads) and the **child** page it opened
@@ -73,6 +85,9 @@ while the action it fires is enabled.
 - A dead link is noticed only with the heartbeat on (`Heartbeat = TRUE`).
   Browsers do not reliably report a `MessagePort` closing, and nobody is told
   when a `BroadcastChannel` peer goes away.
+- The heartbeat timeout may fire at any time while connected: spuriously,
+  when an answer is merely slow, and for certain when the other side is not
+  on the link. Fairness assumes only the second.
 - The parent page does not reload (a reloaded parent is a new, unrelated
   peer).
 
@@ -83,8 +98,8 @@ while the action it fires is enabled.
 | `Iwpc.cfg`               | 2        | 2           | 2        | 1           | 0          | 0         | off       | 134,844         | 29    | 7 s      |
 | `IwpcChildCalls.cfg`     | 2        | 2           | 2        | 0           | 1          | 0         | off       | 271,533         | 33    | 14 s     |
 | `IwpcCalls.cfg`          | 2        | 1           | 1        | 1           | 1          | 0         | off       | 327,526         | 28    | 17 s     |
-| `IwpcHeartbeat.cfg`      | 2        | 2           | 1        | 1           | 0          | 0         | on        | 31,563          | 27    | 1 s      |
-| `IwpcHeartbeatChild.cfg` | 2        | 2           | 1        | 0           | 1          | 0         | on        | 39,993          | 32    | 2 s      |
+| `IwpcHeartbeat.cfg`      | 2        | 2           | 1        | 1           | 0          | 0         | on        | 39,195          | 25    | 3 s      |
+| `IwpcHeartbeatChild.cfg` | 2        | 2           | 1        | 0           | 1          | 0         | on        | 143,597         | 29    | 8 s      |
 | `IwpcFaults.cfg`         | 2        | 2           | 2        | 1           | 0          | 1         | off       | 300,452         | 30    | 16 s     |
 | `IwpcFaultsChild.cfg`    | 2        | 2           | 1        | 0           | 1          | 1         | off       | 31,095          | 27    | 1 s      |
 
@@ -174,37 +189,39 @@ properties under the fairness above; the rest are invariants.
 
 ## Action ↔ step event mapping
 
-`r` is the role running `step`. Environment rows are not `step` events: they
+`r` is the role running `step`; event names are `PeerEvent`'s `type` (and
+the timer's `kind`) in `src/core/types.ts`, and each branch in
+`src/core/step.ts` names its action. Environment rows are not `step` events: they
 are what the browser or the user's page does, and the shell (`peer.ts`)
 reports their consequences as the events above them.
 
-| TLA+ action                                   | `step` event                                                    | branch / effects                                                              |
-| --------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `Call(r)`                                     | `call` (connected)                                              | new pending call, send request, arm timer                                     |
-| `CallWhileDisconnected(r)`                    | `call` (not connected)                                          | reject at once (R5)                                                           |
-| `CallTimeout(r, k)`                           | `callTimeout`                                                   | reject `IwpcTimeoutError`                                                     |
-| `CallAbort(r, k)`                             | `abort`                                                         | reject `IwpcAbortError`, send `$/cancel`                                      |
-| `RecvResponse(r, g)`                          | `message` response                                              | settle the pending call with that id, else ignore                             |
-| `RecvRequest(r, g)`                           | `message` request                                               | start handler                                                                 |
-| `RecvCancel(r, g)`                            | `message` `$/cancel`                                            | abort that handler's signal once, else no-op                                  |
-| `HandlerSettles(r)`                           | `handlerSettled`                                                | send the one response (R6)                                                    |
-| `RecvBye(r, g)`                               | `message` `$/bye`                                               | end session; parent `reconnecting`, child `closed` (R9)                       |
-| `RecvStale(r, g)`                             | `message` from a non-current transport or while not connected   | drop (R2)                                                                     |
-| `Dispose(r)`                                  | `dispose`                                                       | send `$/bye`, reject all `IwpcDisposedError`, abort handlers, close           |
-| `TransportClosed(r)`                          | `transportClose`                                                | end session; parent `reconnecting`, child new attempt (R10)                   |
-| `HeartbeatTimeout(r)`                         | `heartbeatTimeout`                                              | as `transportClose`                                                           |
-| `ConnectRetry`                                | `connectTimer` (child)                                          | post `$/connect` for the current attempt (R3)                                 |
-| `ChildHandshakeTimeout`                       | `handshakeTimeout` (child)                                      | `closed`, `IwpcHandshakeError`                                                |
-| `ParentHandshakeTimeout`                      | `handshakeTimeout` (parent)                                     | `closed`, `IwpcHandshakeError` (R4)                                           |
-| `RecvConnect(e)`                              | `message` `$/connect` (parent), new id                          | end session, open new transport, reply (R8)                                   |
-| `RecvConnectDuplicate(e)`                     | `message` `$/connect` (parent), last accepted id or closed      | ignore (R3)                                                                   |
-| `RecvConnectResult`                           | `message` `$/connect` result (child), current attempt           | `connected` on the transport it carries                                       |
-| `RecvConnectResultForeign`                    | `message` `$/connect` result (child), other id, while connected | end session, new attempt (R7)                                                 |
-| `RecvConnectResultIgnored`                    | `message` `$/connect` result (child), otherwise                 | ignore                                                                        |
-| `ChildReload`                                 | environment: child page reloads                                 | old page posts `$/bye` on `pagehide`; new page starts at `Init` for the child |
-| `ChildGone`                                   | environment: child page vanishes silently                       |                                                                               |
-| `ConnectLost(e)`                              | environment: parent not listening yet                           |                                                                               |
-| `LoseMessage(g, r)`, `DuplicateMessage(g, r)` | environment: faults                                             |                                                                               |
+| TLA+ action                                   | `step` event                                                   | branch / effects                                                              |
+| --------------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `Call(r)`                                     | `call` (connected)                                             | new pending call, send request, arm timer                                     |
+| `CallWhileDisconnected(r)`                    | `call` (not connected)                                         | reject at once (R5)                                                           |
+| `CallTimeout(r, k)`                           | `timer` `call` (also `sendFailed`, same shape)                 | reject `IwpcTimeoutError`                                                     |
+| `CallAbort(r, k)`                             | `abort`                                                        | reject `IwpcAbortError`, send `$/cancel`                                      |
+| `RecvResponse(r, g)`                          | `received` response                                            | settle the pending call with that id, else ignore                             |
+| `RecvRequest(r, g)`                           | `received` request                                             | start handler                                                                 |
+| `RecvCancel(r, g)`                            | `received` `$/cancel`                                          | abort that handler's signal once, else no-op                                  |
+| `HandlerSettles(r)`                           | `handlerSettled`                                               | send the one response (R6)                                                    |
+| `RecvBye(r, g)`                               | `received` `$/bye`                                             | end session; parent `reconnecting`, child `closed` (R9)                       |
+| `RecvStale(r, g)`                             | `received` from a non-current transport or while not connected | drop (R2)                                                                     |
+| `Dispose(r)`                                  | `dispose`                                                      | send `$/bye`, reject all `IwpcDisposedError`, abort handlers, close           |
+| `TransportClosed(r)`                          | `transportClosed`                                              | end session; parent `reconnecting`, child new attempt (R10)                   |
+| `HeartbeatTimeout(r)`                         | `timer` `heartbeatTimeout` (also spurious: slow answer)        | as `transportClosed`                                                          |
+| `ConnectRetry`                                | `timer` `connectRetry` (child)                                 | post `$/connect` for the current attempt (R3)                                 |
+| `ChildHandshakeTimeout`                       | `timer` `handshake` (child)                                    | `closed`, `IwpcHandshakeError`                                                |
+| `ParentHandshakeTimeout`                      | `timer` `handshake` (parent)                                   | `closed`, `IwpcHandshakeError` (R4)                                           |
+| `RecvConnect(e)`                              | `handshakeReceived` `$/connect` (parent), new id               | end session, open new transport, reply (R8)                                   |
+| `RecvConnectDuplicate(e)`                     | `handshakeReceived` `$/connect` (parent), last id or closed    | ignore (R3)                                                                   |
+| `RecvConnectResult`                           | `handshakeReceived` result (child), current attempt            | `connected` on the transport it carries                                       |
+| `RecvConnectResultForeign`                    | `handshakeReceived` result (child), other id, while connected  | end session, new attempt (R7)                                                 |
+| `RecvConnectResultIgnored`                    | `handshakeReceived` result (child), otherwise                  | ignore                                                                        |
+| `ChildReload`                                 | environment: child page reloads                                | old page posts `$/bye` on `pagehide`; new page starts at `Init` for the child |
+| `ChildGone`                                   | environment: child page vanishes silently                      |                                                                               |
+| `ConnectLost(e)`                              | environment: parent not listening yet                          |                                                                               |
+| `LoseMessage(g, r)`, `DuplicateMessage(g, r)` | environment: faults                                            |                                                                               |
 
 ## What this does not cover
 

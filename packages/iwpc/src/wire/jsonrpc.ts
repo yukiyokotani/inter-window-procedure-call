@@ -107,6 +107,13 @@ export type ParseFailure = {
   /** The request id when it could be read safely, else `null`. */
   id: JsonRpcId | null;
   message: string;
+  /**
+   * The message had a `method` (any value but `undefined`): it was meant as a
+   * request or notification. Only these are answered with `-32600`; an
+   * invalid response-shaped message is never answered (two peers would
+   * otherwise answer each other's errors forever).
+   */
+  request: boolean;
 };
 
 export type ParseResult =
@@ -153,10 +160,14 @@ function readError(raw: unknown): JsonRpcErrorObject {
   return data === undefined ? { code, message } : { code, message, data };
 }
 
-function invalid(id: JsonRpcId | null, message: string): ParseResult {
+function invalid(
+  id: JsonRpcId | null,
+  message: string,
+  request = false
+): ParseResult {
   return {
     ok: false,
-    error: { code: ErrorCode.InvalidRequest, id, message }
+    error: { code: ErrorCode.InvalidRequest, id, message, request }
   };
 }
 
@@ -174,6 +185,7 @@ function invalid(id: JsonRpcId | null, message: string): ParseResult {
  */
 export function parseMessage(data: unknown): ParseResult {
   let id: JsonRpcId | null = null;
+  let hasMethod = false;
   try {
     if (!isObject(data)) return invalid(null, 'message must be an object');
     if (Array.isArray(data)) return invalid(null, 'batches are not supported');
@@ -182,6 +194,7 @@ export function parseMessage(data: unknown): ParseResult {
     if (isId(rawId)) id = rawId;
     const jsonrpc = data['jsonrpc'];
     const method = data['method'];
+    hasMethod = method !== undefined;
     const params = data['params'];
     const result = data['result'];
     const error = data['error'];
@@ -239,7 +252,11 @@ export function parseMessage(data: unknown): ParseResult {
       }
     };
   } catch (e) {
-    return invalid(id, e instanceof Invalid ? e.message : 'unreadable message');
+    return invalid(
+      id,
+      e instanceof Invalid ? e.message : 'unreadable message',
+      hasMethod
+    );
   }
 }
 

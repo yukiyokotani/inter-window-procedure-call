@@ -1,7 +1,10 @@
-import { type IwpcOptions, IwpcWindow, useIwpcReady } from '@silurus/iwpc';
-import { AlertTriangle, Check, Send, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { implement } from '@silurus/iwpc';
+import { useIwpc, useParent } from '@silurus/iwpc/react';
+import { AlertTriangle, Ban, Check, Send, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
 
+import { CodeBlock } from '@/components/code-block';
+import type { Highlighted } from '@/lib/highlight';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -11,11 +14,8 @@ import {
   CardTitle
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { WindowFrame } from '@/components/window-frame';
-import { PROCEDURES } from '@/lib/procedures';
-import { readinessToStatus } from '@/lib/readiness';
-
-type Transport = NonNullable<IwpcOptions['transport']>;
+import { WindowFrame, type Session } from '@/components/window-frame';
+import { dialogApi, parentApi } from '@/snippets/dialog/contract';
 
 type Kind = 'color' | 'confirm' | 'text';
 
@@ -37,8 +37,9 @@ const SWATCHES = [
 ];
 
 type Props = {
-  transport: Transport;
-  transportLabel: 'postMessage' | 'BroadcastChannel';
+  session: Session;
+  contractSnippet: Highlighted;
+  snippet: Highlighted;
 };
 
 type Pending =
@@ -46,111 +47,127 @@ type Pending =
   | { kind: 'confirm'; message: string; resolve: (v: boolean) => void }
   | { kind: 'text'; prompt: string; resolve: (v: string | null) => void };
 
-export function ReturnValueChildBody({ transport, transportLabel }: Props) {
-  const [iwpc, setIwpc] = useState<IwpcWindow>();
-  const [kind, setKind] = useState<Kind | null>(null);
+function kindFromUrl(): Kind | null {
+  const k = new URLSearchParams(window.location.search).get('kind');
+  return k === 'color' || k === 'confirm' || k === 'text' ? k : null;
+}
+
+export function ReturnValueChildBody({
+  session,
+  contractSnippet,
+  snippet
+}: Props) {
+  const [kind] = useState(kindFromUrl);
   const [pending, setPending] = useState<Pending | null>(null);
-  const readiness = useIwpcReady(iwpc);
+  const [cancelled, setCancelled] = useState(false);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const k = params.get('kind');
-    const validKind: Kind | null =
-      k === 'color' || k === 'confirm' || k === 'text' ? k : null;
-    setKind(validKind);
+  // Each handler waits for the user. The parent aborting its call fires
+  // `ctx.signal`: the dialog has nobody to answer any more.
+  const iwpc = useIwpc({
+    serve: implement(dialogApi, {
+      pickColor: (_, { signal }) =>
+        ask<string | null>(signal, (resolve) =>
+          setPending({ kind: 'color', resolve })
+        ),
+      confirm: ({ message }, { signal }) =>
+        ask<boolean>(signal, (resolve) =>
+          setPending({ kind: 'confirm', message, resolve })
+        ),
+      enterText: ({ prompt }, { signal }) =>
+        ask<string | null>(signal, (resolve) =>
+          setPending({ kind: 'text', prompt, resolve })
+        )
+    })
+  });
+  const { state } = useParent(iwpc, { remote: parentApi });
 
-    const instance = new IwpcWindow(window, { transport, debug: true });
-
-    // CRITICAL: register the procedure BEFORE initialize(). The parent's
-    // invoke() fires the moment open() resolves, so if we wait for a
-    // separate useEffect to do the registration we lose the race and the
-    // child responds with "Procedure not registered".
-    if (validKind === 'color') {
-      instance.register<void, string | null>(
-        PROCEDURES.PICK_COLOR,
-        () =>
-          new Promise<string | null>((resolve) => {
-            setPending({ kind: 'color', resolve });
-          })
+  function ask<T>(
+    signal: AbortSignal,
+    show: (resolve: (value: T) => void) => void
+  ): Promise<T> {
+    return new Promise<T>((resolve) => {
+      show(resolve);
+      signal.addEventListener(
+        'abort',
+        () => {
+          setPending(null);
+          setCancelled(true);
+        },
+        { once: true }
       );
-    } else if (validKind === 'confirm') {
-      instance.register<{ message?: string } | undefined, boolean>(
-        PROCEDURES.CONFIRM_ACTION,
-        (args) =>
-          new Promise<boolean>((resolve) => {
-            setPending({
-              kind: 'confirm',
-              message: args?.message ?? 'Are you sure you want to continue?',
-              resolve
-            });
-          })
-      );
-    } else if (validKind === 'text') {
-      instance.register<{ prompt?: string } | undefined, string | null>(
-        PROCEDURES.ENTER_TEXT,
-        (args) =>
-          new Promise<string | null>((resolve) => {
-            setPending({
-              kind: 'text',
-              prompt: args?.prompt ?? 'What is your name?',
-              resolve
-            });
-          })
-      );
-    }
+    });
+  }
 
-    instance.initialize();
-    setIwpc(instance);
-    return () => {
-      instance.dispose();
-    };
-  }, [transport]);
-
-  const settle = useCallback(
-    <T,>(resolve: (v: T) => void, value: T) => {
-      resolve(value);
-      setPending(null);
-      // Let the RETURN message flush before tearing down this window.
-      window.setTimeout(() => iwpc?.close(), 120);
-    },
-    [iwpc]
-  );
+  const settle = <T,>(resolve: (v: T) => void, value: T) => {
+    resolve(value);
+    setPending(null);
+    // Let the answer flush before this window goes away.
+    window.setTimeout(() => window.close(), 120);
+  };
 
   return (
     <WindowFrame
       title={kind ? KIND_TITLE[kind] : 'Remote dialog'}
       role='Child'
-      transport={transportLabel}
-      windowId={iwpc?.windowId}
-      parentId={iwpc?.parentWindowId}
-      status={readinessToStatus(readiness)}
+      session={session}
+      status={state}
     >
       {kind === null ? (
         <UnknownKindCard />
-      ) : kind === 'color' ? (
-        <ColorPickerCard
-          pending={pending?.kind === 'color' ? pending : null}
-          onPick={(v) => {
-            if (pending?.kind === 'color') settle(pending.resolve, v);
-          }}
-        />
-      ) : kind === 'confirm' ? (
-        <ConfirmDialogCard
-          pending={pending?.kind === 'confirm' ? pending : null}
-          onSettle={(v) => {
-            if (pending?.kind === 'confirm') settle(pending.resolve, v);
-          }}
-        />
       ) : (
-        <TextPromptCard
-          pending={pending?.kind === 'text' ? pending : null}
-          onSettle={(v) => {
-            if (pending?.kind === 'text') settle(pending.resolve, v);
-          }}
-        />
+        <>
+          {cancelled && <CancelledByParent />}
+          {kind === 'color' ? (
+            <ColorPickerCard
+              pending={pending?.kind === 'color' ? pending : null}
+              onPick={(v) => {
+                if (pending?.kind === 'color') settle(pending.resolve, v);
+              }}
+            />
+          ) : kind === 'confirm' ? (
+            <ConfirmDialogCard
+              pending={pending?.kind === 'confirm' ? pending : null}
+              onSettle={(v) => {
+                if (pending?.kind === 'confirm') settle(pending.resolve, v);
+              }}
+            />
+          ) : (
+            <TextPromptCard
+              pending={pending?.kind === 'text' ? pending : null}
+              onSettle={(v) => {
+                if (pending?.kind === 'text') settle(pending.resolve, v);
+              }}
+            />
+          )}
+        </>
       )}
+      <Card className='bg-card/60 backdrop-blur-sm'>
+        <CardHeader>
+          <CardTitle>Code</CardTitle>
+          <CardDescription>
+            The dialog side: handlers that resolve when the user answers.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className='flex flex-col gap-3'>
+          <CodeBlock snippet={contractSnippet} filename='contract.ts' />
+          <CodeBlock snippet={snippet} filename='child.tsx' />
+        </CardContent>
+      </Card>
     </WindowFrame>
+  );
+}
+
+function CancelledByParent() {
+  return (
+    <div
+      role='status'
+      className='flex items-center gap-3 rounded-lg border border-border bg-background/50 p-4'
+    >
+      <Ban className='size-5 text-muted-foreground' />
+      <span className='text-sm'>
+        The parent cancelled this request: the handler&apos;s signal fired.
+      </span>
+    </div>
   );
 }
 
@@ -168,7 +185,7 @@ function ColorPickerCard({
         <CardTitle>Pick a color</CardTitle>
         <CardDescription>
           Click any swatch — the hex string is returned to the parent
-          window&apos;s <code className='font-mono'>await invoke()</code> call.
+          window&apos;s awaited call.
         </CardDescription>
       </CardHeader>
       <CardContent className='flex flex-col gap-5'>

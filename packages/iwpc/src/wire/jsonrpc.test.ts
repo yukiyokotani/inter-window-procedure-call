@@ -437,3 +437,51 @@ describe('ids', () => {
     expect(a.length).toBeGreaterThan(0);
   });
 });
+
+describe('ParseFailure.request', () => {
+  const failureOf = (data: unknown) => {
+    const r = parseMessage(data);
+    if (r.ok) throw new Error('expected a parse failure');
+    return r.error;
+  };
+
+  it('is true when the invalid message has a method', () => {
+    expect(failureOf({ jsonrpc: '1.0', id: 1, method: 'm' }).request).toBe(
+      true
+    );
+    expect(failureOf({ jsonrpc: '2.0', id: 1, method: 5 }).request).toBe(true);
+    expect(failureOf({ jsonrpc: '2.0', method: 'm', params: 1 }).request).toBe(
+      true
+    );
+    expect(
+      failureOf({ jsonrpc: '2.0', id: 1, method: 'm', result: 1 }).request
+    ).toBe(true);
+    expect(failureOf({ jsonrpc: '2.0', id: null, method: 'm' }).request).toBe(
+      true
+    );
+  });
+
+  it('is false for response-shaped and non-object messages', () => {
+    expect(failureOf({ jsonrpc: '2.0', id: 1 }).request).toBe(false);
+    expect(failureOf({ jsonrpc: '2.0', result: 1 }).request).toBe(false);
+    expect(failureOf({ jsonrpc: '2.0', id: 1, error: 'x' }).request).toBe(
+      false
+    );
+    expect(failureOf(null).request).toBe(false);
+    expect(failureOf('x').request).toBe(false);
+    expect(failureOf([{ jsonrpc: '2.0', method: 'm' }]).request).toBe(false);
+  });
+
+  it('is false when reading method throws', () => {
+    const hostile = {
+      jsonrpc: '2.0',
+      id: 1,
+      get method(): never {
+        throw new Error('boom');
+      }
+    };
+    const error = failureOf(hostile);
+    expect(error.request).toBe(false);
+    expect(error.id).toBe(1);
+  });
+});

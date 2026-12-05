@@ -10,6 +10,7 @@ import {
   implement,
   type CallApi,
   type CallArgs,
+  type HandlerContext,
   type Handlers,
   type NotificationNames,
   type NotifyApi,
@@ -98,10 +99,7 @@ void text;
 assertType<
   Equal<
     Handlers<Api>['coerce'],
-    (
-      params: { n: number },
-      ctx: { readonly signal: AbortSignal }
-    ) => number | Promise<number>
+    (params: { n: number }, ctx: HandlerContext) => number | Promise<number>
   >
 >();
 

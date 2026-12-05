@@ -1,12 +1,13 @@
 import { mount } from '@/mount';
 import { FanoutChildBody } from '@/components/fanout-child';
-import SNIPPET from '@/snippets/fanout-postmessage-child.snippet.txt?highlight';
+import CONTRACT from '@/snippets/fanout/contract.ts?highlight';
+import SNIPPET from '@/snippets/fanout/child.tsx?highlight';
 
 function Page() {
   return (
     <FanoutChildBody
-      transport='postMessage'
-      transportLabel='postMessage'
+      session='MessagePort'
+      contract={CONTRACT}
       snippet={SNIPPET}
     />
   );

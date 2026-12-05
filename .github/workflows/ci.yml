@@ -42,6 +42,44 @@ jobs:
       - name: Check the packed library (publint, are-the-types-wrong)
         run: pnpm check:package
 
+  model:
+    # The protocol proof, rechecked on every pull request: TLC on the TLA+
+    # model (every config passes, every mutant is caught), then the explorer
+    # that checks the real `step` against the model at TLC's state counts.
+    name: Protocol model (TLC + conformance)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Cache tla2tools.jar (checksum-verified by check.sh)
+        uses: actions/cache@v4
+        with:
+          path: packages/iwpc/spec/.cache/tla2tools-*.jar
+          key: tla2tools-${{ hashFiles('packages/iwpc/spec/check.sh') }}
+
+      - name: TLC (every config passes, every mutant is caught)
+        run: packages/iwpc/spec/check.sh --all
+
+      - name: Code against the model (test:model)
+        run: pnpm --filter @silurus/iwpc test:model
+
   pages-build:
     # Runs the same steps as the `build` job of pages.yml (minus the deploy), so
     # edits to that workflow are exercised on pull requests.
@@ -120,7 +158,7 @@ jobs:
             pnpm exec playwright install --with-deps
           fi
 
-      - name: Run E2E suite
+      - name: Run E2E suites (demo, and the library's real-browser tests)
         run: pnpm e2e
 
       - name: Upload Playwright report and traces
@@ -131,4 +169,5 @@ jobs:
           path: |
             apps/web/playwright-report
             apps/web/test-results
+            packages/iwpc/browser/test-results
           retention-days: 7

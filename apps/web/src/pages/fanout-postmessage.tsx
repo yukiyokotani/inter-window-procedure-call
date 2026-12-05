@@ -1,21 +1,22 @@
 import { mount } from '@/mount';
 import { FanoutParentBody } from '@/components/fanout-parent';
-import SNIPPET from '@/snippets/fanout-postmessage.snippet.txt?highlight';
+import CONTRACT from '@/snippets/fanout/contract.ts?highlight';
+import SNIPPET from '@/snippets/fanout/parent.port.tsx?highlight';
 
 function Page() {
   return (
     <FanoutParentBody
-      transport='postMessage'
-      transportLabel='postMessage'
+      noopener={false}
+      session='MessagePort'
+      contract={CONTRACT}
       snippet={SNIPPET}
       intro={
         <>
-          The parent opens several popups and fires{' '}
-          <code className='font-mono'>
-            broadcast(&apos;INCREMENT_COUNTER&apos;)
-          </code>{' '}
-          once. Every child that registered the procedure runs its handler. The
-          sender does <em>not</em> receive its own broadcast.
+          The parent opens several popups and notifies each of them once from
+          one loop. Every child that serves{' '}
+          <code className='font-mono'>increment</code> runs its handler. Each
+          child has its own dedicated MessagePort, so the children cannot see
+          one another&apos;s traffic.
         </>
       }
     />
