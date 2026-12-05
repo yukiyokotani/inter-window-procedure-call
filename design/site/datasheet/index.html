@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en" data-title-en="iwpc — typed RPC between browser windows" data-title-ja="iwpc — ブラウザウィンドウ間の型付き RPC">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iwpc — typed RPC between browser windows</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+JP:wght@400;500;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: an engineer's datasheet. Exact, quiet, every claim has a number or a source.
+   IDEA: the page behaves like a component datasheet printed on engineering paper: figures, tables, margin notes.
+   PICTURE: Figure 1, the real counterexample trace (mutant MutantNoHeal) as a sequence diagram on grid paper.
+   COLOUR and TYPE: white paper, black ink, one blue for "holds", one red for "violated". IBM Plex Sans / Sans JP / Mono.
+   LAYOUT: a 12-column sheet with a left margin for section marks and notes; tables carry the substance. */
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#0d1015);--ink:light-dark(#121417,#e8ebef);--mute:light-dark(#4d5561,#a3acb9);
+ --rule:light-dark(#d5dbe3,#2a313c);--grid:light-dark(#edf1f6,#161b23);--grid2:light-dark(#dde4ee,#1d242e);
+ --blue:light-dark(#1546c4,#86a8ff);--red:light-dark(#b8211a,#ff7a6e);--panel:light-dark(#f6f8fb,#131820);
+ --code:light-dark(#f4f6f9,#11151c);--kw:light-dark(#1546c4,#86a8ff);--str:light-dark(#8a4b00,#f0b46a);--com:light-dark(#5d6672,#8b95a3);--fn:light-dark(#0f5f52,#7fd6c4)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+html[lang=ja] .en,html[lang=en] .ja{display:none!important}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans","IBM Plex Sans JP",system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+html[lang=ja] body{font-family:"IBM Plex Sans JP","IBM Plex Sans",system-ui,sans-serif;line-height:1.75}
+a{color:var(--blue)}
+code,pre,.mono{font-family:"IBM Plex Mono",ui-monospace,monospace}
+code{font-size:.92em;overflow-wrap:anywhere}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--rule)}
+.bar{display:flex;align-items:center;gap:20px;height:60px}
+.mark{display:flex;align-items:center;gap:10px;font-weight:700;text-decoration:none;color:var(--ink);font-size:18px}
+.mark svg{flex:none}
+nav.top{display:flex;gap:4px;margin-left:auto;align-items:center}
+nav.top a{color:var(--ink);text-decoration:none;padding:10px 10px;border-radius:4px;font-size:15px}
+nav.top a:hover{background:var(--panel)}
+.tog{font:inherit;font-size:14px;background:none;color:var(--ink);border:1px solid var(--rule);border-radius:4px;min-height:40px;min-width:44px;padding:0 10px;cursor:pointer}
+.tog:hover{border-color:var(--mute)}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+@media(max-width:760px){nav.top .hide-s{display:none}}
+/* paper */
+.paper{background-color:var(--bg);background-image:linear-gradient(var(--grid2) 1px,transparent 1px),linear-gradient(90deg,var(--grid2) 1px,transparent 1px),linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:40px 40px,40px 40px,8px 8px,8px 8px;border-bottom:1px solid var(--rule)}
+.hero{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:clamp(24px,4vw,56px);padding-block:clamp(32px,5vw,72px);align-items:start}
+.kicker{font-size:14px;color:var(--mute);margin:0 0 14px}
+h1{font-size:clamp(32px,4.2vw,50px);line-height:1.08;letter-spacing:-.01em;margin:0 0 20px;text-wrap:balance;font-weight:600}
+html[lang=ja] h1{font-size:clamp(28px,3.4vw,42px);line-height:1.3;letter-spacing:0}
+.lede{font-size:17px;max-width:34em;margin:0 0 24px;color:var(--ink)}
+.install{display:flex;align-items:center;border:1px solid var(--ink);background:var(--bg);border-radius:4px;max-width:420px}
+.install code{flex:1;padding:12px 14px;font-size:15px;white-space:nowrap;overflow:auto}
+.install button{border:0;border-left:1px solid var(--ink);background:none;color:var(--ink);font:500 14px "IBM Plex Sans",sans-serif;min-height:46px;padding:0 14px;cursor:pointer}
+.ctas{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}
+.btn{display:inline-flex;align-items:center;min-height:46px;padding:0 18px;border-radius:4px;text-decoration:none;font-weight:600;font-size:15px}
+.btn.pri{background:var(--ink);color:var(--bg)}
+.btn.sec{border:1px solid var(--rule);color:var(--ink);background:var(--bg)}
+.facts{list-style:none;padding:0;margin:28px 0 0;display:grid;grid-template-columns:1fr 1fr;gap:0;border-top:1px solid var(--rule)}
+.facts li{padding:10px 0;border-bottom:1px solid var(--rule);font-size:14px;color:var(--mute)}
+.facts li b{display:block;color:var(--ink);font-size:15px;font-weight:600}
+/* figure */
+figure{margin:0}
+.fig1{background:var(--bg);border:1px solid var(--ink);padding:18px 18px 14px}
+.fig1 .cap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:14px;border-bottom:1px solid var(--rule);padding-bottom:10px;margin-bottom:8px}
+.fig1 .cap b{font-weight:600}
+.fig1 svg{width:100%;max-width:460px;height:auto;display:block;margin:0 auto}
+.fig1 svg text{font-family:"IBM Plex Sans","IBM Plex Sans JP",sans-serif;font-size:12.5px;fill:var(--ink);paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
+.fig1 svg .m{font-family:"IBM Plex Mono",monospace;font-size:12px}
+.fig1 svg .lane{stroke:var(--mute);stroke-dasharray:2 4}
+.fig1 svg .ok{stroke:var(--ink);fill:none;stroke-width:1.4}
+.fig1 svg .late{stroke:var(--red);fill:none;stroke-width:1.4;stroke-dasharray:5 4}
+.fig1 svg .bad{stroke:var(--red);fill:none;stroke-width:1.6}
+.fig1 svg .r{fill:var(--red)}.fig1 svg .b{fill:var(--blue)}
+.fig1 figcaption{font-size:14px;color:var(--mute);margin-top:10px}
+.legend{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.legend div{border-top:3px solid var(--red);padding-top:8px;font-size:14px}
+.legend div+div{border-top-color:var(--blue)}
+/* numbers */
+.nums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-bottom:1px solid var(--rule)}
+.nums div{padding:22px 18px 22px 0;border-right:1px solid var(--rule)}
+.nums div:last-child{border-right:0}
+.nums div+div{padding-left:18px}
+.nums strong{display:block;font-size:clamp(26px,2.6vw,34px);font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+.nums span{font-size:14px;color:var(--mute);display:block;margin-top:6px}
+/* sections */
+section.s{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,10fr);gap:clamp(16px,3vw,40px);padding:clamp(36px,5vw,72px) 0;border-bottom:1px solid var(--rule)}
+.sm{font-size:14px;color:var(--mute);border-top:2px solid var(--ink);padding-top:10px}
+.sm b{display:block;color:var(--ink);font-size:22px;font-weight:600;margin-bottom:6px}
+h2{font-size:clamp(26px,2.6vw,34px);line-height:1.15;margin:0 0 14px;font-weight:600;text-wrap:balance}
+html[lang=ja] h2{line-height:1.4}
+h3{font-size:17px;margin:0 0 8px;font-weight:600}
+p{margin:0 0 14px;max-width:44em}
+.mute{color:var(--mute)}
+/* code */
+.tri{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"a b" "c b";border:1px solid var(--rule);margin-top:22px}
+.tri>div{display:flex;flex-direction:column}
+.tri>div:nth-child(1){grid-area:a;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule)}.tri>div:nth-child(2){grid-area:b}.tri>div:nth-child(3){grid-area:c;border-right:1px solid var(--rule)}
+.fh{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--rule);font-size:14px;background:var(--panel)}
+.fh b{font-family:"IBM Plex Mono",monospace;font-weight:500}
+.fh button{font:inherit;font-size:13px;background:none;border:1px solid var(--rule);color:var(--ink);border-radius:3px;min-height:32px;padding:0 10px;cursor:pointer}
+pre{margin:0;padding:14px;background:var(--code);font-size:13px;line-height:1.6;overflow-x:auto;flex:1;tab-size:2}
+.k{color:var(--kw)}.st{color:var(--str)}.c{color:var(--com);font-style:italic}.f{color:var(--fn)}
+.note{font-size:14px;color:var(--mute);padding:10px 12px;border-top:1px solid var(--rule)}
+/* tables */
+.tw{overflow-x:auto;border-top:1px solid var(--ink);margin-top:18px}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th{text-align:left;font-weight:600;padding:10px 12px 10px 0;border-bottom:1px solid var(--ink);vertical-align:bottom}
+td{padding:11px 12px 11px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+td:first-child{white-space:nowrap}
+.pill{display:inline-block;font-size:12.5px;padding:1px 7px;border-radius:3px;border:1px solid currentColor;white-space:nowrap}
+.pill.ok{color:var(--blue)}.pill.no{color:var(--red)}
+/* demos */
+.demos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;border:1px solid var(--rule);margin-top:20px}
+.demo{padding:18px;border-right:1px solid var(--rule);display:flex;flex-direction:column;gap:8px}
+.demo:last-child{border-right:0}
+.demo svg{width:100%;height:auto;margin-bottom:6px}
+.demo .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:8px}
+.demo .row a{flex:1 1 auto;text-align:center;min-height:44px;display:flex;align-items:center;justify-content:center;border:1px solid var(--rule);border-radius:4px;text-decoration:none;color:var(--ink);font-size:14px;padding:0 10px}
+.demo .row a:hover{border-color:var(--ink)}
+.cols2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+ul.lim{padding-left:1.1em;margin:0}ul.lim li{margin-bottom:8px}
+footer{padding:36px 0 48px;font-size:14px;color:var(--mute)}
+footer .fgrid{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:24px}
+footer .ft{font-weight:700;color:var(--ink);font-size:14px;margin:0 0 8px}
+footer a{color:var(--mute);text-decoration:none;display:block;padding:4px 0}
+footer a:hover{color:var(--ink)}
+@media(max-width:960px){.hero{grid-template-columns:1fr}.nums{grid-template-columns:repeat(2,minmax(0,1fr))}.nums div{border-bottom:1px solid var(--rule)}.nums div:nth-child(2n){border-right:0}.nums div:nth-child(2n+1){padding-left:0}.nums div:last-child{grid-column:1/-1}
+ .tri{grid-template-columns:1fr;grid-template-areas:"a" "b" "c"}.tri>div{border-right:0!important;border-bottom:1px solid var(--rule)}.demos{grid-template-columns:1fr}.demo{border-right:0;border-bottom:1px solid var(--rule)}}
+@media(max-width:760px){section.s{grid-template-columns:1fr}.sm{display:flex;gap:10px;align-items:baseline}.sm b{font-size:18px;margin:0}.cols2{grid-template-columns:1fr}footer .fgrid{grid-template-columns:1fr 1fr}.facts{grid-template-columns:1fr}
+ .stack thead{display:none}.stack tr{display:grid;padding:10px 0;border-bottom:1px solid var(--rule)}.stack td{border:0;padding:3px 0;white-space:normal}.stack td::before{content:attr(data-l);display:block;font-size:12.5px;color:var(--mute)}}
+@media(prefers-reduced-motion:no-preference){.fig1 .late{animation:dash 1.6s linear infinite}@keyframes dash{to{stroke-dashoffset:-18}}}
+</style>
+</head>
+<body>
+<header><div class="wrap bar">
+ <a class="mark" href="#top" aria-label="iwpc home"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"/><rect x="11" y="11" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 18h3M18 8v3" stroke="var(--blue)" stroke-width="2"/></svg>iwpc</a>
+ <nav class="top" aria-label="Main">
+  <a href="docs.html"><span class="en">Docs</span><span class="ja">ドキュメント</span></a>
+  <a class="hide-s" href="#demos"><span class="en">Demos</span><span class="ja">デモ</span></a>
+  <a class="hide-s" href="#proof"><span class="en">Verification</span><span class="ja">検証</span></a>
+  <a class="hide-s" href="https://github.com/yukiyokotani/inter-window-procedure-call">GitHub</a>
+  <button class="tog" id="lang" type="button" aria-label="Switch language"><span class="en">日本語</span><span class="ja">English</span></button>
+  <button class="tog" id="theme" type="button" aria-label="Toggle dark theme">◐</button>
+ </nav>
+</div></header>
+
+<main id="top">
+<div class="paper"><div class="wrap hero">
+ <div>
+  <p class="kicker"><span class="en">@silurus/iwpc 1.0 · MIT · zero runtime dependencies</span><span class="ja">@silurus/iwpc 1.0 · MIT · ランタイム依存ゼロ</span></p>
+  <h1><span class="en">Typed calls between browser windows, model-checked before they were written.</span><span class="ja">ブラウザウィンドウ間の型付き呼び出し。書く前に、モデル検査で確かめた。</span></h1>
+  <p class="lede"><span class="en">Popups, tabs, iframes and <code>noopener</code> windows call each other with <code>await peer.call.greet()</code>. One contract, any Standard Schema library, every value validated where it lands. The protocol was specified in TLA+ first; the code is checked against that model, state for state, on every pull request.</span><span class="ja">ポップアップ、タブ、iframe、<code>noopener</code> ウィンドウが <code>await peer.call.greet()</code> で互いを呼び出します。契約(contract)は一つ、スキーマは Standard Schema 対応ならどれでも、値は受け取った側で必ず検証。プロトコルは先に TLA+ で仕様化し、実装はプルリクエストごとにそのモデルと状態単位で照合しています。</span></p>
+  <div class="install"><code>pnpm add @silurus/iwpc</code><button type="button" data-copy="pnpm add @silurus/iwpc"><span class="en">Copy</span><span class="ja">コピー</span></button></div>
+  <div class="ctas"><a class="btn pri" href="docs.html"><span class="en">Get started</span><span class="ja">はじめる</span></a><a class="btn sec" href="#proof"><span class="en">How it is verified</span><span class="ja">検証の方法</span></a></div>
+  <ul class="facts">
+   <li><b>JSON-RPC 2.0</b><span class="en">on the wire, fixed</span><span class="ja">ワイヤー形式は固定</span></li>
+   <li><b>zod · valibot · ArkType</b><span class="en">or any Standard Schema</span><span class="ja">ほか Standard Schema 全般</span></li>
+   <li><b>MessagePort · BroadcastChannel</b><span class="en">or your own transport</span><span class="ja">独自トランスポートも可</span></li>
+   <li><b>React 18 / 19</b><span class="en">optional hooks entry point</span><span class="ja">任意のフック用エントリ</span></li>
+  </ul>
+ </div>
+ <figure class="fig1" aria-labelledby="f1t">
+  <div class="cap"><b id="f1t"><span class="en">Fig. 1 — A trace the model checker finds</span><span class="ja">図1 — モデル検査器が見つける反例</span></b><span class="mono mute">MutantNoHeal · HandshakeConverges</span></div>
+  <svg viewBox="0 0 340 452" role="img" aria-labelledby="f1d">
+   <desc id="f1d">Sequence diagram. Child load 1 sends $/connect 1:1, which is delayed, and reloads. Load 2 sends $/connect 2:1; the parent accepts it on port B. The late 1:1 then arrives; the parent accepts it, closes B and answers with port C. Without rule R7, load 2 ignores that answer and both sides stay connected with nothing getting through.</desc>
+   <defs>
+    <marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke"/></marker>
+   </defs>
+   <text x="40" y="16" text-anchor="middle" font-weight="600"><tspan class="en">Parent</tspan><tspan class="ja">親</tspan></text>
+   <text x="170" y="16" text-anchor="middle" font-weight="600"><tspan class="en">Child, load 1</tspan><tspan class="ja">子・1回目</tspan></text>
+   <text x="290" y="16" text-anchor="middle" font-weight="600"><tspan class="en">Child, load 2</tspan><tspan class="ja">子・2回目</tspan></text>
+   <line class="lane" x1="40" y1="26" x2="40" y2="440"/>
+   <line class="lane" x1="170" y1="26" x2="170" y2="104"/>
+   <line class="lane" x1="290" y1="118" x2="290" y2="440"/>
+   <!-- 1 -->
+   <path class="late" d="M170 52 L40 246" marker-end="url(#ah)"/>
+   <rect x="120" y="38" width="94" height="18" fill="var(--bg)"/>
+   <text class="m" x="167" y="51" text-anchor="middle">$/connect 1:1</text>
+   <text x="178" y="76"><tspan class="en">in flight…</tspan><tspan class="ja">配送中…</tspan></text>
+   <!-- reload -->
+   <path d="M162 98l16 12M178 98l-16 12" stroke="var(--ink)" stroke-width="1.6"/>
+   <text x="186" y="109"><tspan class="en">reloads</tspan><tspan class="ja">リロード</tspan></text>
+   <!-- 2 -->
+   <path class="ok" d="M290 140 L42 140" marker-end="url(#ah)"/>
+   <text class="m" x="226" y="133" text-anchor="middle">$/connect 2:1</text>
+   <path class="ok" d="M40 172 L288 172" marker-end="url(#ah)"/>
+   <text class="m" x="165" y="165" text-anchor="middle">result 2:1 + port B</text>
+   <text x="165" y="194" text-anchor="middle" class="mute"><tspan class="en">both connected on B</tspan><tspan class="ja">B で両者が接続</tspan></text>
+   <!-- late arrives -->
+   <circle cx="40" cy="248" r="4" class="r"/>
+   <text x="58" y="250"><tspan class="en">late 1:1 arrives: a new id,</tspan><tspan class="ja">遅れた 1:1 が到着。未知の id</tspan></text>
+   <text x="58" y="266"><tspan class="en">so accept: close B, open C</tspan><tspan class="ja">なので受理: B を閉じ C を開く</tspan></text>
+   <path class="bad" d="M40 292 L288 292" marker-end="url(#ah)"/>
+   <text class="m" x="165" y="285" text-anchor="middle" style="fill:var(--red)">result 1:1 + port C</text>
+   <!-- outcome -->
+   <rect x="8" y="314" width="324" height="58" fill="var(--bg)" stroke="var(--red)"/>
+   <text x="18" y="334" style="fill:var(--red)" font-weight="600"><tspan class="en">Without R7: load 2 ignores it.</tspan><tspan class="ja">R7 なし: 2回目は応答を無視</tspan></text>
+   <text x="18" y="353"><tspan class="en">Parent on C, child on B. Both "connected",</tspan><tspan class="ja">親は C、子は B。両方「接続中」なのに</tspan></text>
+   <text x="18" y="366"><tspan class="en">nothing gets through, forever.</tspan><tspan class="ja">何も届かない状態が永遠に続く。</tspan></text>
+   <rect x="8" y="382" width="324" height="58" fill="var(--bg)" stroke="var(--blue)"/>
+   <text x="18" y="402" style="fill:var(--blue)" font-weight="600"><tspan class="en">With R7: a result for another attempt</tspan><tspan class="ja">R7 あり: 別の試行への応答は</tspan></text>
+   <text x="18" y="421"><tspan class="en">ends the session; the child sends</tspan><tspan class="ja">セッション終了の合図。子は $/connect 2:2 を</tspan></text>
+   <text x="18" y="434"><tspan class="en">$/connect 2:2 and the two converge.</tspan><tspan class="ja">送り直し、両者は収束する。</tspan></text>
+  </svg>
+  <div class="legend"><div><span class="en"><b>Violated:</b> HandshakeConverges, when rule R7 is removed (mutant <code>MutantNoHeal</code>).</span><span class="ja"><b>違反:</b> 規則 R7 を外すと HandshakeConverges が破れる(ミュータント <code>MutantNoHeal</code>)。</span></div><div><span class="en"><b>Holds:</b> with R7, in every state of every configuration TLC explores.</span><span class="ja"><b>成立:</b> R7 があれば、TLC が探索する全構成の全状態で成り立つ。</span></div></div>
+ </figure>
+</div></div>
+
+<div class="wrap">
+ <div class="nums" id="proof-nums">
+  <div><strong>1,248,242</strong><span class="en">distinct states explored, over 7 configurations</span><span class="ja">探索した相異なる状態(7 構成の合計)</span></div>
+  <div><strong>9 / 9</strong><span class="en">properties hold, and each one's mutant is caught</span><span class="ja">性質がすべて成立。対応するミュータントもすべて検出</span></div>
+  <div><strong>11</strong><span class="en">protocol rules the model added to the design</span><span class="ja">モデルが設計に追加したプロトコル規則</span></div>
+  <div><strong>7 / 7</strong><span class="en">configs where the real <code>step()</code> matches TLC's state count and depth</span><span class="ja">実装の <code>step()</code> が TLC の状態数・深さと一致した構成</span></div>
+  <div><strong><span class="en">Every PR</span><span class="ja">毎 PR</span></strong><span class="en">TLC and the conformance explorer rerun in CI</span><span class="ja">TLC と適合性検査を CI で再実行</span></div>
+ </div>
+
+ <section class="s" aria-labelledby="h-what">
+  <div class="sm"><b>§1</b><span class="en">What it is</span><span class="ja">概要</span></div>
+  <div>
+   <h2 id="h-what"><span class="en">A contract, a parent, a child. That is the whole API shape.</span><span class="ja">契約、親、子。API の形はこれで全部です。</span></h2>
+   <p><span class="en"><code>window.postMessage</code> is fine for one-off events, but nothing correlates a request with its response, every payload is <code>unknown</code>, and a reloaded window leaves your promises hanging. iwpc gives you a typed <code>await</code> with timeouts, cancellation that reaches the other window, a typed error hierarchy, and a connection that survives the other window reloading.</span><span class="ja"><code>window.postMessage</code> は単発のイベントには十分ですが、リクエストと応答を対応づける仕組みがなく、届く値はすべて <code>unknown</code>、相手がリロードすると Promise は宙に浮きます。iwpc は型付きの <code>await</code> に加えて、タイムアウト、相手ウィンドウまで届くキャンセル、型付きのエラー階層、相手のリロードをまたいで続く接続を提供します。</span></p>
+   <div class="tri">
+    <div><div class="fh"><b>contract.ts</b><button type="button" data-copy-pre><span class="en">Copy</span><span class="ja">コピー</span></button></div>
+<pre><code class="ts">import { defineContract } from '@silurus/iwpc';
+import * as v from 'valibot';
+
+// What the child offers the parent.
+// Any Standard Schema library works.
+export const childApi = defineContract({
+  greet: {
+    params: v.object({ name: v.string() }),
+    result: v.string()
+  }
+});
+
+// What the parent offers the child.
+// No `result`: a notification.
+export const parentApi = defineContract({
+  log: { params: v.object({ line: v.string() }) }
+});</code></pre>
+     <div class="note"><span class="en">Both windows import it. Types are inferred from the schemas.</span><span class="ja">両方のウィンドウがこれを import します。型はスキーマから推論されます。</span></div></div>
+    <div><div class="fh"><b>parent.ts</b><button type="button" data-copy-pre><span class="en">Copy</span><span class="ja">コピー</span></button></div>
+<pre><code class="ts">import { createIwpc, implement } from '@silurus/iwpc';
+import { childApi, parentApi } from './contract';
+
+// One iwpc per window. `serve` is what
+// this window offers to its peers.
+const iwpc = createIwpc(window, {
+  serve: implement(parentApi, {
+    log: ({ line }) => console.log(`child: ${line}`)
+  })
+});
+
+async function openChild(): Promise&lt;void&gt; {
+  // Call it from a click: open() calls
+  // window.open() for you.
+  const child = await iwpc.open('/child/', { remote: childApi });
+  const greeting = await child.call.greet({ name: 'Ada' }); // string
+  console.log(greeting);
+}
+
+document.querySelector('button')?.addEventListener('click', () => {
+  void openChild();
+});</code></pre>
+     <div class="note"><span class="en"><code>greeting</code> is a <code>string</code>, validated against <code>result</code> on arrival.</span><span class="ja"><code>greeting</code> は <code>string</code> 型。到着時に <code>result</code> スキーマで検証済みです。</span></div></div>
+    <div><div class="fh"><b>child.ts</b><button type="button" data-copy-pre><span class="en">Copy</span><span class="ja">コピー</span></button></div>
+<pre><code class="ts">import { createIwpc, implement } from '@silurus/iwpc';
+import { childApi, parentApi } from './contract';
+
+const iwpc = createIwpc(window, {
+  serve: implement(childApi, {
+    // `name` has been validated by
+    // the contract's schema.
+    greet: ({ name }) => `Hello, ${name}!`
+  })
+});
+
+// Finds the opener, the parent frame or
+// the noopener channel by itself.
+const parent = await iwpc.parent({ remote: parentApi });
+parent.notify.log({ line: 'child is ready' });</code></pre>
+     <div class="note"><span class="en">The same child code works for a popup, an iframe and a <code>noopener</code> window.</span><span class="ja">ポップアップでも iframe でも <code>noopener</code> でも、子のコードは同じです。</span></div></div>
+   </div>
+  </div>
+ </section>
+
+ <section class="s" id="proof" aria-labelledby="h-proof">
+  <div class="sm"><b>§2</b><span class="en">Verification</span><span class="ja">検証</span></div>
+  <div>
+   <h2 id="h-proof"><span class="en">Nine properties, each with a mutant that proves the check can fail.</span><span class="ja">九つの性質。それぞれに「検査が失敗しうる」ことを示すミュータント。</span></h2>
+   <p><span class="en">The handshake, reloads, and the life of every call and handler are a TLA+ model, checked with TLC. For each property, a deliberately broken variant of the model (a <em>mutant</em>) must be caught, or the check is not trusted. The implementation's core is a pure <code>step(state, event) → [state, effects]</code> function; an explorer runs a parent and a child <code>step</code> together and maps every state it reaches onto the model's variables: for all seven configurations, exactly TLC's distinct-state count and depth.</span><span class="ja">ハンドシェイク、リロード、すべての呼び出しとハンドラのライフサイクルを TLA+ でモデル化し、TLC で検査しています。性質ごとに、わざと壊したモデル(<em>ミュータント</em>)を用意し、それが検出されなければ検査そのものを信用しません。実装の中核は純粋関数 <code>step(state, event) → [state, effects]</code> です。親と子の <code>step</code> を組み合わせて探索し、到達した全状態をモデルの変数に写すと、7 構成すべてで TLC の状態数・深さと完全に一致します。</span></p>
+   <div class="tw"><table class="stack">
+    <thead><tr><th><span class="en">Property</span><span class="ja">性質</span></th><th><span class="en">Says</span><span class="ja">内容</span></th><th><span class="en">Harm if broken</span><span class="ja">破れたときの害</span></th><th><span class="en">Mutant caught</span><span class="ja">検出したミュータント</span></th></tr></thead>
+    <tbody id="props"></tbody>
+   </table></div>
+   <div class="cols2" style="margin-top:28px">
+    <div><h3><span class="en">What the model does not cover</span><span class="ja">モデルが扱わないこと</span></h3>
+     <ul class="lim">
+      <li><span class="en">The browser itself. Real-browser handshake tests and the demo's Playwright suite cover that.</span><span class="ja">ブラウザそのもの。実ブラウザでのハンドシェイクテストとデモの Playwright テストが担当します。</span></li>
+      <li><span class="en">Payloads and schema validation (tested, not modelled), <code>bus()</code>, a parent page reloading.</span><span class="ja">ペイロードとスキーマ検証(テストで確認、モデル外)、<code>bus()</code>、親ページのリロード。</span></li>
+      <li><span class="en">Sizes beyond the bounds: two page loads, two attempts, one or two calls, one fault. A pass covers these bounds.</span><span class="ja">上限を超える規模。ページロード 2 回、試行 2 回、呼び出し 1〜2 件、障害 1 件までが検査範囲です。</span></li>
+     </ul></div>
+    <div><h3><span class="en">Run it yourself</span><span class="ja">自分で実行する</span></h3>
+<pre style="border:1px solid var(--rule)"><code>packages/iwpc/spec/check.sh --all   # ~80 s
+pnpm --filter @silurus/iwpc test:model   # ~50 s</code></pre>
+     <p class="mute" style="margin-top:10px"><span class="en">Times from the spec README, on an M-series Mac. Java 11+ for TLC.</span><span class="ja">時間は仕様 README の記載(M シリーズ Mac)。TLC には Java 11 以上が必要です。</span></p>
+     <a class="btn sec" href="#proof"><span class="en">Read: how it is verified →</span><span class="ja">読む: 検証の方法 →</span></a></div>
+   </div>
+  </div>
+ </section>
+
+ <section class="s" aria-labelledby="h-modes">
+  <div class="sm"><b>§3</b><span class="en">Connections</span><span class="ja">接続</span></div>
+  <div>
+   <h2 id="h-modes"><span class="en">One API over three kinds of connection.</span><span class="ja">三種類の接続を、一つの API で。</span></h2>
+   <div class="tw"><table class="stack">
+    <thead><tr><th><span class="en">Mode</span><span class="ja">モード</span></th><th><span class="en">Parent calls</span><span class="ja">親側</span></th><th><span class="en">Session runs on</span><span class="ja">セッションの経路</span></th><th><span class="en">Origin</span><span class="ja">オリジン</span></th></tr></thead>
+    <tbody>
+     <tr><td><span class="en">Window (default)</span><span class="ja">ウィンドウ(既定)</span></td><td><code>iwpc.open(url)</code> · <code>iwpc.attach(frame)</code></td><td><span class="en">a dedicated <code>MessageChannel</code> per connection</span><span class="ja">接続ごとに専用の <code>MessageChannel</code></span></td><td><span class="en">cross-origin, exact origin named</span><span class="ja">クロスオリジン可(オリジンを厳密に指定)</span></td></tr>
+     <tr><td><code>noopener</code></td><td><code>open(url, { noopener: true })</code></td><td><span class="en">a per-session <code>BroadcastChannel</code></span><span class="ja">セッションごとの <code>BroadcastChannel</code></span></td><td><span class="en">same origin only</span><span class="ja">同一オリジンのみ</span></td></tr>
+     <tr><td><span class="en">Custom</span><span class="ja">カスタム</span></td><td><code>iwpc.connect(transport)</code></td><td><span class="en">your <code>Transport</code>: a worker, a WebSocket, a test pipe</span><span class="ja">任意の <code>Transport</code>(Worker、WebSocket、テスト用パイプ)</span></td><td>—</td></tr>
+    </tbody></table></div>
+   <p style="margin-top:16px" class="mute"><span class="en">The child always starts the handshake, and its code is the same in every mode: <code>iwpc.parent()</code>. When the child reloads, the parent keeps the same <code>Peer</code>: <code>connected → reconnecting → connected</code>.</span><span class="ja">ハンドシェイクは常に子から始まり、子のコードはどのモードでも <code>iwpc.parent()</code> だけです。子がリロードしても親の <code>Peer</code> は同じオブジェクトのまま <code>connected → reconnecting → connected</code> と遷移します。</span></p>
+  </div>
+ </section>
+
+ <section class="s" id="demos" aria-labelledby="h-demos">
+  <div class="sm"><b>§4</b><span class="en">Demos</span><span class="ja">デモ</span></div>
+  <div>
+   <h2 id="h-demos"><span class="en">Three live demos, each in both window modes.</span><span class="ja">三つのライブデモ。それぞれ二つのウィンドウモードで。</span></h2>
+   <p class="mute"><span class="en">They open real popup windows, so allow popups for this site.</span><span class="ja">実際にポップアップを開くので、このサイトのポップアップを許可してください。</span></p>
+   <div class="demos">
+    <div class="demo"><svg viewBox="0 0 200 70" aria-hidden="true"><rect x="2" y="8" width="80" height="56" fill="none" stroke="currentColor"/><rect x="118" y="8" width="80" height="56" fill="none" stroke="currentColor"/><text x="42" y="44" text-anchor="middle" font-size="22" fill="currentColor" font-family="IBM Plex Mono">7</text><text x="158" y="44" text-anchor="middle" font-size="22" fill="currentColor" font-family="IBM Plex Mono">7</text><path d="M86 30h28M114 42H86" stroke="var(--blue)" stroke-width="1.5"/></svg>
+     <h3><span class="en">Counter sync</span><span class="ja">カウンター同期</span></h3><p class="mute"><span class="en">Each side increments the other with a notification, plus a validated call the child can reject.</span><span class="ja">通知で互いのカウンターを増やします。子が拒否できる検証付き呼び出しも。</span></p>
+     <div class="row"><a href="#demos">MessagePort</a><a href="#demos">noopener</a></div></div>
+    <div class="demo"><svg viewBox="0 0 200 70" aria-hidden="true"><rect x="2" y="8" width="80" height="56" fill="none" stroke="currentColor"/><rect x="118" y="14" width="80" height="44" fill="none" stroke="currentColor"/><rect x="132" y="26" width="16" height="16" fill="var(--blue)"/><rect x="152" y="26" width="16" height="16" fill="var(--red)"/><text x="42" y="42" text-anchor="middle" font-size="11" fill="currentColor" font-family="IBM Plex Mono">await</text><path d="M86 30h28" stroke="var(--blue)" stroke-width="1.5"/><path d="M114 44H86" stroke="var(--blue)" stroke-width="1.5" stroke-dasharray="3 3"/></svg>
+     <h3><span class="en">Async return values</span><span class="ja">非同期の戻り値</span></h3><p class="mute"><span class="en">A child window as a remote dialog: pick a colour, confirm, type text. Abort, and the dialog's handler is told.</span><span class="ja">子ウィンドウをリモートダイアログとして使い、色・確認・テキストを受け取ります。中断すればダイアログ側のハンドラにも伝わります。</span></p>
+     <div class="row"><a href="#demos">MessagePort</a><a href="#demos">noopener</a></div></div>
+    <div class="demo"><svg viewBox="0 0 200 70" aria-hidden="true"><rect x="2" y="20" width="60" height="44" fill="none" stroke="currentColor"/><rect x="120" y="2" width="44" height="30" fill="none" stroke="currentColor"/><rect x="138" y="22" width="44" height="30" fill="none" stroke="currentColor" style="fill:var(--bg)"/><rect x="154" y="38" width="44" height="30" fill="none" stroke="currentColor" style="fill:var(--bg)"/><path d="M66 40h50M66 44l70 0M66 48h86" stroke="var(--blue)" stroke-width="1.2"/></svg>
+     <h3><span class="en">Fan-out</span><span class="ja">ファンアウト</span></h3><p class="mute"><span class="en">One loop on the parent notifies every child it opened. Open several and watch them tick together.</span><span class="ja">親の一つのループが、開いた子すべてに通知します。いくつも開いて同時に動く様子を確認できます。</span></p>
+     <div class="row"><a href="#demos">MessagePort</a><a href="#demos">noopener</a></div></div>
+   </div>
+  </div>
+ </section>
+
+ <section class="s" aria-labelledby="h-inst">
+  <div class="sm"><b>§5</b><span class="en">Install</span><span class="ja">導入</span></div>
+  <div>
+   <h2 id="h-inst"><span class="en">No runtime dependencies. Bring your schema library.</span><span class="ja">ランタイム依存なし。スキーマライブラリはお好みで。</span></h2>
+<pre style="border:1px solid var(--rule);max-width:520px"><code>pnpm add @silurus/iwpc
+# or
+npm install @silurus/iwpc</code></pre>
+   <div class="tw"><table class="stack">
+    <thead><tr><th><span class="en">Entry point</span><span class="ja">エントリポイント</span></th><th><span class="en">What it has</span><span class="ja">内容</span></th></tr></thead>
+    <tbody>
+     <tr><td><code>@silurus/iwpc</code></td><td><span class="en"><code>createIwpc</code>, <code>defineContract</code>, <code>implement</code>, transports, error classes, types. No React.</span><span class="ja"><code>createIwpc</code>、<code>defineContract</code>、<code>implement</code>、トランスポート、エラークラス、型。React 不要。</span></td></tr>
+     <tr><td><code>@silurus/iwpc/react</code></td><td><span class="en">Hooks: <code>useIwpc</code>, <code>useParent</code>, <code>usePeerState</code>, <code>useBus</code>, <code>useBusListener</code>. React 18 and 19.</span><span class="ja">フック: <code>useIwpc</code>、<code>useParent</code>、<code>usePeerState</code>、<code>useBus</code>、<code>useBusListener</code>。React 18 / 19。</span></td></tr>
+     <tr><td><code>@silurus/iwpc/testing</code></td><td><span class="en"><code>createMemoryTransportPair</code>: an in-memory pipe for testing without windows.</span><span class="ja"><code>createMemoryTransportPair</code>: ウィンドウなしでテストするためのインメモリのパイプ。</span></td></tr>
+    </tbody></table></div>
+  </div>
+ </section>
+</div>
+</main>
+
+<footer><div class="wrap fgrid">
+ <div><a class="mark" href="#top" style="color:var(--ink)">iwpc</a><p style="margin-top:8px"><span class="en">Type-safe RPC between browser windows. MIT licence. Coming from 0.x? v1 is a rewrite; read the migration guide.</span><span class="ja">ブラウザウィンドウ間の型安全な RPC。MIT ライセンス。0.x からの移行は、v1 が全面的な書き直しのため移行ガイドを参照してください。</span></p></div>
+ <div><p class="ft"><span class="en">Docs</span><span class="ja">ドキュメント</span></p><a href="docs.html"><span class="en">Getting started</span><span class="ja">はじめに</span></a><a href="docs.html"><span class="en">Cancellation</span><span class="ja">キャンセル</span></a><a href="docs.html"><span class="en">Migration from 0.x</span><span class="ja">0.x からの移行</span></a></div>
+ <div><p class="ft"><span class="en">Project</span><span class="ja">プロジェクト</span></p><a href="https://github.com/yukiyokotani/inter-window-procedure-call">GitHub</a><a href="https://www.npmjs.com/package/@silurus/iwpc">npm</a><a href="#proof"><span class="en">Changelog</span><span class="ja">変更履歴</span></a></div>
+ <div><p class="ft"><span class="en">Proof</span><span class="ja">証明</span></p><a href="#proof">TLA+ model</a><a href="#proof"><span class="en">Properties</span><span class="ja">性質一覧</span></a><a href="#proof"><span class="en">Protocol rules R1–R11</span><span class="ja">プロトコル規則 R1–R11</span></a></div>
+</div></footer>
+
+<script>
+{
+const R=document.documentElement;
+const S={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const props=[
+ ['SettleOnce','Every call settles at most once.','すべての呼び出しは高々一度だけ決着する。','A promise resolves after it was rejected: the caller saw a timeout, then acts on a late result.','reject 済みの Promise が後から resolve し、タイムアウトを見た呼び出し側が遅れた結果で動く。','MutantNoPendingGuard'],
+ ['NoStaleDelivery','A call settled by a response is settled by the answer to its own request.','応答で決着する呼び出しは、必ず自分のリクエストへの応答で決着する。','Data from the previous page load is presented as this one’s.','前のページロードのデータが、今回の結果として返る。','MutantSharedChannel + MutantNoEpochInIds'],
+ ['EventualSettle','Every pending call eventually settles.','保留中の呼び出しは必ずいつか決着する。','<code>await peer.call.x()</code> hangs forever when the other window vanishes.','相手が黙って消えると <code>await peer.call.x()</code> が永遠に返らない。','MutantNoTimeout'],
+ ['ClosedIsQuiet','A closed peer has no pending call, handler, transport or timer, and sends nothing.','閉じたピアは呼び出し・ハンドラ・トランスポート・タイマーを持たず、何も送らない。','Disposed peers leak timers and promises and keep talking.','dispose 後もタイマーと Promise が漏れ、通信を続ける。','MutantDisposeKeepsWork'],
+ ['SessionIsolation','Every running handler and pending call belongs to the current session.','実行中のハンドラと保留中の呼び出しは、すべて現在のセッションに属する。','A request meant for the old page runs on the new one, and no abort reaches it.','古いページ宛てのリクエストが新しいページで実行され、abort も届かない。','MutantSharedChannel'],
+ ['SingleTransport','The parent never holds two open transports for its child.','親が一つの子に対して二つのトランスポートを開くことはない。','Two live sessions for one peer: split messages, duplicates, leaks.','一つの相手に二つのセッション。メッセージの分裂、重複、リーク。','MutantKeepOldLink'],
+ ['HandshakeConverges','Eventually both sides are connected on the same transport, or one has closed, or the child is gone.','いずれ両者が同じトランスポートで接続するか、どちらかが閉じるか、子が消える。','Both sides say <code>connected</code>, nothing gets through, forever.','両方 <code>connected</code> なのに何も届かない状態が永遠に続く。','MutantNoHeal'],
+ ['CancelIsSafe','A handler’s signal aborts at most once; an aborted call never settles again.','ハンドラのシグナルの abort は高々一度。中断した呼び出しは再び決着しない。','Abort listeners run twice; a cancelled call later resolves.','abort リスナーが二度走る。キャンセルした呼び出しが後で resolve する。','MutantAbortTwice'],
+ ['AnswerOnce','The callee sends at most one response per request.','呼ばれた側は 1 リクエストにつき高々 1 つしか応答しない。','Two responses for one id: a JSON-RPC violation another peer may act on twice.','同じ id に二つの応答。JSON-RPC 違反で、相手が二度処理しうる。','MutantCancelReplies']];
+document.getElementById('props').innerHTML=props.map(p=>`<tr><td><b>${p[0]}</b> <span class="pill ok">holds</span></td><td><span class="en">${p[1]}</span><span class="ja">${p[2]}</span></td><td><span class="en">${p[3]}</span><span class="ja">${p[4]}</span></td><td><code>${p[5]}</code> <span class="pill no">caught</span></td></tr>`).join('');
+function relabel(){for(const t of document.querySelectorAll('table.stack')){for(const r of [...t.rows].slice(1))[...r.cells].forEach((c,i)=>{const th=t.rows[0].cells[i];const s=th.querySelector(R.lang==='ja'?'.ja':'.en');c.dataset.l=(s||th).textContent})}}
+function hl(src){const e=src.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');return e.replace(/(\/\/[^\n]*|#[^\n]*)|('(?:[^'\\\n])*'|`[^`]*`)|\b(import|from|export|const|let|async|await|function|return|new|type|if|throw|void|try|catch|of|for|as)\b|\b([A-Za-z_]\w*)(?=\()/g,(m,c,s,k,f)=>c?`<span class="c">${c}</span>`:s?`<span class="st">${s}</span>`:k?`<span class="k">${k}</span>`:`<span class="f">${f}</span>`)}
+for(const c of document.querySelectorAll('pre code.ts'))c.innerHTML=hl(c.textContent);
+for(const p of document.querySelectorAll('pre'))p.tabIndex=0;
+function setLang(l){R.lang=l;document.title=R.dataset[l==='ja'?'titleJa':'titleEn'];S.set('iwpc-lang',l);relabel();if(l==='ja'&&location.hash!=='#ja')history.replaceState(null,'','#ja');if(l==='en'&&location.hash==='#ja')history.replaceState(null,'',location.pathname)}
+setLang(location.hash==='#ja'?'ja':(S.get('iwpc-lang')||'en'));
+document.getElementById('lang').addEventListener('click',()=>setLang(R.lang==='ja'?'en':'ja'));
+const th=S.get('iwpc-theme');if(th)R.dataset.theme=th;
+document.getElementById('theme').addEventListener('click',()=>{const dark=R.dataset.theme?R.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;R.dataset.theme=dark?'light':'dark';S.set('iwpc-theme',R.dataset.theme)});
+document.addEventListener('click',async ev=>{const b=ev.target.closest('[data-copy],[data-copy-pre]');if(!b)return;const txt=b.dataset.copy??b.closest('div').parentElement.querySelector('pre').textContent;try{await navigator.clipboard.writeText(txt);b.dataset.done='';const o=b.innerHTML;b.textContent=R.lang==='ja'?'コピーしました':'Copied';setTimeout(()=>{b.innerHTML=o},1400)}catch(e){}});
+}
+</script>
+</body>
+</html>

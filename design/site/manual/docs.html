@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en" data-title-en="Cancellation and timeouts — iwpc" data-title-ja="キャンセルとタイムアウト — iwpc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cancellation and timeouts — iwpc</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm and fast; this is the page people will read most.
+   IDEA: a reference manual's opening spread: the shell (sidebar, search, language) is visible from the first second.
+   PICTURE: the code sample, full width, with a file name and copy.
+   COLOUR and TYPE: white and near-black, one teal for links and state. Geist (continuity with today's site) + Noto Sans JP, Geist Mono.
+   LAYOUT: docs shell: sticky top bar with search, left nav, a 760px column; on a phone the nav is a sheet and search a full-screen dialog. */
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#0b0c0e);--ink:light-dark(#0f1114,#ecedef);--mute:light-dark(#5a5f69,#9da2ab);--faint:light-dark(#f5f6f7,#141619);
+ --rule:light-dark(#e4e6e9,#23262b);--acc:light-dark(#0b6f6a,#5cc8c0);--accbg:light-dark(#e6f3f2,#0f2423);
+ --code:light-dark(#fafafa,#0f1113);--kw:light-dark(#a3305b,#ff8fb3);--str:light-dark(#0b6f6a,#7fd8cf);--com:light-dark(#6b7079,#80858e);--fn:light-dark(#3a4bb8,#a8b4ff);--bad:light-dark(#b42318,#ff8a7a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+html[lang=ja] .en,html[lang=en] .ja{display:none!important}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 Geist,"Noto Sans JP",system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+html[lang=ja] body{font-family:Geist,"Noto Sans JP",system-ui,sans-serif;line-height:1.85}
+a{color:var(--acc);text-underline-offset:3px}
+code,pre,kbd{font-family:"Geist Mono",ui-monospace,monospace}
+code{font-size:.88em;overflow-wrap:anywhere}
+:not(pre)>code{background:var(--faint);border:1px solid var(--rule);border-radius:5px;padding:1px 5px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--rule)}
+.bar{display:flex;align-items:center;gap:14px;height:60px;padding:0 20px;max-width:1440px;margin:0 auto}
+.logo{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--ink);text-decoration:none;font-size:16px}
+.logo .v{font:500 12px "Geist Mono",monospace;color:var(--mute);border:1px solid var(--rule);border-radius:999px;padding:1px 7px}
+.search{display:flex;align-items:center;gap:10px;flex:0 1 340px;margin-left:24px;min-height:40px;padding:0 10px 0 12px;border:1px solid var(--rule);border-radius:8px;background:var(--faint);color:var(--mute);font:inherit;font-size:14px;cursor:pointer;text-align:left}
+.search span{flex:1}
+kbd{font-size:12px;border:1px solid var(--rule);border-radius:4px;padding:0 5px;background:var(--bg);color:var(--mute)}
+.right{display:flex;align-items:center;gap:4px;margin-left:auto}
+.right a{color:var(--ink);text-decoration:none;font-size:14.5px;padding:10px}
+.right a:hover{color:var(--acc)}
+.ib{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;border:1px solid transparent;border-radius:8px;background:none;color:var(--ink);font:500 14px Geist,"Noto Sans JP",sans-serif;cursor:pointer;padding:0 8px}
+.ib:hover{border-color:var(--rule)}
+#menu{display:none}
+.shell{display:grid;grid-template-columns:248px minmax(0,1fr);max-width:1440px;margin:0 auto}
+nav.side{position:sticky;top:60px;height:calc(100vh - 60px);overflow:auto;padding:24px 16px 40px 20px;border-right:1px solid var(--rule);font-size:14.5px}
+.side h4{font-size:12.5px;font-weight:600;color:var(--ink);margin:20px 0 4px 10px}
+.side h4:first-child{margin-top:0}
+.side a{display:block;color:var(--mute);text-decoration:none;padding:6px 10px;border-radius:6px}
+.side a:hover{color:var(--ink);background:var(--faint)}
+.side a[aria-current]{color:var(--acc);background:var(--accbg);font-weight:500}
+main{padding:48px clamp(16px,5vw,64px) 80px;display:grid;grid-template-columns:minmax(0,820px);justify-content:center}
+.eyebrow{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 18px}
+.tag{font-size:13px;border:1px solid var(--rule);border-radius:999px;padding:2px 10px;color:var(--mute)}
+.tag b{color:var(--acc);font-weight:600}
+h1{font-size:clamp(32px,4vw,44px);line-height:1.1;letter-spacing:-.025em;font-weight:600;margin:0 0 14px;text-wrap:balance}
+html[lang=ja] h1{letter-spacing:-.01em;line-height:1.35;font-size:clamp(28px,3.4vw,38px)}
+.lede{font-size:18px;color:var(--mute);margin:0 0 28px;max-width:40em}
+html[lang=ja] .lede{font-size:16.5px}
+h2{font-size:22px;letter-spacing:-.01em;font-weight:600;margin:56px 0 8px;scroll-margin-top:80px}
+h2 a.anc{color:inherit;text-decoration:none}
+h2 a.anc:hover::after{content:" #";color:var(--mute)}
+p{margin:0 0 14px}
+.box{border:1px solid var(--rule);border-radius:10px;overflow:hidden;background:var(--code)}
+.tabs{display:flex;align-items:center;border-bottom:1px solid var(--rule);background:var(--bg);padding:0 6px;overflow-x:auto}
+.tabs [role=tab]{font:500 13.5px "Geist Mono",monospace;color:var(--mute);background:none;border:0;border-bottom:2px solid transparent;min-height:42px;padding:0 10px;cursor:pointer;white-space:nowrap}
+.tabs [role=tab][aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc)}
+.tl{display:flex}
+.tabs .cp{margin-left:auto;font:500 13px Geist,"Noto Sans JP",sans-serif;color:var(--mute);background:none;border:1px solid var(--rule);border-radius:6px;min-height:32px;padding:0 10px;cursor:pointer;flex:none}
+pre{margin:0;padding:16px 18px;font-size:13.5px;line-height:1.7;overflow-x:auto}
+.k{color:var(--kw)}.st{color:var(--str)}.c{color:var(--com)}.f{color:var(--fn)}
+.cap{font-size:14px;color:var(--mute);margin-top:10px}
+.qs{display:grid;grid-template-columns:minmax(0,1fr) 200px;gap:20px;align-items:start}
+.qs svg{width:100%;height:auto}
+.qs svg text{font-family:Geist,"Noto Sans JP",sans-serif;font-size:12px;fill:var(--ink)}
+.qs svg .m{font-family:"Geist Mono",monospace;font-size:11px;fill:var(--mute)}
+.qs svg .hot{fill:var(--acc)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
+.card{display:block;border:1px solid var(--rule);border-radius:10px;padding:14px 16px;text-decoration:none;color:var(--ink);transition:border-color .15s}
+.card:hover{border-color:var(--acc)}
+.card b{font-weight:600;display:block}
+.card span{color:var(--mute);font-size:14.5px}
+.ver{border:1px solid var(--rule);border-radius:12px;padding:20px;margin-top:14px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.stats div{border-left:2px solid var(--acc);padding-left:12px}
+.stats strong{display:block;font-size:24px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stats span{font-size:13.5px;color:var(--mute);display:block}
+ol.trace{list-style:none;counter-reset:t;margin:0;padding:0;border-top:1px solid var(--rule)}
+ol.trace li{counter-increment:t;display:grid;grid-template-columns:2.4em 8.5em minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--rule);font-size:14.5px}
+ol.trace li::before{content:counter(t);font:500 13px "Geist Mono",monospace;color:var(--mute);padding-top:2px}
+ol.trace .who{font:500 13px "Geist Mono",monospace;color:var(--mute);padding-top:2px}
+ol.trace li.x{color:var(--bad)}ol.trace li.x .who{color:var(--bad)}
+ol.trace li.ok{color:var(--acc)}ol.trace li.ok .who{color:var(--acc)}
+.demos{border:1px solid var(--rule);border-radius:10px;margin-top:14px}
+.demos .r{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--rule)}
+.demos .r:last-child{border-bottom:0}
+.demos b{font-weight:600}
+.demos p{margin:0;color:var(--mute);font-size:14.5px}
+.demos .go{display:flex;gap:6px}
+.demos .go a{font-size:13.5px;border:1px solid var(--rule);border-radius:6px;min-height:40px;display:inline-flex;align-items:center;padding:0 10px;text-decoration:none;color:var(--ink);white-space:nowrap}
+.demos .go a:hover{border-color:var(--acc);color:var(--acc)}
+table{border-collapse:collapse;width:100%;font-size:14.5px;margin-top:12px}
+th,td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:600;font-size:13.5px;color:var(--mute)}
+footer{border-top:1px solid var(--rule);padding:28px 20px 48px;font-size:14px;color:var(--mute)}
+footer .in{max-width:1440px;margin:0 auto;display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center}
+footer a{color:var(--mute);text-decoration:none;padding:8px 0}
+footer a:hover{color:var(--ink)}
+main.doc{display:grid;grid-template-columns:minmax(0,760px) 200px;gap:48px;justify-content:center}
+.crumb{font-size:14px;color:var(--mute);margin:0 0 8px}
+.fname{font:500 13.5px "Geist Mono",monospace;padding:10px}
+.call{border:1px solid var(--rule);border-left:3px solid var(--bad);border-radius:8px;padding:10px 14px;margin:16px 0;font-size:15px}
+.call.ver2{border-left-color:var(--acc)}
+ul{padding-left:1.2em}li{margin-bottom:6px}
+.meta{display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between;font-size:14px;color:var(--mute);margin-top:40px;padding-top:16px;border-top:1px solid var(--rule)}
+.pn{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:20px}
+.pn a{border:1px solid var(--rule);border-radius:10px;padding:12px 14px;text-decoration:none;color:var(--ink);font-weight:500}
+.pn a:hover{border-color:var(--acc)}.pn small{display:block;color:var(--mute);font-weight:400}.pn a+a{text-align:right}
+.toc{position:sticky;top:92px;align-self:start;font-size:14px;display:flex;flex-direction:column}
+.toc b{font-weight:600;margin-bottom:6px}
+.toc a{color:var(--mute);text-decoration:none;padding:5px 0 5px 12px;border-left:1px solid var(--rule)}
+.toc a.on{color:var(--acc);border-left-color:var(--acc)}
+@media(max-width:1180px){main.doc{grid-template-columns:minmax(0,760px)}.toc{display:none}}
+/* search dialog */
+dialog{border:1px solid var(--rule);border-radius:12px;padding:0;width:min(620px,calc(100vw - 24px));background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgb(0 0 0/.25);margin-top:12vh}
+dialog::backdrop{background:rgb(0 0 0/.35)}
+.sq{display:flex;align-items:center;border-bottom:1px solid var(--rule);padding:0 14px}
+.sq input{flex:1;font:inherit;font-size:16px;border:0;outline:0;background:none;color:var(--ink);min-height:54px}
+#res{list-style:none;margin:0;padding:8px;max-height:52vh;overflow:auto}
+#res li a{display:block;padding:10px 12px;border-radius:8px;text-decoration:none;color:var(--ink)}
+#res li a small{display:block;color:var(--mute);font-size:13px}
+#res li a[aria-selected=true],#res li a:hover{background:var(--accbg)}
+#res .none{padding:14px 12px;color:var(--mute)}
+.sfoot{border-top:1px solid var(--rule);padding:8px 14px;font-size:12.5px;color:var(--mute)}
+@media(max-width:1000px){.qs{grid-template-columns:1fr}.qs svg{max-width:340px}}
+@media(max-width:860px){.shell{grid-template-columns:1fr}nav.side{display:none;position:fixed;inset:60px 0 0;background:var(--bg);z-index:15;height:auto;border:0}body.open nav.side{display:block}#menu{display:inline-flex}.search{margin-left:auto;flex:0 0 auto}.search span,.search kbd{display:none}.right .hs{display:none}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.grid{grid-template-columns:1fr}}
+@media(max-width:600px){ol.trace li{grid-template-columns:2em minmax(0,1fr)}ol.trace .who{grid-column:2}ol.trace li>span:last-child{grid-column:2}.demos .r{grid-template-columns:1fr}main{padding-top:32px}}
+</style>
+</head>
+<body>
+<header><div class="bar">
+ <button class="ib" id="menu" type="button" aria-expanded="false" aria-controls="side" aria-label="Open navigation">☰</button>
+ <a class="logo" href="index.html"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="1" width="9" height="20" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="12" y="1" width="9" height="20" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 8h6M14 14H8" stroke="var(--acc)" stroke-width="1.8"/></svg>iwpc <span class="v">v1.0</span></a>
+ <button class="search" id="openSearch" type="button" aria-label="Search the docs"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 11l4 4" stroke="currentColor" stroke-width="1.6"/></svg><span><span class="en">Search the docs</span><span class="ja">ドキュメントを検索</span></span><kbd>⌘K</kbd></button>
+ <div class="right">
+  <a class="hs" href="docs.html"><span class="en">Docs</span><span class="ja">ドキュメント</span></a>
+  <a class="hs" href="index.html#demos"><span class="en">Demos</span><span class="ja">デモ</span></a>
+  <a class="hs" href="https://github.com/yukiyokotani/inter-window-procedure-call">GitHub</a>
+  <button class="ib" id="lang" type="button" aria-label="Switch language"><span class="en">日本語</span><span class="ja">EN</span></button>
+  <button class="ib" id="theme" type="button" aria-label="Toggle dark theme"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg></button>
+ </div>
+</div></header>
+
+<div class="shell">
+<nav class="side" id="side" aria-label="Documentation">
+ <h4><span class="en">Overview</span><span class="ja">概要</span></h4>
+ <a href="index.html"><span class="en">Introduction</span><span class="ja">イントロダクション</span></a>
+ <a href="index.html#demos"><span class="en">Live demos</span><span class="ja">ライブデモ</span></a>
+ <a href="index.html#verified"><span class="en">How it is verified</span><span class="ja">検証の方法</span></a>
+ <h4><span class="en">Guide</span><span class="ja">ガイド</span></h4>
+ <a href="docs.html"><span class="en">Getting started</span><span class="ja">はじめる</span></a>
+ <a href="docs.html"><span class="en">Contracts and validation</span><span class="ja">契約と検証</span></a>
+ <a href="docs.html"><span class="en">Connection modes and transports</span><span class="ja">接続モードとトランスポート</span></a>
+ <a href="docs.html"><span class="en">Errors</span><span class="ja">エラー</span></a>
+ <a href="docs.html" aria-current="page"><span class="en">Cancellation and timeouts</span><span class="ja">キャンセルとタイムアウト</span></a>
+ <a href="docs.html"><span class="en">Reload and reconnect</span><span class="ja">リロードと再接続</span></a>
+ <a href="docs.html"><span class="en">The bus</span><span class="ja">バス</span></a>
+ <a href="docs.html">React</a>
+ <a href="docs.html"><span class="en">Testing</span><span class="ja">テスト</span></a>
+ <a href="docs.html"><span class="en">Security</span><span class="ja">セキュリティ</span></a>
+ <h4><span class="en">Reference</span><span class="ja">リファレンス</span></h4>
+ <a href="docs.html"><span class="en">API</span><span class="ja">API</span></a>
+ <a href="docs.html"><span class="en">Migrating from 0.x</span><span class="ja">0.x からの移行</span></a>
+ <a href="docs.html"><span class="en">Changelog</span><span class="ja">変更履歴</span></a>
+</nav>
+
+<main id="top" class="doc">
+<article>
+ <p class="crumb"><span class="en">Guide</span><span class="ja">ガイド</span> / <span class="en">Cancellation and timeouts</span><span class="ja">キャンセルとタイムアウト</span></p>
+ <h1><span class="en">Cancellation and timeouts</span><span class="ja">キャンセルとタイムアウト</span></h1>
+ <p class="lede"><span class="en">Every call ends: through its response, its timeout, its signal, or the end of the session, whichever comes first.</span><span class="ja">すべての呼び出しは、応答・タイムアウト・シグナル・セッション終了のうち最初に起きたもので必ず終わります。</span></p>
+ <h2 id="cancel"><a class="anc" href="#cancel"><span class="en">Cancel a call</span><span class="ja">呼び出しをキャンセルする</span></a></h2>
+ <p><span class="en">Pass a <code>signal</code> per call. Aborting it rejects the call locally with <code>IwpcAbortError</code> <strong>and</strong> sends <code>$/cancel</code>, so the remote handler's <code>ctx.signal</code> fires and it can stop its work.</span><span class="ja">呼び出しごとに <code>signal</code> を渡します。abort すると呼び出しは手元で <code>IwpcAbortError</code> として reject され、<strong>さらに</strong> <code>$/cancel</code> が送られるので、相手側ハンドラの <code>ctx.signal</code> が発火し処理を止められます。</span></p>
+ <div class="box">
+  <div class="tabs"><span class="fname">cancellation.ts</span><button class="cp" type="button"><span class="en">Copy</span><span class="ja">コピー</span></button></div>
+<pre><code class="ts">import {
+  createIwpc,
+  defineContract,
+  implement,
+  type Peer
+} from '@silurus/iwpc';
+import * as v from 'valibot';
+
+const api = defineContract({
+  search: {
+    params: v.object({ query: v.string() }),
+    result: v.array(v.string())
+  }
+});
+
+// The callee: `ctx.signal` aborts when the caller cancels or the session ends.
+export const iwpc = createIwpc(window, {
+  serve: implement(api, {
+    search: async ({ query }, { signal }) => {
+      const response = await fetch(`/search?q=${query}`, { signal });
+      return (await response.json()) as string[];
+    }
+  }),
+  timeout: 10_000 // default for every call of this window (30 s if omitted)
+});
+
+// The caller: a timeout and a signal, per call.
+export async function search(peer: Peer&lt;typeof api&gt;, query: string) {
+  const controller = new AbortController();
+  const results = peer.call.search(
+    { query },
+    { timeout: 2_000, signal: controller.signal }
+  );
+  // controller.abort() rejects `results` with IwpcAbortError *and* fires the
+  // signal of the handler running in the other window.
+  return { results, cancel: () => controller.abort() };
+}</code></pre></div>
+ <div class="call"><b><span class="en">Changed in v1</span><span class="ja">v1 での変更</span></b> <span class="en">In 0.x, abort only abandoned the local promise.</span><span class="ja">0.x では abort は手元の Promise を捨てるだけでした。</span></div>
+ <p><span class="en">The handler is answered at once (<code>-32001</code>, which the caller ignores); whatever it does later is dropped. <code>$/cancel</code> itself sends nothing back.</span><span class="ja">ハンドラ側は即座に <code>-32001</code> で応答済みになり(呼び出し側は無視)、その後の結果は捨てられます。<code>$/cancel</code> 自体は何も返しません。</span></p>
+ <h2 id="timeouts"><a class="anc" href="#timeouts"><span class="en">Timeouts</span><span class="ja">タイムアウト</span></a></h2>
+ <p><span class="en">The default is 30 s. Set it per window with <code>createIwpc(window, { timeout })</code> or per call with <code>{ timeout }</code>. A peer that vanishes without a trace costs you at most the call's timeout.</span><span class="ja">既定は 30 秒。ウィンドウ単位は <code>createIwpc(window, { timeout })</code>、呼び出し単位は <code>{ timeout }</code> で指定します。相手が跡形もなく消えても、失うのは最大でその呼び出しのタイムアウト分です。</span></p>
+ <table><thead><tr><th><span class="en">The call ends by</span><span class="ja">終わり方</span></th><th><span class="en">Rejects with</span><span class="ja">エラー</span></th></tr></thead><tbody>
+  <tr><td><span class="en">its timeout elapsing</span><span class="ja">タイムアウトの経過</span></td><td><code>IwpcTimeoutError</code></td></tr>
+  <tr><td><span class="en">its signal aborting</span><span class="ja">シグナルの abort</span></td><td><code>IwpcAbortError</code></td></tr>
+  <tr><td><span class="en">the session ending</span><span class="ja">セッションの終了</span></td><td><code>IwpcConnectionLostError</code></td></tr>
+  <tr><td><code>dispose()</code></td><td><code>IwpcDisposedError</code></td></tr>
+ </tbody></table>
+ <h2 id="heartbeat"><a class="anc" href="#heartbeat"><span class="en">Heartbeat</span><span class="ja">ハートビート</span></a></h2>
+ <p><span class="en">Browsers do not reliably report a <code>MessagePort</code> closing, and nobody is told when a <code>BroadcastChannel</code> peer goes away. Set <code>heartbeat: { interval, timeout }</code> on a connection to notice a dead link sooner than a call timeout.</span><span class="ja">ブラウザは <code>MessagePort</code> のクローズを確実には通知せず、<code>BroadcastChannel</code> の相手が消えても知らされません。接続に <code>heartbeat: { interval, timeout }</code> を設定すると、呼び出しのタイムアウトより早く気づけます。</span></p>
+ <h2 id="handler"><a class="anc" href="#handler"><span class="en">In the handler</span><span class="ja">ハンドラ側</span></a></h2>
+ <ul>
+  <li><span class="en"><code>ctx.signal</code> also aborts when the session ends (the caller reloaded or closed). For a notification handler it aborts only then.</span><span class="ja"><code>ctx.signal</code> はセッション終了時(呼び出し側のリロードやクローズ)にも abort されます。通知ハンドラではこの場合のみです。</span></li>
+  <li><span class="en"><code>ctx.peer</code> is the connection the call arrived on.</span><span class="ja"><code>ctx.peer</code> は呼び出しが届いた接続です。</span></li>
+ </ul>
+ <div class="call ver2"><b><span class="en">Verified</span><span class="ja">検証済み</span></b> <span class="en"><code>EventualSettle</code>, <code>SettleOnce</code>, <code>CancelIsSafe</code> and <code>AnswerOnce</code> hold in the protocol model. <a href="index.html#verified">How it is verified</a></span><span class="ja"><code>EventualSettle</code>、<code>SettleOnce</code>、<code>CancelIsSafe</code>、<code>AnswerOnce</code> がプロトコルモデルで成立します。<a href="index.html#verified">検証の方法</a></span></div>
+ <div class="meta"><a href="https://github.com/yukiyokotani/inter-window-procedure-call"><span class="en">Edit this page on GitHub</span><span class="ja">GitHub でこのページを編集</span></a><span class="en">Japanese translation in sync with the English page</span><span class="ja">英語版と同期した翻訳です</span></div>
+ <nav class="pn" aria-label="Pager"><a href="#"><small><span class="en">Previous</span><span class="ja">前へ</span></small><span class="en">Errors</span><span class="ja">エラー</span></a><a href="#"><small><span class="en">Next</span><span class="ja">次へ</span></small><span class="en">Reload and reconnect</span><span class="ja">リロードと再接続</span></a></nav>
+</article>
+<aside class="toc" aria-label="On this page"><b><span class="en">On this page</span><span class="ja">このページの内容</span></b><a href="#cancel"><span class="en">Cancel a call</span><span class="ja">キャンセルする</span></a><a href="#timeouts"><span class="en">Timeouts</span><span class="ja">タイムアウト</span></a><a href="#heartbeat"><span class="en">Heartbeat</span><span class="ja">ハートビート</span></a><a href="#handler"><span class="en">In the handler</span><span class="ja">ハンドラ側</span></a></aside>
+</main>
+
+</div>
+<footer><div class="in"><span>© iwpc · MIT</span><a href="https://github.com/yukiyokotani/inter-window-procedure-call">GitHub</a><a href="https://www.npmjs.com/package/@silurus/iwpc">npm</a><a href="docs.html"><span class="en">Changelog</span><span class="ja">変更履歴</span></a><a href="docs.html"><span class="en">Migrating from 0.x</span><span class="ja">0.x からの移行</span></a></div></footer>
+
+<dialog id="sd" aria-label="Search">
+ <div class="sq"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 11l4 4" stroke="currentColor" stroke-width="1.6"/></svg><input id="q" type="search" autocomplete="off" aria-controls="res" aria-label="Search"><button class="ib" id="closeSearch" type="button" aria-label="Close search">Esc</button></div>
+ <ul id="res" role="listbox"></ul>
+ <div class="sfoot"><span class="en">↑↓ to move · Enter to open · a static index built with the site</span><span class="ja">↑↓ で移動 · Enter で開く · サイトと一緒に生成する静的インデックス</span></div>
+</dialog>
+
+<script>
+{
+const R=document.documentElement,$=id=>document.getElementById(id);
+const S={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const ja=()=>R.lang==='ja';
+function hl(src){const e=src.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');return e.replace(/(\/\/[^\n]*)|('(?:[^'\\\n])*'|`[^`]*`)|\b(import|from|export|const|let|async|await|function|return|new|type|if|throw|void|try|catch|of|for|as)\b|\b([A-Za-z_]\w*)(?=\()/g,(m,c,s,k,f)=>c?`<span class="c">${c}</span>`:s?`<span class="st">${s}</span>`:k?`<span class="k">${k}</span>`:`<span class="f">${f}</span>`)}
+for(const c of document.querySelectorAll('pre code.ts'))c.innerHTML=hl(c.textContent);
+for(const p of document.querySelectorAll('pre'))p.tabIndex=0;
+for(const list of document.querySelectorAll('[role=tablist]')){const ts=[...list.querySelectorAll('[role=tab]')];const sel=i=>ts.forEach((t,j)=>{t.setAttribute('aria-selected',i===j);t.tabIndex=i===j?0:-1;$(t.getAttribute('aria-controls')).hidden=i!==j});ts.forEach((t,i)=>{t.onclick=()=>sel(i);t.onkeydown=e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){const k=(i+(e.key==='ArrowRight'?1:ts.length-1))%ts.length;sel(k);ts[k].focus()}}})}
+document.addEventListener('click',async ev=>{const b=ev.target.closest('.cp');if(!b)return;const box=b.closest('.box');const pre=[...box.querySelectorAll('pre')].find(p=>!p.hidden);try{await navigator.clipboard.writeText(pre.textContent);const o=b.innerHTML;b.textContent=ja()?'コピーしました':'Copied';setTimeout(()=>{b.innerHTML=o},1400)}catch(e){}});
+/* search over a static index (the real site generates it at build time) */
+const IDX=[
+ ['Getting started','はじめる','docs.html','Install, contract, parent, child','インストール、契約、親、子'],
+ ['Contracts and validation','契約と検証','docs.html','defineContract, implement, Standard Schema, zod, valibot, ArkType, IwpcInvalidParamsError','defineContract、implement、Standard Schema、スキーマ、検証'],
+ ['Connection modes and transports','接続モードとトランスポート','docs.html','open, attach, connect, parent, iframe, noopener, MessagePort, BroadcastChannel, worker','ポップアップ、iframe、noopener、MessagePort、BroadcastChannel'],
+ ['Errors','エラー','docs.html','IwpcTimeoutError, IwpcAbortError, IwpcConnectionLostError, IwpcRemoteError, IwpcHandshakeError','エラー クラス 例外'],
+ ['Cancellation and timeouts','キャンセルとタイムアウト','docs.html','AbortSignal, $/cancel, ctx.signal, timeout, heartbeat','中断 キャンセル タイムアウト ハートビート'],
+ ['Reload and reconnect','リロードと再接続','docs.html','onStateChange, reconnecting, epoch, $/bye, pagehide','リロード 再接続 状態'],
+ ['The bus','バス','docs.html','bus, emit, on, BroadcastChannel, same origin','バス ブロードキャスト 同一オリジン'],
+ ['React','React','docs.html','useIwpc, useParent, usePeerState, useBus, useBusListener, StrictMode','フック React'],
+ ['Testing','テスト','docs.html','createMemoryTransportPair, vitest, happy-dom','テスト インメモリ'],
+ ['Security','セキュリティ','docs.html','origin, targetOrigin, noopener, same-origin','オリジン セキュリティ'],
+ ['How it is verified','検証の方法','#verified','TLA+, TLC, mutants, HandshakeConverges, SettleOnce, R1–R11','TLA+ モデル検査 ミュータント 性質'],
+ ['Migrating from 0.x','0.x からの移行','docs.html','IwpcWindow, register, invoke, useIwpcWindow, broadcast','移行 旧 API'],
+ ['Live demos','ライブデモ','#demos','counter, dialog, fan-out, popup','デモ カウンター ダイアログ ファンアウト']];
+const sd=$('sd'),q=$('q'),res=$('res');let cur=0;
+function run(){const t=q.value.trim().toLowerCase();const hits=IDX.filter(r=>!t||(r[0]+' '+r[1]+' '+r[3]+' '+r[4]).toLowerCase().includes(t));cur=0;res.innerHTML=hits.length?hits.map((r,i)=>`<li><a role="option" href="${r[2]}" aria-selected="${i===0}">${ja()?r[1]:r[0]}<small>${ja()?r[4]:r[3]}</small></a></li>`).join(''):`<li class="none">${ja()?'該当なし':'No results'}</li>`}
+function open(){q.placeholder=ja()?'例: キャンセル、useParent、TLA+':'Try: cancel, useParent, TLA+';run();sd.showModal();q.focus()}
+$('openSearch').onclick=open;$('closeSearch').onclick=()=>sd.close();
+sd.addEventListener('click',e=>{if(e.target===sd)sd.close()});
+q.oninput=run;
+q.onkeydown=e=>{const a=[...res.querySelectorAll('a')];if(!a.length)return;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();cur=(cur+(e.key==='ArrowDown'?1:a.length-1))%a.length;a.forEach((x,i)=>x.setAttribute('aria-selected',i===cur));a[cur].scrollIntoView({block:'nearest'})}if(e.key==='Enter'){e.preventDefault();sd.close();a[cur].click()}};
+res.addEventListener('click',e=>{if(e.target.closest('a'))sd.close()});
+document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();open()}if(e.key==='/'&&!/input|textarea/i.test(document.activeElement.tagName)){e.preventDefault();open()}});
+function setLang(l){R.lang=l;document.title=R.dataset[l==='ja'?'titleJa':'titleEn'];S.set('iwpc-lang',l);if(l==='ja'&&location.hash!=='#ja')history.replaceState(null,'','#ja');if(l==='en'&&location.hash==='#ja')history.replaceState(null,'',location.pathname)}
+setLang(location.hash==='#ja'?'ja':(S.get('iwpc-lang')||'en'));
+$('lang').onclick=()=>setLang(ja()?'en':'ja');
+const th=S.get('iwpc-theme');if(th)R.dataset.theme=th;
+$('theme').onclick=()=>{const dark=R.dataset.theme?R.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;R.dataset.theme=dark?'light':'dark';S.set('iwpc-theme',R.dataset.theme)};
+const m=$('menu');m.onclick=()=>{const o=document.body.classList.toggle('open');m.setAttribute('aria-expanded',o)};
+const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){document.querySelectorAll('.toc a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+e.target.id))}},{rootMargin:'-80px 0px -70% 0px'});document.querySelectorAll('article h2[id]').forEach(h=>io.observe(h));
+document.querySelectorAll('nav.side a').forEach(a=>a.addEventListener('click',()=>{document.body.classList.remove('open');m.setAttribute('aria-expanded',false)}));
+}
+</script>
+</body>
+</html>
