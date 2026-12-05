@@ -1,0 +1,879 @@
+import {
+  ErrorCode,
+  ReservedMethod,
+  failure,
+  isReservedMethod,
+  notification,
+  request,
+  success
+} from '../wire';
+import type {
+  JsonRpcId,
+  JsonRpcMessage,
+  JsonRpcParams,
+  ParsedMessage
+} from '../wire';
+import { exhaustive } from './selectors';
+import type {
+  CallErrorKind,
+  CallRef,
+  ChildState,
+  Connected,
+  HandlerOutcome,
+  HandlerRef,
+  Inbound,
+  ParentState,
+  PeerEffect,
+  PeerEvent,
+  PeerOptions,
+  PeerState,
+  PeerStatus,
+  Session,
+  StepResult,
+  TimerId,
+  TransportId
+} from './types';
+
+/**
+ * The pure peer state machine. Each `step` branch is one action of
+ * `packages/iwpc/spec/Iwpc.tla`; the action's name is given at the branch.
+ * `step` is total: it never throws, and an event that has no meaning in the
+ * current state is a no-op (`[state, []]`).
+ */
+
+/** `$/connect` protocol version. */
+export const PROTOCOL_VERSION = 1;
+
+const NO_EFFECTS: readonly PeerEffect[] = [];
+
+const HANDSHAKE: TimerId = { kind: 'handshake' };
+const CONNECT_RETRY: TimerId = { kind: 'connectRetry' };
+const HEARTBEAT: TimerId = { kind: 'heartbeat' };
+const HEARTBEAT_TIMEOUT: TimerId = { kind: 'heartbeatTimeout' };
+
+/** The model's `Init` for one role, plus the timers it starts. */
+export function initialState(options: PeerOptions): StepResult {
+  const common = {
+    epoch: options.epoch,
+    handshakeTimeout: options.handshakeTimeout,
+    heartbeat: options.heartbeat ?? null,
+    nextSeq: 0,
+    nextHandler: 0,
+    conn: { status: 'connecting' }
+  } as const;
+  if (options.role === 'parent') {
+    const state: ParentState = {
+      ...common,
+      role: 'parent',
+      accepted: null,
+      nextTransport: 1
+    };
+    return [state, [arm(HANDSHAKE, state.handshakeTimeout)]];
+  }
+  const state: ChildState = {
+    ...common,
+    role: 'child',
+    connectRetryInterval: options.connectRetryInterval,
+    maxAttempts: options.maxAttempts ?? Number.POSITIVE_INFINITY,
+    attempt: 1
+  };
+  return [state, startAttemptTimers(state)];
+}
+
+export function step(state: PeerState, event: PeerEvent): StepResult {
+  switch (event.type) {
+    case 'call':
+      return onCall(
+        state,
+        event.ref,
+        event.method,
+        event.params,
+        event.timeout
+      );
+    case 'notify':
+      return onNotify(state, event.method, event.params);
+    case 'abort':
+      return onAbort(state, event.ref);
+    case 'dispose':
+      return onDispose(state);
+    case 'received':
+      return onReceived(state, event.transport, event.inbound);
+    case 'handshakeReceived':
+      return state.role === 'parent'
+        ? onParentHandshake(state, event.inbound)
+        : onChildHandshake(state, event.inbound, event.offered);
+    case 'handlerSettled':
+      return onHandlerSettled(state, event.handler, event.outcome);
+    case 'timer':
+      return onTimer(state, event.timer);
+    case 'transportClosed':
+      return onTransportClosed(state, event.transport);
+    default:
+      exhaustive(event);
+      return [state, NO_EFFECTS];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Caller side
+
+/** `Call(r)` when connected; `CallWhileDisconnected(r)` otherwise (R5). */
+function onCall(
+  state: PeerState,
+  ref: CallRef,
+  method: string,
+  params: JsonRpcParams | undefined,
+  timeout: number
+): StepResult {
+  const conn = state.conn;
+  if (conn.status !== 'connected') {
+    // CallWhileDisconnected: reject at once, nothing sent, nothing kept.
+    const kind: CallErrorKind =
+      conn.status === 'closed' ? 'disposed' : 'connectionLost';
+    return [state, [settleError(ref, kind)]];
+  }
+  const session = conn.session;
+  // Refs are fresh by contract; a reused one is ignored rather than
+  // letting two calls share one settlement.
+  if (session.pending.some((call) => call.ref === ref)) {
+    return [state, NO_EFFECTS];
+  }
+  if (isReservedMethod(method)) {
+    return [state, [settleError(ref, 'protocol')]];
+  }
+  // Call
+  const id = wireId(state);
+  const next = withSession(
+    { ...state, nextSeq: state.nextSeq + 1 },
+    { ...session, pending: [...session.pending, { ref, id }] }
+  );
+  return [
+    next,
+    [
+      send(session.transport, request(id, method, params)),
+      arm({ kind: 'call', ref }, timeout)
+    ]
+  ];
+}
+
+/** Not modelled (fire-and-forget): sent while connected, dropped otherwise. */
+function onNotify(
+  state: PeerState,
+  method: string,
+  params: JsonRpcParams | undefined
+): StepResult {
+  if (state.conn.status !== 'connected' || isReservedMethod(method)) {
+    return [state, NO_EFFECTS];
+  }
+  return [
+    state,
+    [send(state.conn.session.transport, notification(method, params))]
+  ];
+}
+
+/** `CallAbort(r, k)`: reject locally, send `$/cancel`. */
+function onAbort(state: PeerState, ref: CallRef): StepResult {
+  const conn = state.conn;
+  if (conn.status !== 'connected') return [state, NO_EFFECTS];
+  const session = conn.session;
+  const call = session.pending.find((c) => c.ref === ref);
+  if (call === undefined) return [state, NO_EFFECTS];
+  return [
+    withSession(state, {
+      ...session,
+      pending: session.pending.filter((c) => c !== call)
+    }),
+    [
+      clear({ kind: 'call', ref }),
+      settleError(ref, 'aborted'),
+      send(
+        session.transport,
+        notification(ReservedMethod.Cancel, { id: call.id })
+      )
+    ]
+  ];
+}
+
+/** `CallTimeout(r, k)`. */
+function onCallTimeout(state: PeerState, ref: CallRef): StepResult {
+  const conn = state.conn;
+  if (conn.status !== 'connected') return [state, NO_EFFECTS];
+  const session = conn.session;
+  const call = session.pending.find((c) => c.ref === ref);
+  if (call === undefined) return [state, NO_EFFECTS];
+  return [
+    withSession(state, {
+      ...session,
+      pending: session.pending.filter((c) => c !== call)
+    }),
+    [settleError(ref, 'timeout')]
+  ];
+}
+
+/** `RecvResponse(r, g)`, success or failure, and the `$/ping` answer. */
+function onResponse(
+  state: PeerState,
+  conn: Connected,
+  message: Extract<ParsedMessage, { kind: 'success' | 'failure' }>
+): StepResult {
+  const session = conn.session;
+  const id = message.id;
+  if (id === null) {
+    return [state, [protocolError('nullIdFailure', message)]];
+  }
+  if (session.ping !== null && id === session.ping) {
+    const next = withSession(state, { ...session, ping: null });
+    if (message.kind === 'success' && message.result === null) {
+      const heartbeat = state.heartbeat;
+      return [
+        next,
+        heartbeat === null
+          ? NO_EFFECTS
+          : [arm(HEARTBEAT_TIMEOUT, heartbeat.timeout)]
+      ];
+    }
+    return [next, [protocolError('invalidPong', message)]];
+  }
+  const call = session.pending.find((c) => c.id === id);
+  // An unknown, late or duplicate id is ignored (NoStaleDelivery).
+  if (call === undefined) return [state, NO_EFFECTS];
+  const next = withSession(state, {
+    ...session,
+    pending: session.pending.filter((c) => c !== call)
+  });
+  const outcome: PeerEffect =
+    message.kind === 'success'
+      ? {
+          type: 'settle',
+          ref: call.ref,
+          outcome: { ok: true, result: message.result }
+        }
+      : {
+          type: 'settle',
+          ref: call.ref,
+          outcome: {
+            ok: false,
+            kind: errorKindForCode(message.error.code),
+            error: message.error
+          }
+        };
+  return [next, [clear({ kind: 'call', ref: call.ref }), outcome]];
+}
+
+/** Which rejection a JSON-RPC error code becomes (the design's table). */
+export function errorKindForCode(code: number): CallErrorKind {
+  switch (code) {
+    case ErrorCode.MethodNotFound:
+      return 'methodNotFound';
+    case ErrorCode.InvalidParams:
+      return 'invalidParams';
+    case ErrorCode.ParseError:
+    case ErrorCode.InvalidRequest:
+      return 'protocol';
+    default:
+      return 'remote';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Callee side
+
+/** `RecvRequest(r, g)` (and `$/ping`, answered at once). */
+function onRequest(
+  state: PeerState,
+  conn: Connected,
+  message: Extract<ParsedMessage, { kind: 'request' }>
+): StepResult {
+  const session = conn.session;
+  if (message.method === ReservedMethod.Ping) {
+    return [state, [send(session.transport, success(message.id, null))]];
+  }
+  if (isReservedMethod(message.method)) {
+    return [
+      state,
+      [
+        protocolError('unexpectedMethod', message),
+        send(
+          session.transport,
+          failure(message.id, ErrorCode.MethodNotFound, 'Method not found')
+        )
+      ]
+    ];
+  }
+  // A second request with a running handler's id cannot be answered without
+  // two responses for one id (AnswerOnce): dropped.
+  if (session.handlers.some((h) => h.id === message.id)) {
+    return [state, [protocolError('duplicateRequestId', message)]];
+  }
+  const ref = state.nextHandler;
+  const next = withSession(
+    { ...state, nextHandler: ref + 1 },
+    {
+      ...session,
+      handlers: [...session.handlers, { ref, id: message.id, aborted: false }]
+    }
+  );
+  return [
+    next,
+    [
+      {
+        type: 'startHandler',
+        handler: ref,
+        method: message.method,
+        params: message.params
+      }
+    ]
+  ];
+}
+
+/** `RecvCancel(r, g)`: abort that handler's signal once, else no-op (R11). */
+function onCancel(
+  state: PeerState,
+  conn: Connected,
+  message: Extract<ParsedMessage, { kind: 'notification' }>
+): StepResult {
+  const id = readCancelId(message.params);
+  if (id === undefined) {
+    return [state, [protocolError('invalidCancel', message)]];
+  }
+  const session = conn.session;
+  const handler = session.handlers.find((h) => h.id === id && !h.aborted);
+  if (handler === undefined) return [state, NO_EFFECTS];
+  return [
+    withSession(state, {
+      ...session,
+      handlers: session.handlers.map((h) =>
+        h === handler ? { ...h, aborted: true } : h
+      )
+    }),
+    [{ type: 'abortHandler', handler: handler.ref }]
+  ];
+}
+
+/**
+ * `HandlerSettles(r)`: the one response for the request (R6), `-32001` when
+ * it was cancelled. A handler forgotten because its session ended is a
+ * no-op: nothing is sent for it.
+ */
+function onHandlerSettled(
+  state: PeerState,
+  ref: HandlerRef,
+  outcome: HandlerOutcome
+): StepResult {
+  const conn = state.conn;
+  if (conn.status !== 'connected') return [state, NO_EFFECTS];
+  const session = conn.session;
+  const handler = session.handlers.find((h) => h.ref === ref);
+  if (handler === undefined) return [state, NO_EFFECTS];
+  const response = handler.aborted
+    ? failure(handler.id, ErrorCode.Cancelled, 'Request cancelled')
+    : responseFor(handler.id, outcome);
+  return [
+    withSession(state, {
+      ...session,
+      handlers: session.handlers.filter((h) => h !== handler)
+    }),
+    [send(session.transport, response)]
+  ];
+}
+
+function responseFor(id: JsonRpcId, outcome: HandlerOutcome): JsonRpcMessage {
+  if (outcome.ok) return success(id, outcome.result);
+  switch (outcome.kind) {
+    case 'methodNotFound':
+      return failure(id, ErrorCode.MethodNotFound, 'Method not found');
+    case 'invalidParams':
+      return failure(id, ErrorCode.InvalidParams, 'Invalid params', {
+        issues: outcome.issues
+      });
+    case 'threw':
+      return failure(id, ErrorCode.HandlerError, outcome.message, {
+        name: outcome.name
+      });
+    default:
+      exhaustive(outcome);
+      return failure(id, ErrorCode.InternalError, 'Internal error');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Session messages
+
+/**
+ * A session message. `RecvStale(r, g)` unless it came from the current
+ * transport while connected (R2); then one of `RecvRequest`,
+ * `RecvResponse`, `RecvCancel`, `RecvBye`, or a refinement (`$/ping`, user
+ * notifications, invalid messages).
+ */
+function onReceived(
+  state: PeerState,
+  transport: TransportId,
+  inbound: Inbound
+): StepResult {
+  const conn = state.conn;
+  const acceptable =
+    conn.status === 'connected' && conn.session.transport === transport;
+  if (!inbound.ok) {
+    // Invalid messages never change state. Only an invalid request on the
+    // current session is answered.
+    const effects: PeerEffect[] = [
+      protocolError('invalidMessage', inbound.error)
+    ];
+    if (acceptable && inbound.request) {
+      effects.push(
+        send(
+          transport,
+          failure(inbound.error.id, inbound.error.code, inbound.error.message)
+        )
+      );
+    }
+    return [state, effects];
+  }
+  // RecvStale
+  if (!acceptable) return [state, NO_EFFECTS];
+  const message = inbound.message;
+  switch (message.kind) {
+    case 'request':
+      return onRequest(state, conn, message);
+    case 'success':
+    case 'failure':
+      return onResponse(state, conn, message);
+    case 'notification':
+      switch (message.method) {
+        case ReservedMethod.Cancel:
+          return onCancel(state, conn, message);
+        case ReservedMethod.Bye:
+          return onBye(state, conn);
+        default:
+          if (isReservedMethod(message.method)) {
+            return [state, [protocolError('unexpectedMethod', message)]];
+          }
+          return [
+            state,
+            [
+              {
+                type: 'deliverNotification',
+                method: message.method,
+                params: message.params
+              }
+            ]
+          ];
+      }
+    default:
+      exhaustive(message);
+      return [state, NO_EFFECTS];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Session end
+
+/**
+ * The model's `EndSession(r, how)`: every pending call rejected with `how`,
+ * every handler whose signal has not fired aborted (R11), the session's
+ * timers cleared, its transport closed. The caller picks the next state.
+ */
+function endSession(
+  conn: Connected,
+  how: 'connectionLost' | 'disposed',
+  heartbeat: boolean
+): PeerEffect[] {
+  const session = conn.session;
+  const effects: PeerEffect[] = [];
+  if (heartbeat) effects.push(clear(HEARTBEAT), clear(HEARTBEAT_TIMEOUT));
+  for (const call of session.pending) {
+    effects.push(clear({ kind: 'call', ref: call.ref }));
+    effects.push(settleError(call.ref, how));
+  }
+  for (const handler of session.handlers) {
+    if (!handler.aborted) {
+      effects.push({ type: 'abortHandler', handler: handler.ref });
+    }
+  }
+  effects.push({ type: 'closeTransport', transport: session.transport });
+  return effects;
+}
+
+/** `RecvBye(r, g)`: parent `reconnecting`, child `closed` (R9). */
+function onBye(state: PeerState, conn: Connected): StepResult {
+  const effects = endSession(conn, 'connectionLost', state.heartbeat !== null);
+  if (state.role === 'parent') {
+    effects.push(stateChanged('reconnecting'));
+    return [{ ...state, conn: { status: 'reconnecting' } }, effects];
+  }
+  effects.push(stateChanged('closed', 'bye'));
+  return [{ ...state, conn: { status: 'closed' } }, effects];
+}
+
+/** `Dispose(r)`: `$/bye` if connected, reject all, abort all, close. */
+function onDispose(state: PeerState): StepResult {
+  const conn = state.conn;
+  const effects: PeerEffect[] = [];
+  switch (conn.status) {
+    case 'closed':
+      return [state, NO_EFFECTS];
+    case 'connected':
+      effects.push(
+        send(conn.session.transport, notification(ReservedMethod.Bye)),
+        ...endSession(conn, 'disposed', state.heartbeat !== null)
+      );
+      break;
+    case 'connecting':
+    case 'reconnecting':
+      effects.push(...clearAttemptTimers(state));
+      break;
+    default:
+      exhaustive(conn);
+      return [state, NO_EFFECTS];
+  }
+  effects.push(stateChanged('closed', 'disposed'));
+  return [{ ...state, conn: { status: 'closed' } }, effects];
+}
+
+/**
+ * `TransportClosed(r)` and `HeartbeatTimeout(r)`, i.e. the model's
+ * `LoseSession(r)`: the parent waits in `reconnecting`, the child starts a
+ * new attempt (R10).
+ */
+function loseSession(state: PeerState, conn: Connected): StepResult {
+  const effects = endSession(conn, 'connectionLost', state.heartbeat !== null);
+  if (state.role === 'parent') {
+    effects.push(stateChanged('reconnecting'));
+    return [{ ...state, conn: { status: 'reconnecting' } }, effects];
+  }
+  return newAttempt(state, effects);
+}
+
+function onTransportClosed(
+  state: PeerState,
+  transport: TransportId
+): StepResult {
+  const conn = state.conn;
+  if (conn.status !== 'connected' || conn.session.transport !== transport) {
+    return [state, NO_EFFECTS];
+  }
+  return loseSession(state, conn);
+}
+
+/**
+ * The model's `NewAttempt`: a fresh `$/connect` attempt, or `closed` when
+ * `maxAttempts` is spent. Only ever entered from `connected`.
+ */
+function newAttempt(state: ChildState, effects: PeerEffect[]): StepResult {
+  if (state.attempt < state.maxAttempts) {
+    const next: ChildState = {
+      ...state,
+      attempt: state.attempt + 1,
+      conn: { status: 'reconnecting' }
+    };
+    effects.push(...startAttemptTimers(next), stateChanged('reconnecting'));
+    return [next, effects];
+  }
+  effects.push(stateChanged('closed', 'attemptsExhausted'));
+  return [{ ...state, conn: { status: 'closed' } }, effects];
+}
+
+// ---------------------------------------------------------------------------
+// Handshake
+
+/** `"<epoch>:<attempt>"`: the id of the child's current `$/connect` (R3). */
+export function connectId(state: ChildState): string {
+  return `${state.epoch}:${state.attempt}`;
+}
+
+/** `ConnectRetry`: post the current attempt's `$/connect` (again). */
+function onConnectRetry(state: PeerState): StepResult {
+  if (state.role !== 'child' || !isHandshaking(state)) {
+    return [state, NO_EFFECTS];
+  }
+  return [
+    state,
+    [
+      {
+        type: 'sendHandshake',
+        message: request(connectId(state), ReservedMethod.Connect, {
+          protocol: PROTOCOL_VERSION,
+          epoch: state.epoch
+        })
+      },
+      arm(CONNECT_RETRY, state.connectRetryInterval)
+    ]
+  ];
+}
+
+/** `ChildHandshakeTimeout` / `ParentHandshakeTimeout` (R4). */
+function onHandshakeTimeout(state: PeerState): StepResult {
+  const handshaking =
+    state.role === 'child'
+      ? isHandshaking(state)
+      : state.conn.status === 'connecting';
+  if (!handshaking) return [state, NO_EFFECTS];
+  const effects: PeerEffect[] =
+    state.role === 'child' ? [clear(CONNECT_RETRY)] : [];
+  effects.push(stateChanged('closed', 'handshakeTimeout'));
+  return [{ ...state, conn: { status: 'closed' } }, effects];
+}
+
+/**
+ * Parent, handshake path: `RecvConnect(e)` for a `$/connect` whose id is not
+ * the one accepted last; `RecvConnectDuplicate(e)` for that id or while
+ * closed (R3).
+ */
+function onParentHandshake(state: ParentState, inbound: Inbound): StepResult {
+  if (!inbound.ok) {
+    return [state, [protocolError('invalidMessage', inbound.error)]];
+  }
+  const message = inbound.message;
+  if (message.kind !== 'request' || message.method !== ReservedMethod.Connect) {
+    return [state, [protocolError('unexpectedMessage', message)]];
+  }
+  if (!isProtocolHello(message.params)) {
+    return [state, [protocolError('invalidConnect', message)]];
+  }
+  // RecvConnectDuplicate
+  if (state.conn.status === 'closed' || message.id === state.accepted) {
+    return [state, NO_EFFECTS];
+  }
+  // RecvConnect: end the session (R8), open a new transport (R1), reply.
+  const conn = state.conn;
+  const effects: PeerEffect[] = [];
+  switch (conn.status) {
+    case 'connected':
+      effects.push(
+        ...endSession(conn, 'connectionLost', state.heartbeat !== null)
+      );
+      break;
+    case 'connecting':
+      effects.push(clear(HANDSHAKE));
+      break;
+    case 'reconnecting':
+      break;
+    default:
+      exhaustive(conn);
+      return [state, NO_EFFECTS];
+  }
+  const transport = state.nextTransport;
+  effects.push(
+    { type: 'openTransport', transport, connectId: message.id },
+    {
+      type: 'sendHandshake',
+      message: success(message.id, {
+        protocol: PROTOCOL_VERSION,
+        epoch: state.epoch
+      }),
+      transport
+    }
+  );
+  const next: ParentState = {
+    ...state,
+    accepted: message.id,
+    nextTransport: transport + 1,
+    conn: { status: 'connected', session: newSession(transport) }
+  };
+  effects.push(...startSessionTimers(next));
+  if (conn.status !== 'connected') effects.push(stateChanged('connected'));
+  return [next, effects];
+}
+
+/**
+ * Child, handshake path: `RecvConnectResult` for the current attempt while
+ * (re)connecting, `RecvConnectResultForeign` for another id while connected
+ * (R7), `RecvConnectResultIgnored` otherwise.
+ */
+function onChildHandshake(
+  state: ChildState,
+  inbound: Inbound,
+  offered: TransportId | undefined
+): StepResult {
+  if (!inbound.ok) {
+    return [state, [protocolError('invalidMessage', inbound.error)]];
+  }
+  const message = inbound.message;
+  if (message.kind !== 'success') {
+    return [state, [protocolError('unexpectedMessage', message)]];
+  }
+  if (!isProtocolHello(message.result)) {
+    return [state, [protocolError('invalidConnectResult', message)]];
+  }
+  const mine = message.id === connectId(state);
+  const conn = state.conn;
+  if (mine && isHandshaking(state)) {
+    if (offered === undefined) {
+      return [state, [protocolError('invalidConnectResult', message)]];
+    }
+    // RecvConnectResult
+    const next: ChildState = {
+      ...state,
+      conn: { status: 'connected', session: newSession(offered) }
+    };
+    return [
+      next,
+      [
+        ...clearAttemptTimers(state),
+        { type: 'openTransport', transport: offered, connectId: message.id },
+        ...startSessionTimers(next),
+        stateChanged('connected')
+      ]
+    ];
+  }
+  if (!mine && conn.status === 'connected') {
+    // RecvConnectResultForeign: the parent moved to another transport.
+    return newAttempt(
+      state,
+      endSession(conn, 'connectionLost', state.heartbeat !== null)
+    );
+  }
+  // RecvConnectResultIgnored
+  return [state, NO_EFFECTS];
+}
+
+// ---------------------------------------------------------------------------
+// Timers
+
+function onTimer(state: PeerState, timer: TimerId): StepResult {
+  switch (timer.kind) {
+    case 'call':
+      return onCallTimeout(state, timer.ref);
+    case 'handshake':
+      return onHandshakeTimeout(state);
+    case 'connectRetry':
+      return onConnectRetry(state);
+    case 'heartbeat':
+      return onHeartbeat(state);
+    case 'heartbeatTimeout': {
+      // HeartbeatTimeout(r)
+      const conn = state.conn;
+      if (conn.status !== 'connected' || state.heartbeat === null) {
+        return [state, NO_EFFECTS];
+      }
+      return loseSession(state, conn);
+    }
+    default:
+      exhaustive(timer);
+      return [state, NO_EFFECTS];
+  }
+}
+
+/** Not modelled: send a `$/ping` unless one is still unanswered. */
+function onHeartbeat(state: PeerState): StepResult {
+  const conn = state.conn;
+  const heartbeat = state.heartbeat;
+  if (conn.status !== 'connected' || heartbeat === null) {
+    return [state, NO_EFFECTS];
+  }
+  const rearm = arm(HEARTBEAT, heartbeat.interval);
+  const session = conn.session;
+  if (session.ping !== null) return [state, [rearm]];
+  const id = wireId(state);
+  return [
+    withSession(
+      { ...state, nextSeq: state.nextSeq + 1 },
+      { ...session, ping: id }
+    ),
+    [send(session.transport, request(id, ReservedMethod.Ping)), rearm]
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+
+function isHandshaking(state: PeerState): boolean {
+  return (
+    state.conn.status === 'connecting' || state.conn.status === 'reconnecting'
+  );
+}
+
+function newSession(transport: TransportId): Session {
+  return { transport, pending: [], handlers: [], ping: null };
+}
+
+function withSession<S extends PeerState>(state: S, session: Session): S {
+  return { ...state, conn: { status: 'connected', session } };
+}
+
+function wireId(state: PeerState): string {
+  return `${state.epoch}:${state.nextSeq}`;
+}
+
+function startAttemptTimers(state: ChildState): PeerEffect[] {
+  return [
+    arm(HANDSHAKE, state.handshakeTimeout),
+    // The first post of an attempt is a `ConnectRetry` too, at once.
+    arm(CONNECT_RETRY, 0)
+  ];
+}
+
+function clearAttemptTimers(state: PeerState): PeerEffect[] {
+  return state.role === 'child'
+    ? [clear(HANDSHAKE), clear(CONNECT_RETRY)]
+    : [clear(HANDSHAKE)];
+}
+
+function startSessionTimers(state: PeerState): PeerEffect[] {
+  const heartbeat = state.heartbeat;
+  return heartbeat === null
+    ? []
+    : [
+        arm(HEARTBEAT, heartbeat.interval),
+        arm(HEARTBEAT_TIMEOUT, heartbeat.timeout)
+      ];
+}
+
+function arm(timer: TimerId, ms: number): PeerEffect {
+  return { type: 'armTimer', timer, ms };
+}
+
+function clear(timer: TimerId): PeerEffect {
+  return { type: 'clearTimer', timer };
+}
+
+function send(transport: TransportId, message: JsonRpcMessage): PeerEffect {
+  return { type: 'send', transport, message };
+}
+
+function settleError(ref: CallRef, kind: CallErrorKind): PeerEffect {
+  return { type: 'settle', ref, outcome: { ok: false, kind } };
+}
+
+function stateChanged(
+  status: PeerStatus,
+  reason?: 'disposed' | 'bye' | 'handshakeTimeout' | 'attemptsExhausted'
+): PeerEffect {
+  return reason === undefined
+    ? { type: 'stateChanged', status }
+    : { type: 'stateChanged', status, reason };
+}
+
+function protocolError(
+  reason: Extract<PeerEffect, { type: 'protocolError' }>['reason'],
+  detail: unknown
+): PeerEffect {
+  return { type: 'protocolError', reason, detail };
+}
+
+/** Reads `key` of an untrusted value; `undefined` if anything throws. */
+function read(value: unknown, key: string): unknown {
+  try {
+    if (typeof value !== 'object' || value === null) return undefined;
+    if (Array.isArray(value)) return undefined;
+    return (value as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+}
+
+/** `{ protocol: 1, epoch: string }`: `$/connect` params and its result. */
+function isProtocolHello(value: unknown): boolean {
+  return (
+    read(value, 'protocol') === PROTOCOL_VERSION &&
+    typeof read(value, 'epoch') === 'string'
+  );
+}
+
+function readCancelId(params: unknown): JsonRpcId | undefined {
+  const id = read(params, 'id');
+  return typeof id === 'string' ||
+    (typeof id === 'number' && Number.isFinite(id))
+    ? id
+    : undefined;
+}
