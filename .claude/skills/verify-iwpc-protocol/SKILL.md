@@ -20,8 +20,8 @@ Yes if it changes any of:
 
 - `packages/iwpc/spec/**` (the model, configs, mutants, runner).
 - `packages/iwpc/src/core/**`: every `step` branch maps to one action in the
-  README table. `core/` does not exist yet at the sync commit below; once it
-  does, it is covered in full.
+  README table and names it in a comment. Covered in full: `src/core/model/`
+  checks the real `step` against the model (see "Check the code").
 - `packages/iwpc/src/connect/**` (how `$/connect` is posted, retried and
   answered; which transport each session gets) and the part of
   `packages/iwpc/src/peer.ts` that turns transport callbacks and timers into
@@ -53,6 +53,28 @@ config rather than letting the check become something people skip.
 
 `./check.sh Iwpc.cfg` or `./check.sh mutants/SettleOnce.cfg` runs one.
 
+## Check the code
+
+```sh
+pnpm --filter @silurus/iwpc test:model   # about 50 s
+```
+
+`src/core/model/explorer.ts` composes a parent and a child `step` with an
+environment that offers exactly the model's environment actions and
+searches every config's state space. It checks every invariant in every
+state, both liveness properties (an SCC check under the model's weak
+fairness), and that the explored states map onto exactly TLC's
+distinct-state count and depth (`CONFIGS` in
+`src/core/model/conformance.test.ts` holds TLC's numbers). The spec's nine
+mutants, as wrappers around `step` (`src/core/model/mutants.ts`), must each
+be caught. `pnpm test` runs a subset in a few seconds. `src/core/README.md`
+lists the refinements beyond the model and what `peer.ts` must guarantee
+for the result to hold in the running system.
+
+A count that differs from TLC's means the code and the model disagree
+somewhere: find the first state where they part (the explorer's `observe`
+hook and `modelKey` help) before deciding which is wrong.
+
 ## Read the result
 
 Read every TLC result with pstack's `/statechart` skill, on `Iwpc.tla` with
@@ -68,14 +90,15 @@ late `$/connect`"), one per action, using the README's action table.
 
 Replay the counterexample against the code, one step per action:
 
-- Once `core/` exists, write it as a test that feeds the same events to
-  `step` and checks the property on the resulting states. If every step can
+- Write it as a test that feeds the same events to `step` and checks the
+  property on the resulting states (the explorer's counterexamples are
+  already step events). If every step can
   happen and the property breaks, it is a bug in the code or the protocol.
   If some step cannot happen in the code or the browser (an ordering the
   platform guarantees, an event the shell never emits), the model is wrong:
   fix the model, and say in the commit which assumption was wrong.
-- Before `core/` exists, replay it against `docs/DESIGN.md` and the README's
-  assumptions. A step that relies on browser behaviour that cannot occur is a
+- For a protocol change not yet in the code, replay it against
+  `docs/DESIGN.md` and the README's assumptions. A step that relies on browser behaviour that cannot occur is a
   modelling error. Otherwise it is a protocol bug: fix the rule, encode it in
   the model, and change `docs/DESIGN.md` to match.
 
@@ -95,24 +118,29 @@ fixed.
    that removes the guarding rule, set it `FALSE` in every config, and add
    `mutants/<Property>.cfg` whose first line is `\* expect: <Property>`.
 4. Run `check.sh --all`. A pass on a changed model proves nothing until the
-   mutants are caught too.
+   mutants are caught too. Then change `src/core/` to match and run
+   `test:model` with TLC's new counts in `conformance.test.ts`.
 5. Update the README (rules, table, bounds and state counts) and
    `docs/DESIGN.md` in the same change.
 
 ## Sync record
 
 - Model confirmed with TLC at the commit that adds this line on branch
-  `claude/v1-formal-8237b8` (find it with
-  `git log -1 --format=%h -- .claude/skills/verify-iwpc-protocol/SKILL.md`):
-  every config passes, every mutant is caught. Distinct states: Iwpc 134,844;
-  IwpcChildCalls 271,533; IwpcCalls 327,526; IwpcHeartbeat 31,563;
-  IwpcHeartbeatChild 39,993; IwpcFaults 300,452; IwpcFaultsChild 31,095.
-  A changed count after an edit is expected; an unchanged model with a
-  changed count is not.
-- Code confirmation: **none**. `packages/iwpc/src/core/` does not exist yet.
+  `claude/v1-core-903ba8` (find it with
+  `git log -1 --format=%h -- .claude/skills/verify-iwpc-protocol/SKILL.md`),
+  after the heartbeat-timeout change of commit 4456548: every config passes,
+  every mutant is caught. Distinct states: Iwpc 134,844; IwpcChildCalls
+  271,533; IwpcCalls 327,526; IwpcHeartbeat 39,195; IwpcHeartbeatChild
+  143,597; IwpcFaults 300,452; IwpcFaultsChild 31,095. A changed count after
+  an edit is expected; an unchanged model with a changed count is not.
+- Code confirmed at the same commit: every `step` branch matches its action;
+  `test:model` explores all seven configs with no violation, and the
+  explored states map onto exactly the counts above and TLC's depths; all
+  nine code mutants are caught.
 
 Move this record forward only after you have run `check.sh --all` with every
-config passing and every mutant caught, and, once `core/` exists, confirmed
-that each `step` branch still matches its action at the new commit. Write the
+config passing and every mutant caught, and `test:model` passing with the
+same counts, and confirmed that each `step` branch still matches its action
+at the new commit. Write the
 commit you checked, not the one you hoped for. If you could not run the check,
 leave the record as it is and say so.

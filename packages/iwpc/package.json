@@ -59,6 +59,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:model": "IWPC_MODEL=large vitest run src/core/model",
     "check:package": "rm -rf .pack && pnpm pack --pack-destination .pack && publint run .pack/*.tgz --strict && attw .pack/*.tgz --profile esm-only",
     "prepack": "pnpm run build"
   },

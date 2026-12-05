@@ -1,0 +1,687 @@
+// @vitest-environment node
+/**
+ * Example tests for what the model leaves abstract (the refinements listed
+ * in `src/core/README.md`). The protocol itself is checked exhaustively in
+ * `model/conformance.test.ts`.
+ */
+import { describe, expect, test } from 'vitest';
+import {
+  ErrorCode,
+  failure,
+  notification,
+  parseMessage,
+  request,
+  success
+} from '../wire';
+import type { JsonRpcMessage } from '../wire';
+import {
+  armedTimers,
+  connectId,
+  errorKindForCode,
+  initialState,
+  pendingCallCount,
+  status,
+  step
+} from './index';
+import type {
+  ChildState,
+  Inbound,
+  ParentState,
+  PeerEffect,
+  PeerEvent,
+  PeerState
+} from './index';
+
+const HB = { interval: 100, timeout: 300 };
+
+function inbound(message: JsonRpcMessage): Inbound {
+  const parsed = parseMessage(message);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  return { ok: true, message: parsed.message };
+}
+
+function run(
+  state: PeerState,
+  ...events: PeerEvent[]
+): [PeerState, PeerEffect[]] {
+  let current = state;
+  let all: PeerEffect[] = [];
+  for (const event of events) {
+    const [next, effects] = step(current, event);
+    current = next;
+    all = [...all, ...effects];
+  }
+  return [current, all];
+}
+
+function parent(heartbeat?: typeof HB): ParentState {
+  const [state] = initialState({
+    role: 'parent',
+    epoch: 'P',
+    handshakeTimeout: 5000,
+    heartbeat
+  });
+  if (state.role !== 'parent') throw new Error('role');
+  return state;
+}
+
+function child(
+  options: { heartbeat?: typeof HB; maxAttempts?: number } = {}
+): ChildState {
+  const [state] = initialState({
+    role: 'child',
+    epoch: 'C',
+    handshakeTimeout: 5000,
+    connectRetryInterval: 50,
+    ...options
+  });
+  if (state.role !== 'child') throw new Error('role');
+  return state;
+}
+
+const connect = (id: string, epoch = 'C'): PeerEvent => ({
+  type: 'handshakeReceived',
+  inbound: inbound(request(id, '$/connect', { protocol: 1, epoch }))
+});
+
+const recv = (transport: number, message: JsonRpcMessage): PeerEvent => ({
+  type: 'received',
+  transport,
+  inbound: inbound(message)
+});
+
+/** A parent connected on transport 1 to child page `C`, attempt 1. */
+function connectedParent(heartbeat?: typeof HB): PeerState {
+  return run(parent(heartbeat), connect('C:1'))[0];
+}
+
+/** A child connected on transport 7. */
+function connectedChild(
+  options: { heartbeat?: typeof HB; maxAttempts?: number } = {}
+): PeerState {
+  return run(child(options), {
+    type: 'handshakeReceived',
+    inbound: inbound(success('C:1', { protocol: 1, epoch: 'P' })),
+    offered: 7
+  })[0];
+}
+
+describe('initial state and handshake', () => {
+  test('the parent arms its handshake timeout (R4)', () => {
+    const [state, effects] = initialState({
+      role: 'parent',
+      epoch: 'P',
+      handshakeTimeout: 5000
+    });
+    expect(status(state)).toBe('connecting');
+    expect(effects).toEqual([
+      { type: 'armTimer', timer: { kind: 'handshake' }, ms: 5000 }
+    ]);
+  });
+
+  test('the child arms its handshake timeout and posts its first $/connect at once', () => {
+    const [state, effects] = initialState({
+      role: 'child',
+      epoch: 'C',
+      handshakeTimeout: 5000,
+      connectRetryInterval: 50
+    });
+    expect(effects).toEqual([
+      { type: 'armTimer', timer: { kind: 'handshake' }, ms: 5000 },
+      { type: 'armTimer', timer: { kind: 'connectRetry' }, ms: 0 }
+    ]);
+    const [, posted] = step(state, {
+      type: 'timer',
+      timer: { kind: 'connectRetry' }
+    });
+    expect(posted).toEqual([
+      {
+        type: 'sendHandshake',
+        message: request('C:1', '$/connect', { protocol: 1, epoch: 'C' })
+      },
+      { type: 'armTimer', timer: { kind: 'connectRetry' }, ms: 50 }
+    ]);
+  });
+
+  test('the parent opens a new transport per accepted $/connect and replies on it (R1)', () => {
+    const [state, effects] = run(parent(HB), connect('C:1'));
+    expect(effects).toEqual([
+      { type: 'clearTimer', timer: { kind: 'handshake' } },
+      { type: 'openTransport', transport: 1, connectId: 'C:1' },
+      {
+        type: 'sendHandshake',
+        message: success('C:1', { protocol: 1, epoch: 'P' }),
+        transport: 1
+      },
+      { type: 'armTimer', timer: { kind: 'heartbeat' }, ms: 100 },
+      { type: 'armTimer', timer: { kind: 'heartbeatTimeout' }, ms: 300 },
+      { type: 'stateChanged', status: 'connected' }
+    ]);
+    expect(armedTimers(state)).toEqual([
+      { kind: 'heartbeat' },
+      { kind: 'heartbeatTimeout' }
+    ]);
+  });
+
+  test('a new $/connect closes the previous transport before opening the next (R8)', () => {
+    const [, effects] = run(
+      connectedParent(),
+      { type: 'call', ref: 1, method: 'm', timeout: 1000 },
+      connect('D:1', 'D')
+    );
+    const kinds = effects.map((e) => e.type);
+    expect(kinds.indexOf('closeTransport')).toBeLessThan(
+      kinds.indexOf('openTransport')
+    );
+    expect(effects).toContainEqual({
+      type: 'settle',
+      ref: 1,
+      outcome: { ok: false, kind: 'connectionLost' }
+    });
+  });
+
+  test('a retry of the accepted $/connect is ignored (R3)', () => {
+    const state = connectedParent();
+    expect(step(state, connect('C:1'))).toEqual([state, []]);
+  });
+
+  test('$/connect with wrong params, or anything else on the handshake path, is a protocol error', () => {
+    const state = parent();
+    const bad = step(state, {
+      type: 'handshakeReceived',
+      inbound: inbound(request('C:1', '$/connect', { protocol: 2, epoch: 'C' }))
+    });
+    expect(bad).toEqual([
+      state,
+      [
+        expect.objectContaining({
+          type: 'protocolError',
+          reason: 'invalidConnect'
+        })
+      ]
+    ]);
+    const other = step(state, {
+      type: 'handshakeReceived',
+      inbound: inbound(notification('x'))
+    });
+    expect(other[1]).toEqual([
+      expect.objectContaining({
+        type: 'protocolError',
+        reason: 'unexpectedMessage'
+      })
+    ]);
+  });
+
+  test('the child takes a result for its attempt only with a transport', () => {
+    const state = child();
+    const result = inbound(success('C:1', { protocol: 1, epoch: 'P' }));
+    expect(
+      step(state, { type: 'handshakeReceived', inbound: result })[1]
+    ).toEqual([
+      expect.objectContaining({
+        type: 'protocolError',
+        reason: 'invalidConnectResult'
+      })
+    ]);
+    const [next, effects] = step(state, {
+      type: 'handshakeReceived',
+      inbound: result,
+      offered: 3
+    });
+    expect(status(next)).toBe('connected');
+    expect(effects).toContainEqual({
+      type: 'openTransport',
+      transport: 3,
+      connectId: 'C:1'
+    });
+  });
+
+  test('a result for another attempt while connected starts a new attempt (R7)', () => {
+    const [state, effects] = step(connectedChild(), {
+      type: 'handshakeReceived',
+      inbound: inbound(success('C:9', { protocol: 1, epoch: 'P' })),
+      offered: 8
+    });
+    expect(status(state)).toBe('reconnecting');
+    if (state.role !== 'child') throw new Error('role');
+    expect(connectId(state)).toBe('C:2');
+    expect(effects).toContainEqual({ type: 'closeTransport', transport: 7 });
+    expect(effects).not.toContainEqual(
+      expect.objectContaining({ type: 'openTransport' })
+    );
+  });
+
+  test('a child with no attempt left closes when its session is lost', () => {
+    const [state, effects] = step(connectedChild({ maxAttempts: 1 }), {
+      type: 'transportClosed',
+      transport: 7
+    });
+    expect(status(state)).toBe('closed');
+    expect(effects).toContainEqual({
+      type: 'stateChanged',
+      status: 'closed',
+      reason: 'attemptsExhausted'
+    });
+    expect(armedTimers(state)).toEqual([]);
+  });
+
+  test('handshake timeout closes with its reason', () => {
+    const [state, effects] = step(child(), {
+      type: 'timer',
+      timer: { kind: 'handshake' }
+    });
+    expect(status(state)).toBe('closed');
+    expect(effects).toEqual([
+      { type: 'clearTimer', timer: { kind: 'connectRetry' } },
+      { type: 'stateChanged', status: 'closed', reason: 'handshakeTimeout' }
+    ]);
+  });
+});
+
+describe('calls', () => {
+  test('ids are "<epoch>:<n>"; a call sends its request and arms its timeout', () => {
+    const [state, effects] = run(
+      connectedParent(),
+      { type: 'call', ref: 1, method: 'add', params: { a: 1 }, timeout: 250 },
+      { type: 'call', ref: 2, method: 'add', timeout: 250 }
+    );
+    expect(effects).toEqual([
+      { type: 'send', transport: 1, message: request('P:0', 'add', { a: 1 }) },
+      { type: 'armTimer', timer: { kind: 'call', ref: 1 }, ms: 250 },
+      { type: 'send', transport: 1, message: request('P:1', 'add') },
+      { type: 'armTimer', timer: { kind: 'call', ref: 2 }, ms: 250 }
+    ]);
+    expect(pendingCallCount(state)).toBe(2);
+  });
+
+  test('a call while not connected is rejected at once (R5)', () => {
+    expect(
+      step(parent(), { type: 'call', ref: 1, method: 'm', timeout: 1 })[1]
+    ).toEqual([
+      { type: 'settle', ref: 1, outcome: { ok: false, kind: 'connectionLost' } }
+    ]);
+    const closed = run(parent(), { type: 'dispose' })[0];
+    expect(
+      step(closed, { type: 'call', ref: 1, method: 'm', timeout: 1 })[1]
+    ).toEqual([
+      { type: 'settle', ref: 1, outcome: { ok: false, kind: 'disposed' } }
+    ]);
+  });
+
+  test('a reserved method cannot be called', () => {
+    const state = connectedParent();
+    expect(
+      step(state, { type: 'call', ref: 1, method: '$/ping', timeout: 1 })
+    ).toEqual([
+      state,
+      [{ type: 'settle', ref: 1, outcome: { ok: false, kind: 'protocol' } }]
+    ]);
+  });
+
+  test('a success settles with the raw result for the shell to validate', () => {
+    const [, effects] = run(
+      connectedParent(),
+      { type: 'call', ref: 1, method: 'm', timeout: 1 },
+      recv(1, success('P:0', { anything: true }))
+    );
+    expect(effects.at(-1)).toEqual({
+      type: 'settle',
+      ref: 1,
+      outcome: { ok: true, result: { anything: true } }
+    });
+  });
+
+  test.each([
+    [ErrorCode.MethodNotFound, 'methodNotFound'],
+    [ErrorCode.InvalidParams, 'invalidParams'],
+    [ErrorCode.InternalError, 'remote'],
+    [ErrorCode.HandlerError, 'remote'],
+    [ErrorCode.Cancelled, 'remote'],
+    [ErrorCode.InvalidRequest, 'protocol'],
+    [ErrorCode.ParseError, 'protocol'],
+    [42, 'remote']
+  ] as const)('error code %i rejects as %s', (code, kind) => {
+    expect(errorKindForCode(code)).toBe(kind);
+    const [, effects] = run(
+      connectedParent(),
+      { type: 'call', ref: 1, method: 'm', timeout: 1 },
+      recv(1, failure('P:0', code, 'no', { issues: [] }))
+    );
+    expect(effects.at(-1)).toEqual({
+      type: 'settle',
+      ref: 1,
+      outcome: {
+        ok: false,
+        kind,
+        error: { code, message: 'no', data: { issues: [] } }
+      }
+    });
+  });
+
+  test('abort rejects, clears the timer and sends $/cancel', () => {
+    const [, effects] = run(
+      connectedParent(),
+      { type: 'call', ref: 1, method: 'm', timeout: 1 },
+      { type: 'abort', ref: 1 }
+    );
+    expect(effects.slice(2)).toEqual([
+      { type: 'clearTimer', timer: { kind: 'call', ref: 1 } },
+      { type: 'settle', ref: 1, outcome: { ok: false, kind: 'aborted' } },
+      {
+        type: 'send',
+        transport: 1,
+        message: notification('$/cancel', { id: 'P:0' })
+      }
+    ]);
+  });
+
+  test('a request that could not be sent rejects the call with a transport error', () => {
+    const [state, effects] = run(
+      connectedParent(),
+      { type: 'call', ref: 1, method: 'm', timeout: 1 },
+      { type: 'sendFailed', ref: 1 }
+    );
+    expect(effects.slice(2)).toEqual([
+      { type: 'clearTimer', timer: { kind: 'call', ref: 1 } },
+      { type: 'settle', ref: 1, outcome: { ok: false, kind: 'transport' } }
+    ]);
+    expect(pendingCallCount(state)).toBe(0);
+    expect(step(state, { type: 'sendFailed', ref: 1 })).toEqual([state, []]);
+  });
+
+  test('a failure with id null is a protocol error and settles nothing', () => {
+    const state = run(connectedParent(), {
+      type: 'call',
+      ref: 1,
+      method: 'm',
+      timeout: 1
+    })[0];
+    const [next, effects] = step(state, recv(1, failure(null, -32600, 'bad')));
+    expect(next).toBe(state);
+    expect(effects).toEqual([
+      expect.objectContaining({
+        type: 'protocolError',
+        reason: 'nullIdFailure'
+      })
+    ]);
+  });
+
+  test('dispose sends $/bye before closing and rejects with disposed', () => {
+    const [state, effects] = run(
+      connectedParent(),
+      { type: 'call', ref: 1, method: 'm', timeout: 1 },
+      { type: 'dispose' }
+    );
+    expect(effects.slice(2)).toEqual([
+      { type: 'send', transport: 1, message: notification('$/bye') },
+      { type: 'clearTimer', timer: { kind: 'call', ref: 1 } },
+      { type: 'settle', ref: 1, outcome: { ok: false, kind: 'disposed' } },
+      { type: 'closeTransport', transport: 1 },
+      { type: 'stateChanged', status: 'closed', reason: 'disposed' }
+    ]);
+    expect(armedTimers(state)).toEqual([]);
+  });
+});
+
+describe('handlers', () => {
+  const started = (state: PeerState): [PeerState, number] => {
+    const [next, effects] = step(state, recv(1, request('C:0', 'work', [1])));
+    const start = effects[0];
+    if (start?.type !== 'startHandler') throw new Error('no handler');
+    expect(start).toEqual({
+      type: 'startHandler',
+      handler: 0,
+      method: 'work',
+      params: [1]
+    });
+    return [next, start.handler];
+  };
+
+  test.each([
+    [{ ok: true, result: 3 }, success('C:0', 3)],
+    [
+      { ok: false, kind: 'methodNotFound' },
+      failure('C:0', -32601, 'Method not found')
+    ],
+    [
+      { ok: false, kind: 'invalidParams', issues: [{ message: 'x' }] },
+      failure('C:0', -32602, 'Invalid params', { issues: [{ message: 'x' }] })
+    ],
+    [
+      { ok: false, kind: 'threw', name: 'TypeError', message: 'boom' },
+      failure('C:0', -32000, 'boom', { name: 'TypeError' })
+    ]
+  ] as const)('outcome %j is answered as %j', (outcome, response) => {
+    const [state, handler] = started(connectedParent());
+    expect(
+      step(state, { type: 'handlerSettled', handler, outcome })[1]
+    ).toEqual([{ type: 'send', transport: 1, message: response }]);
+  });
+
+  test('a cancelled handler is answered -32001 once, when it settles (R6, R11)', () => {
+    const [state, handler] = started(connectedParent());
+    const [cancelled, aborted] = run(
+      state,
+      recv(1, notification('$/cancel', { id: 'C:0' })),
+      recv(1, notification('$/cancel', { id: 'C:0' }))
+    );
+    expect(aborted).toEqual([{ type: 'abortHandler', handler }]);
+    expect(
+      step(cancelled, {
+        type: 'handlerSettled',
+        handler,
+        outcome: { ok: true, result: 1 }
+      })[1]
+    ).toEqual([
+      {
+        type: 'send',
+        transport: 1,
+        message: failure('C:0', -32001, 'Request cancelled')
+      }
+    ]);
+  });
+
+  test('$/cancel without an id is a protocol error', () => {
+    expect(
+      step(connectedParent(), recv(1, notification('$/cancel', {})))[1]
+    ).toEqual([
+      expect.objectContaining({
+        type: 'protocolError',
+        reason: 'invalidCancel'
+      })
+    ]);
+  });
+
+  test("a request with a running handler's id is dropped", () => {
+    const [state] = started(connectedParent());
+    expect(step(state, recv(1, request('C:0', 'work')))).toEqual([
+      state,
+      [
+        expect.objectContaining({
+          type: 'protocolError',
+          reason: 'duplicateRequestId'
+        })
+      ]
+    ]);
+  });
+
+  test('a handler whose session ended is aborted and its late settle sends nothing', () => {
+    const [state, handler] = started(connectedParent());
+    const [lost, effects] = step(state, recv(1, notification('$/bye')));
+    expect(effects).toContainEqual({ type: 'abortHandler', handler });
+    expect(status(lost)).toBe('reconnecting');
+    expect(
+      step(lost, {
+        type: 'handlerSettled',
+        handler,
+        outcome: { ok: true, result: 1 }
+      })
+    ).toEqual([lost, []]);
+  });
+});
+
+describe('reserved and user methods on a session', () => {
+  test('$/ping is answered with null at once, without a handler', () => {
+    expect(
+      step(connectedChild(), recv(7, request('P:5', '$/ping')))[1]
+    ).toEqual([{ type: 'send', transport: 7, message: success('P:5', null) }]);
+  });
+
+  test('another reserved request is method-not-found; a reserved notification is dropped', () => {
+    const state = connectedChild();
+    expect(step(state, recv(7, request(1, '$/connect')))[1]).toEqual([
+      expect.objectContaining({
+        type: 'protocolError',
+        reason: 'unexpectedMethod'
+      }),
+      {
+        type: 'send',
+        transport: 7,
+        message: failure(1, -32601, 'Method not found')
+      }
+    ]);
+    expect(step(state, recv(7, notification('$/ping')))).toEqual([
+      state,
+      [
+        expect.objectContaining({
+          type: 'protocolError',
+          reason: 'unexpectedMethod'
+        })
+      ]
+    ]);
+  });
+
+  test('user notifications go out only while connected and are delivered inbound', () => {
+    expect(
+      step(connectedChild(), {
+        type: 'notify',
+        method: 'log',
+        params: { line: 'x' }
+      })[1]
+    ).toEqual([
+      {
+        type: 'send',
+        transport: 7,
+        message: notification('log', { line: 'x' })
+      }
+    ]);
+    expect(step(child(), { type: 'notify', method: 'log' })[1]).toEqual([]);
+    expect(
+      step(connectedChild(), recv(7, notification('log', ['y'])))[1]
+    ).toEqual([{ type: 'deliverNotification', method: 'log', params: ['y'] }]);
+  });
+
+  test('messages from another transport are dropped (R2)', () => {
+    const state = connectedChild();
+    expect(step(state, recv(8, request('P:0', 'work')))).toEqual([state, []]);
+  });
+});
+
+describe('invalid inbound messages', () => {
+  const invalid = (request: boolean): Inbound => ({
+    ok: false,
+    error: {
+      code: -32600,
+      id: 'x',
+      message: 'params must be an array or object'
+    },
+    request
+  });
+
+  test('an invalid request on the session is answered -32600; nothing changes', () => {
+    const state = connectedChild();
+    expect(
+      step(state, { type: 'received', transport: 7, inbound: invalid(true) })
+    ).toEqual([
+      state,
+      [
+        expect.objectContaining({
+          type: 'protocolError',
+          reason: 'invalidMessage'
+        }),
+        {
+          type: 'send',
+          transport: 7,
+          message: failure('x', -32600, 'params must be an array or object')
+        }
+      ]
+    ]);
+  });
+
+  test('an invalid response is reported, never answered', () => {
+    const state = connectedChild();
+    expect(
+      step(state, { type: 'received', transport: 7, inbound: invalid(false) })
+    ).toEqual([
+      state,
+      [
+        expect.objectContaining({
+          type: 'protocolError',
+          reason: 'invalidMessage'
+        })
+      ]
+    ]);
+  });
+
+  test('an invalid request on a stale transport or the handshake path is reported, not answered', () => {
+    const state = connectedChild();
+    expect(
+      step(state, { type: 'received', transport: 8, inbound: invalid(true) })[1]
+    ).toEqual([expect.objectContaining({ type: 'protocolError' })]);
+    expect(
+      step(state, { type: 'handshakeReceived', inbound: invalid(true) })[1]
+    ).toEqual([expect.objectContaining({ type: 'protocolError' })]);
+  });
+});
+
+describe('heartbeat', () => {
+  test('a tick sends one $/ping at a time; a null answer re-arms the timeout', () => {
+    const tick: PeerEvent = { type: 'timer', timer: { kind: 'heartbeat' } };
+    const [pinging, first] = run(connectedParent(HB), tick, tick);
+    expect(first).toEqual([
+      { type: 'send', transport: 1, message: request('P:0', '$/ping') },
+      { type: 'armTimer', timer: { kind: 'heartbeat' }, ms: 100 },
+      { type: 'armTimer', timer: { kind: 'heartbeat' }, ms: 100 }
+    ]);
+    expect(step(pinging, recv(1, success('P:0', null)))[1]).toEqual([
+      { type: 'armTimer', timer: { kind: 'heartbeatTimeout' }, ms: 300 }
+    ]);
+  });
+
+  test('an answer other than null is a protocol error and does not count', () => {
+    const [pinging] = run(connectedParent(HB), {
+      type: 'timer',
+      timer: { kind: 'heartbeat' }
+    });
+    const [next, effects] = step(pinging, recv(1, success('P:0', 'pong')));
+    expect(effects).toEqual([
+      expect.objectContaining({ type: 'protocolError', reason: 'invalidPong' })
+    ]);
+    // The next tick may ping again.
+    expect(
+      step(next, { type: 'timer', timer: { kind: 'heartbeat' } })[1][0]
+    ).toEqual({
+      type: 'send',
+      transport: 1,
+      message: request('P:1', '$/ping')
+    });
+  });
+
+  test('the timeout ends the session: parent waits, child reconnects (R10)', () => {
+    const timeout: PeerEvent = {
+      type: 'timer',
+      timer: { kind: 'heartbeatTimeout' }
+    };
+    expect(status(step(connectedParent(HB), timeout)[0])).toBe('reconnecting');
+    const [state, effects] = step(connectedChild({ heartbeat: HB }), timeout);
+    expect(status(state)).toBe('reconnecting');
+    expect(effects).toEqual([
+      { type: 'clearTimer', timer: { kind: 'heartbeat' } },
+      { type: 'clearTimer', timer: { kind: 'heartbeatTimeout' } },
+      { type: 'closeTransport', transport: 7 },
+      { type: 'armTimer', timer: { kind: 'handshake' }, ms: 5000 },
+      { type: 'armTimer', timer: { kind: 'connectRetry' }, ms: 0 },
+      { type: 'stateChanged', status: 'reconnecting' }
+    ]);
+  });
+});
