@@ -17,7 +17,8 @@ import type {
  * One page of `tree.spec.ts` (`window.t`): a window of the tree that can
  * open, attach, close and adopt others. Query: `parent=1` connects to the
  * opener or parent frame (`parentOrigin=` names its origin); `refuse=1`
- * refuses close requests.
+ * refuses close requests;
+ * `heartbeat=1` runs a heartbeat on the parent connection.
  */
 export interface TreePage {
   readonly windowId: string;
@@ -32,6 +33,7 @@ export interface TreePage {
       onParentReload?: ParentReloadPolicy;
       noopener?: boolean;
       adoptTimeout?: number;
+      heartbeat?: { interval: number; timeout: number };
     }
   ): Promise<string>;
   /** Adds an iframe and attaches it; resolves with its window id. */
@@ -49,6 +51,16 @@ export interface TreePage {
   ping(windowId: string): Promise<string>;
   /** From now on this page ends without telling anyone (no `pagehide` for iwpc). */
   silence(): void;
+  /** `peer.close()` on the child: releases it. */
+  release(windowId: string): void;
+  /** `peer.close()` on this window's parent peer: detaches from it. */
+  leaveParent(): Promise<void>;
+  /** `iwpc.dispose()` with the page alive. */
+  dispose(): void;
+  /** The child peer's `lifetime` (`null`: none, as after a release). */
+  lifetimeOf(windowId: string): string | null;
+  /** The states the child peer went through, in order. */
+  peerStates(windowId: string): string[];
   refuse: boolean;
 }
 
@@ -71,11 +83,16 @@ const iwpc: Iwpc = createIwpc(window, {
   closeRequestTimeout: 3_000
 });
 const peers = new Map<string, Peer<typeof api>>();
+const states = new Map<string, string[]>();
 const track = (peer: Peer<typeof api>): string => {
   const id = peer.windowId ?? '';
   peers.set(id, peer);
+  const seen = [peer.state as string];
+  states.set(id, seen);
+  peer.onStateChange((state) => seen.push(state));
   return id;
 };
+let parentPeer: Peer<typeof api> | undefined;
 const parentOrigin = query.get('parentOrigin');
 
 Object.assign(t, {
@@ -86,10 +103,16 @@ Object.assign(t, {
       ? iwpc
           .parent({
             remote: api,
-            ...(parentOrigin === null ? {} : { origin: parentOrigin })
+            ...(parentOrigin === null ? {} : { origin: parentOrigin }),
+            ...(query.get('heartbeat') === '1'
+              ? { heartbeat: { interval: 1_000, timeout: 3_000 } }
+              : {})
           })
           .then(
-            () => 'connected',
+            (peer) => {
+              parentPeer = peer;
+              return 'connected';
+            },
             (error: unknown) => (error instanceof Error ? error.name : 'error')
           )
       : Promise.resolve('root'),
@@ -133,7 +156,17 @@ Object.assign(t, {
   },
   silence: () => {
     silent = true;
-  }
+  },
+  release: (windowId) => {
+    peers.get(windowId)?.close();
+  },
+  leaveParent: async () => {
+    await t.parent;
+    parentPeer?.close();
+  },
+  dispose: () => iwpc.dispose(),
+  lifetimeOf: (windowId) => peers.get(windowId)?.lifetime ?? null,
+  peerStates: (windowId) => states.get(windowId) ?? []
 } satisfies Omit<TreePage, 'refuse'>);
 
 (window as unknown as { t: TreePage }).t = t;

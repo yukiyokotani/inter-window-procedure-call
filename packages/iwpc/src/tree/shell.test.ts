@@ -37,6 +37,8 @@ interface PageSetup {
   /** `undefined`: no `parent()` call (a root, or a page that forgets). */
   parent?: boolean;
   origin?: string;
+  /** The child's own heartbeat on its parent connection. */
+  heartbeat?: { interval: number; timeout: number };
 }
 
 let world: World;
@@ -60,7 +62,8 @@ function registerPage(url: string, setup: PageSetup = {}): void {
     if (setup.parent === true) {
       const p = iwpc.parent({
         remote: api,
-        ...(setup.origin === undefined ? {} : { origin: setup.origin })
+        ...(setup.origin === undefined ? {} : { origin: setup.origin }),
+        ...(setup.heartbeat === undefined ? {} : { heartbeat: setup.heartbeat })
       });
       p.catch(() => {});
       parents.set(w, p);
@@ -282,19 +285,40 @@ describe('Obligation 4 and the back/forward cache', () => {
 });
 
 describe('Obligation 5: the goodbye is honest', () => {
-  it('dispose() says gone: a kept child closes at once', async () => {
+  it('dispose() with the page alive releases: a kept child becomes a root', async () => {
     const root = world.tab(`${A}/root`);
     const { window } = await open(root, '/child', { onParentReload: 'keep' });
     of(root).dispose();
+    await settle(30_000);
+    expect(window.closed).toBe(false);
+    const snapshot = of(window).tree();
     await settle();
+    expect(await until(snapshot)).toMatchObject({ lifetime: 'root' });
+  });
+
+  it('the page closing says gone: a kept child closes at once', async () => {
+    const root = world.tab(`${A}/root`);
+    const { window } = await open(root, '/child', { onParentReload: 'keep' });
+    root.closeFromOutside();
+    // The child's watch on its parent window sees it closed (it polls).
+    await settle(2_000);
     expect(window.closed).toBe(true);
   });
 
   it('pagehide says ending: a kept child waits for the next page', async () => {
+    const byes: unknown[] = [];
+    world.tap((data) => {
+      if (treeOp(data) === 'bye') {
+        byes.push((data as { params: { gone?: unknown } }).params.gone);
+      }
+      return [data];
+    });
     const root = world.tab(`${A}/root`);
     const { window } = await open(root, '/child', { onParentReload: 'keep' });
     root.reload();
     await settle(1_000);
+    // The goodbye was sent, and said `ending` (not `gone`).
+    expect(byes).toEqual([false]);
     expect(window.closed).toBe(false);
   });
 });
@@ -384,7 +408,13 @@ describe('Obligation 8: request ids', () => {
     const order: Record<string, number> = {};
     order[requestId('9', 2)] = 1;
     order[requestId('1', 1)] = 2;
-    expect(Object.keys(order)).toEqual(['9:2', '1:1']);
+    expect(Object.keys(order).map((k) => k.split('.')[0])).toEqual([
+      '9:2',
+      '1:1'
+    ]);
+    expect(a.startsWith('w1:1.')).toBe(true);
+    // Not predictable from the window id and counter alone.
+    expect(requestId('w1', 1)).not.toBe(a);
   });
 });
 
@@ -659,5 +689,452 @@ describe('the window tree (#73)', () => {
         timeout: 5
       }
     );
+  });
+});
+
+/** A `$/tree` notification's op (for taps), or undefined. */
+function treeOp(data: unknown): string | undefined {
+  const message = data as { method?: unknown; params?: { op?: unknown } };
+  return message.method === '$/tree' && typeof message.params?.op === 'string'
+    ? message.params.op
+    : undefined;
+}
+
+describe('release (T13): peer.close() lets the other window go', () => {
+  it('the parent releases a bound child: it stays open as a root, and both sides drop the edge', async () => {
+    const root = world.tab(`${A}/root`);
+    const { peer, window } = await open(root, '/child');
+    const seen: number[] = [];
+    of(root).onChildrenChange((children) => seen.push(children.length));
+    expect(peer.lifetime).toBe('bound');
+    peer.close();
+    await settle();
+    expect(seen).toEqual([0]);
+    expect(of(root).children).toEqual([]);
+    expect(peer.lifetime).toBeUndefined();
+    expect(peer.windowId).toBeUndefined();
+    expect(of(window).path).toEqual([of(window).windowId]);
+    // Its former parent's end no longer reaches it.
+    root.closeFromOutside();
+    await settle(30_000);
+    expect(window.closed).toBe(false);
+  });
+
+  it('a child that closes its parent peer detaches and becomes a root', async () => {
+    const root = world.tab(`${A}/root`);
+    const { window } = await open(root, '/child');
+    const parent = await until(parents.get(window)!);
+    parent.close();
+    await settle();
+    expect(of(root).children).toEqual([]);
+    expect(of(window).path).toEqual([of(window).windowId]);
+    root.reload();
+    await settle(30_000);
+    expect(window.closed).toBe(false);
+  });
+
+  it('a release followed at once by the page ending: the release went first, the child stays', async () => {
+    const root = world.tab(`${A}/root`);
+    const { peer, window } = await open(root, '/child');
+    peer.close();
+    root.reload();
+    await settle(30_000);
+    expect(window.closed).toBe(false);
+  });
+
+  it('the page ending (pagehide) is not a release: a bound child closes', async () => {
+    const root = world.tab(`${A}/root`);
+    const { window } = await open(root, '/child');
+    root.reload();
+    await settle(30_000);
+    expect(window.closed).toBe(true);
+  });
+
+  it('a close request crossing the parent’s release resolves released; nothing closes', async () => {
+    answers['/child'] = () => new Promise<boolean>(() => {});
+    const root = world.tab(`${A}/root`);
+    const { peer, window } = await open(root, '/child');
+    const asked = peer.closeWindow();
+    await settle();
+    peer.close();
+    expect(await until(asked)).toEqual({ closed: false, reason: 'released' });
+    await settle(30_000);
+    expect(window.closed).toBe(false);
+  });
+
+  it('a close request crossing the child’s own release resolves released', async () => {
+    answers['/child'] = () => new Promise<boolean>(() => {});
+    const root = world.tab(`${A}/root`);
+    const { peer, window } = await open(root, '/child');
+    const asked = peer.closeWindow();
+    await settle();
+    (await until(parents.get(window)!)).close();
+    expect(await until(asked)).toEqual({ closed: false, reason: 'released' });
+    expect(window.closed).toBe(false);
+  });
+
+  it('a child’s own closeWindow() pending when it releases its parent resolves released', async () => {
+    // Its own guard decides its closing set: it has not answered yet.
+    answers['/child'] = () => new Promise<boolean>(() => {});
+    const root = world.tab(`${A}/root`);
+    const { window } = await open(root, '/child');
+    const own = of(window).closeWindow();
+    await settle();
+    (await until(parents.get(window)!)).close();
+    expect(await until(own)).toEqual({ closed: false, reason: 'released' });
+  });
+
+  it('unlink goes before the goodbye on the wire', async () => {
+    const ops: string[] = [];
+    world.tap((data) => {
+      const op = treeOp(data);
+      if (op !== undefined) ops.push(op);
+      else if ((data as { method?: unknown }).method === '$/bye')
+        ops.push('$/bye');
+      return [data];
+    });
+    const root = world.tab(`${A}/root`);
+    const { peer } = await open(root, '/child');
+    ops.length = 0;
+    peer.close();
+    await settle();
+    expect(ops.indexOf('unlink')).toBeGreaterThanOrEqual(0);
+    expect(ops.indexOf('unlink')).toBeLessThan(ops.indexOf('$/bye'));
+  });
+});
+
+describe('session drops (E4): a hung page is not an ended page', () => {
+  const HB = { interval: 1_000, timeout: 3_000 };
+  beforeEach(() => {
+    registerPage(`${A}/hb`, { parent: true, heartbeat: HB });
+  });
+
+  /** Drops every session message while `stalled` is set. */
+  function stall(): { stalled: boolean } {
+    const state = { stalled: false };
+    world.tap((data) => (state.stalled ? [] : [data]));
+    return state;
+  }
+
+  it('a stall past the heartbeat: both sides recover, the child stays bound and listed, a request issued meanwhile resolves', async () => {
+    answers['/hb'] = false;
+    const net = stall();
+    const root = world.tab(`${A}/root`);
+    const { peer, window } = await open(root, '/hb', { heartbeat: HB });
+    net.stalled = true;
+    await settle(4_000);
+    expect(peer.state).toBe('reconnecting');
+    const asked = peer.closeWindow();
+    await settle(1_000);
+    net.stalled = false;
+    const result = await until(asked);
+    expect(result).toMatchObject({ closed: false, reason: 'refused' });
+    await settle(2_000);
+    expect(peer.state).toBe('connected');
+    expect(window.closed).toBe(false);
+    expect(of(root).children.map((c) => c.windowId)).toEqual([
+      of(window).windowId
+    ]);
+    expect(peer.lifetime).toBe('bound');
+    expect(of(window).path).toEqual([of(root).windowId, of(window).windowId]);
+    // Still bound: the parent's end closes it.
+    root.closeFromOutside();
+    await settle(2_000);
+    expect(window.closed).toBe(true);
+  });
+
+  it('a stall past the give-up time: the bound child closes, the parent reports it unreachable', async () => {
+    const net = stall();
+    const root = world.tab(`${A}/root`);
+    const { peer, window } = await open(root, '/hb', {
+      heartbeat: HB,
+      adoptTimeout: 5_000
+    });
+    net.stalled = true;
+    await settle(4_000);
+    const asked = peer.closeWindow();
+    await settle(30_000);
+    expect(await until(asked)).toMatchObject({ closed: false });
+    expect(of(root).children).toEqual([]);
+    expect(window.closed).toBe(true);
+  });
+});
+
+describe('duplicate delivery is idempotent', () => {
+  it('a duplicated closeMe asks once and settles once', async () => {
+    let guards = 0;
+    answers['/child'] = () => {
+      guards += 1;
+      return Promise.resolve(true);
+    };
+    world.tap((data) => (treeOp(data) === 'closeMe' ? [data, data] : [data]));
+    const root = world.tab(`${A}/root`);
+    const { window } = await open(root, '/child');
+    expect(await until(of(window).closeWindow())).toEqual({ closed: true });
+    expect(guards).toBe(1);
+    expect(window.closed).toBe(true);
+  });
+
+  it('a duplicated ask asks the child once', async () => {
+    let guards = 0;
+    answers['/child'] = () => {
+      guards += 1;
+      return Promise.resolve(false);
+    };
+    world.tap((data) => (treeOp(data) === 'ask' ? [data, data] : [data]));
+    const root = world.tab(`${A}/root`);
+    const { peer } = await open(root, '/child');
+    expect(await until(peer.closeWindow())).toMatchObject({
+      closed: false,
+      reason: 'refused'
+    });
+    expect(guards).toBe(1);
+  });
+});
+
+describe('a hostile or broken $/tree peer', () => {
+  let errors: string[];
+  beforeEach(() => {
+    errors = [];
+    registerPage(`${A}/watched`, {
+      options: { onProtocolError: (error) => errors.push(error.reason) }
+    });
+  });
+
+  /** Rewrites the child's messages of `op` with `change`. */
+  function rewrite(
+    op: string,
+    change: (params: Record<string, unknown>) => unknown
+  ): void {
+    world.tap((data) => {
+      if (treeOp(data) !== op) return [data];
+      const message = data as { params: Record<string, unknown> };
+      return [{ ...message, params: change({ ...message.params }) }];
+    });
+  }
+
+  it('an unknown op is reported and ignored', async () => {
+    rewrite('hello', (p) => ({ ...p, op: 'bogus' }));
+    const root = world.tab(`${A}/watched`);
+    const opening = of(root).open(`${A}/child`, {
+      remote: api,
+      handshakeTimeout: 2_000
+    });
+    await expect(until(opening)).rejects.toThrow(
+      /did not join the window tree/
+    );
+    expect(errors).toContain('invalidTree');
+  });
+
+  it('a child that sends a parent’s message (link) is reported; nothing changes', async () => {
+    const root = world.tab(`${A}/watched`);
+    const { window } = await open(root, '/child');
+    rewrite('closeMe', (p) => ({ op: 'link', path: ['x'], page: p['id'] }));
+    void of(window).closeWindow();
+    await settle();
+    expect(errors).toContain('invalidTree');
+    expect(of(root).path).toEqual([of(root).windowId]);
+  });
+
+  it('a no for a request it was never asked about changes nothing (a late no is normal: ignored, not reported)', async () => {
+    const root = world.tab(`${A}/watched`);
+    const { window } = await open(root, '/child');
+    rewrite('closeMe', () => ({
+      op: 'no',
+      req: 'never:1.x',
+      by: ['someone-else']
+    }));
+    void of(window).closeWindow();
+    await settle(5_000);
+    expect(window.closed).toBe(false);
+    expect(of(root).children.map((c) => c.windowId)).toEqual([
+      of(window).windowId
+    ]);
+    // The made-up refuser is not recorded for any later request.
+    answers['/child'] = false;
+    const { peer } = { peer: [...of(root).children][0]!.peer };
+    expect(await until(peer.closeWindow())).toEqual({
+      closed: false,
+      reason: 'refused',
+      by: [of(root).windowId, of(window).windowId]
+    });
+  });
+
+  it('a hello that claims a sibling’s window id is refused', async () => {
+    const root = world.tab(`${A}/watched`);
+    const first = await open(root, '/child');
+    const firstId = of(first.window).windowId;
+    rewrite('hello', (p) => ({ ...p, windowId: firstId }));
+    const opening = of(root).open(`${A}/leaf`, {
+      remote: api,
+      handshakeTimeout: 2_000
+    });
+    await expect(until(opening)).rejects.toThrow();
+    expect(errors).toContain('invalidTree');
+    expect(of(root).children.map((c) => c.windowId)).toEqual([firstId]);
+  });
+});
+
+describe('the join wait is bounded (#92 review, finding 8)', () => {
+  it('a child that connects but never says hello: open() rejects after the handshake timeout', async () => {
+    world.tap((data) => (treeOp(data) === 'hello' ? [] : [data]));
+    const root = world.tab(`${A}/root`);
+    const opening = of(root).open(`${A}/child`, {
+      remote: api,
+      handshakeTimeout: 2_000
+    });
+    opening.catch(() => {});
+    await settle(1_900);
+    let state = 'pending';
+    opening.catch(() => (state = 'rejected'));
+    await settle();
+    expect(state).toBe('pending');
+    await expect(until(opening)).rejects.toThrow(
+      /did not join the window tree within 2000 ms/
+    );
+  });
+});
+
+describe('dispose() settles what is pending (#92 review, finding 2)', () => {
+  it('tree() waiting on a child rejects with IwpcDisposedError', async () => {
+    world.tap((data) => (treeOp(data) === 'reply' ? [] : [data]));
+    const root = world.tab(`${A}/root`);
+    await open(root, '/child');
+    const snapshot = of(root).tree({ timeout: 60_000 });
+    await settle();
+    of(root).dispose();
+    await expect(snapshot).rejects.toBeInstanceOf(IwpcDisposedError);
+  });
+
+  it('a root’s own closeWindow() waiting on its guard rejects with IwpcDisposedError', async () => {
+    answers['/root'] = () => new Promise<boolean>(() => {});
+    const root = world.tab(`${A}/root`);
+    const own = of(root).closeWindow();
+    await settle();
+    of(root).dispose();
+    await expect(own).rejects.toBeInstanceOf(IwpcDisposedError);
+  });
+});
+
+describe('durations are checked (#92 review, finding 7)', () => {
+  it.each([0, -1, Number.NaN])(
+    'closeWindow({ timeout: %s }) rejects',
+    async (timeout) => {
+      const root = world.tab(`${A}/root`);
+      const { peer } = await open(root, '/child');
+      await expect(peer.closeWindow({ timeout })).rejects.toBeInstanceOf(
+        RangeError
+      );
+      await expect(of(root).closeWindow({ timeout })).rejects.toBeInstanceOf(
+        RangeError
+      );
+      await expect(of(root).tree({ timeout })).rejects.toBeInstanceOf(
+        RangeError
+      );
+    }
+  );
+
+  it('closeRequestTimeout and adoptTimeout', async () => {
+    const root = world.tab(`${A}/root`);
+    expect(() =>
+      createIwpc(asWindow(root), { closeRequestTimeout: 0 })
+    ).toThrow(RangeError);
+    const before = world.windows.length;
+    await expect(
+      of(root).open(`${A}/child`, { remote: api, adoptTimeout: -5 })
+    ).rejects.toBeInstanceOf(RangeError);
+    expect(world.windows.length).toBe(before);
+  });
+
+  it('Infinity waits as long as a timer can, not zero', async () => {
+    answers['/child'] = () =>
+      new Promise<boolean>((resolve) =>
+        setTimeout(() => resolve(false), 5_000)
+      );
+    const root = world.tab(`${A}/root`);
+    const { peer } = await open(root, '/child');
+    const asked = peer.closeWindow({ timeout: Number.POSITIVE_INFINITY });
+    await settle(4_000);
+    let done = false;
+    void asked.then(() => (done = true));
+    await settle();
+    expect(done).toBe(false);
+    expect(await until(asked)).toMatchObject({ reason: 'refused' });
+  });
+});
+
+describe('attach() with policy keep (#92 review, finding 6)', () => {
+  it('an iframe cannot be kept: TypeError', async () => {
+    const root = world.tab(`${A}/root`);
+    const frame = root.frame(`${A}/child`);
+    await expect(
+      of(root).attach(asWindow(frame as never), {
+        remote: api,
+        onParentReload: 'keep'
+      })
+    ).rejects.toBeInstanceOf(TypeError);
+  });
+});
+
+describe('window identity (#92 review, finding 1)', () => {
+  it('a popup, a noopener popup, an iframe, nested windows and a duplicated tab all have their own id', async () => {
+    const root = world.tab(`${A}/root`);
+    const popup = await open(root, '/child');
+    const noopener = await open(root, '/child', { noopener: true });
+    root.frame(`${A}/child`);
+    const frame = last();
+    popup.window.frame(`${A}/leaf`);
+    const nestedFrame = last();
+    const nestedPopup = await open(popup.window, '/leaf');
+    const duplicate = root.duplicate();
+    await settle();
+    const ids = [
+      root,
+      popup.window,
+      noopener.window,
+      frame,
+      nestedFrame,
+      nestedPopup.window,
+      duplicate
+    ].map((w) => of(w).windowId);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('a reload keeps the tab’s id; an iframe and its parent share a storage area but not an id', async () => {
+    const root = world.tab(`${A}/root`);
+    const id = of(root).windowId;
+    root.frame(`${A}/child`);
+    const frame = last();
+    expect(frame.sessionStorage).toBe(root.sessionStorage);
+    expect(of(frame).windowId).not.toBe(id);
+    root.reload();
+    await settle();
+    expect(of(root).windowId).toBe(id);
+  });
+});
+
+describe('a forced close follows the window (T11)', () => {
+  it('a forced close lost with the old page is carried out by the new page', async () => {
+    answers['/child'] = false;
+    let dropped = false;
+    world.tap((data) => {
+      if (!dropped && treeOp(data) === 'close') {
+        dropped = true;
+        return [];
+      }
+      return [data];
+    });
+    const root = world.tab(`${A}/root`);
+    // noopener: the parent holds no reference to close it by.
+    const { peer, window } = await open(root, '/child', { noopener: true });
+    expect(window.pages).toBe(1);
+    const result = peer.closeWindow({ force: true });
+    await settle();
+    expect(dropped).toBe(true);
+    expect(window.closed).toBe(false);
+    window.reload();
+    expect(await until(result)).toEqual({ closed: true });
+    expect(window.closed).toBe(true);
+    expect(window.pages).toBe(2);
   });
 });
