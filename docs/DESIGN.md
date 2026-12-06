@@ -430,8 +430,8 @@ iwpc.dispose(); // also on pagehide: $/bye to every peer
 - **One peer per window.** `open()` / `attach()` reject with
   `IwpcHandshakeError` for a window that already has a live peer of the
   instance.
-- **`attach(frame, { sandboxed: true })`** (opaque-origin frames): accepts
-  `$/connect` from `event.source === frame` with `event.origin === 'null'`,
+- **`attach(frame.contentWindow, { sandboxed: true })`** (opaque-origin frames): accepts
+  `$/connect` from `event.source === frame.contentWindow` with `event.origin === 'null'`,
   posts with `targetOrigin` `'*'`, and pins the peer to the first child
   page (R14). The child must pass the parent's origin to `parent()` (a
   `TypeError` otherwise). The threat model is in the package README's

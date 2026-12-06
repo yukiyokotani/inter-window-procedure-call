@@ -409,6 +409,13 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       // or its peer closed, e.g. because the parent page went away, R15), a
       // new call starts a new peer with a new epoch: the model's child
       // reload, without reloading the page.
+      // After dispose() it rejects, whether or not a connection was made
+      // (#49): not the connected peer of before, not a handshake error.
+      if (disposed) {
+        return Promise.reject(
+          new IwpcDisposedError('This iwpc instance was disposed')
+        );
+      }
       if (parentEntry !== undefined && !parentEntry.over.value) {
         return parentEntry.promise as unknown as Promise<Peer<R>>;
       }
