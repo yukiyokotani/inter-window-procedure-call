@@ -34,7 +34,7 @@ export function parsePath(pathname: string): { lang: Lang; path: string } {
   return { lang: 'en', path: pathname };
 }
 
-export type DocGroup = 'guide' | 'protocol';
+export type DocGroup = 'guide' | 'frameworks' | 'protocol';
 
 export type DocPage = {
   /** Folder below `/docs/`; empty for the first page. */
@@ -47,6 +47,8 @@ export type DocPage = {
 
 export const DOC_GROUPS: Record<DocGroup, Text> = {
   guide: { en: 'Guide', ja: 'ガイド' },
+  // In alphabetical order: none of them is the default.
+  frameworks: { en: 'Frameworks', ja: 'フレームワーク' },
   protocol: { en: 'Protocol', ja: 'プロトコル' }
 };
 
@@ -118,15 +120,6 @@ export const DOCS: readonly DocPage[] = [
     }
   },
   {
-    slug: 'react',
-    group: 'guide',
-    title: { en: 'React', ja: 'React' },
-    description: {
-      en: 'The hooks in @silurus/iwpc/react and how they behave under StrictMode and on the server.',
-      ja: '@silurus/iwpc/react のフックと、StrictMode やサーバーレンダリングでの挙動を説明します。'
-    }
-  },
-  {
     slug: 'testing',
     group: 'guide',
     title: { en: 'Testing', ja: 'テスト' },
@@ -151,6 +144,51 @@ export const DOCS: readonly DocPage[] = [
     description: {
       en: 'v1 is a rewrite without backward compatibility. This table maps each 0.x API to its v1 counterpart.',
       ja: 'v1 は後方互換性のない書き直しです。0.x の API が v1 の何に対応するかを表にまとめます。'
+    }
+  },
+  {
+    slug: 'angular',
+    group: 'frameworks',
+    title: { en: 'Angular', ja: 'Angular' },
+    description: {
+      en: 'Injection functions that return signals, from @silurus/iwpc/angular: the instance, the parent connection, peer state and the bus.',
+      ja: '@silurus/iwpc/angular の、シグナルを返すインジェクション関数です。インスタンス、親との接続、ピアの状態、バスを扱います。'
+    }
+  },
+  {
+    slug: 'react',
+    group: 'frameworks',
+    title: { en: 'React', ja: 'React' },
+    description: {
+      en: 'Hooks from @silurus/iwpc/react: the instance, the parent connection, peer state and the bus.',
+      ja: '@silurus/iwpc/react のフックです。インスタンス、親との接続、ピアの状態、バスを扱います。'
+    }
+  },
+  {
+    slug: 'solid',
+    group: 'frameworks',
+    title: { en: 'Solid', ja: 'Solid' },
+    description: {
+      en: 'Primitives from @silurus/iwpc/solid: the instance, the parent connection, peer state and the bus.',
+      ja: '@silurus/iwpc/solid のプリミティブです。インスタンス、親との接続、ピアの状態、バスを扱います。'
+    }
+  },
+  {
+    slug: 'svelte',
+    group: 'frameworks',
+    title: { en: 'Svelte', ja: 'Svelte' },
+    description: {
+      en: 'Stores from @silurus/iwpc/svelte: the instance, the parent connection, peer state and the bus.',
+      ja: '@silurus/iwpc/svelte のストアです。インスタンス、親との接続、ピアの状態、バスを扱います。'
+    }
+  },
+  {
+    slug: 'vue',
+    group: 'frameworks',
+    title: { en: 'Vue', ja: 'Vue' },
+    description: {
+      en: 'Composables from @silurus/iwpc/vue: the instance, the parent connection, peer state and the bus.',
+      ja: '@silurus/iwpc/vue のコンポーザブルです。インスタンス、親との接続、ピアの状態、バスを扱います。'
     }
   },
   {

@@ -17,13 +17,17 @@
 pnpm add @silurus/iwpc
 ```
 
-ランタイムの依存パッケージはありません。スキーマライブラリは利用側で用意します。このドキュメントの例では `valibot` を使っていますが、`zod` や `arktype` など、[Standard Schema](https://standardschema.dev) を実装したライブラリであれば同じように使えます。React が必要になるのは、`@silurus/iwpc/react` を使う場合だけです。
+ランタイムの依存パッケージはありません。スキーマライブラリは利用側で用意します。このドキュメントの例では `valibot` を使っていますが、`zod` や `arktype` など、[Standard Schema](https://standardschema.dev) を実装したライブラリであれば同じように使えます。フレームワークが必要になるのは、そのフレームワーク向けのエントリーポイントを使う場合だけです。いずれも省略可能な peer dependency です。
 
-| エントリーポイント      | 内容                                                                                                          |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `@silurus/iwpc`         | `createIwpc`、`defineContract`、`implement`、トランスポート、エラークラス、型。React には依存しません。       |
-| `@silurus/iwpc/react`   | フック: `useIwpc`、`useParent`、`usePeerState`、`useBus`、`useBusListener`。React 18 と 19 に対応しています。 |
-| `@silurus/iwpc/testing` | `createMemoryTransportPair`。テスト用のインメモリのパイプです。                                               |
+| エントリーポイント      | 内容                                                                                                            |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `@silurus/iwpc`         | `createIwpc`、`defineContract`、`implement`、トランスポート、エラークラス、型。フレームワークには依存しません。 |
+| `@silurus/iwpc/angular` | シグナルを返すインジェクション関数。Angular 20 以降。[Angular](doc:angular) を参照。                            |
+| `@silurus/iwpc/react`   | フック。React 18 と 19。[React](doc:react) を参照。                                                             |
+| `@silurus/iwpc/solid`   | プリミティブ。Solid 1.9 と 2。[Solid](doc:solid) を参照。                                                       |
+| `@silurus/iwpc/svelte`  | ストア。Svelte 4 と 5。[Svelte](doc:svelte) を参照。                                                            |
+| `@silurus/iwpc/vue`     | コンポーザブル。Vue 3.3 以降。[Vue](doc:vue) を参照。                                                           |
+| `@silurus/iwpc/testing` | `createMemoryTransportPair`。テスト用のインメモリのパイプです。                                                 |
 
 ## 最初の呼び出し {#example}
 
@@ -51,7 +55,7 @@ pnpm add @silurus/iwpc
 
 コアのエントリーポイントは、どのフレームワークにも依存しません。インスタンスは、接続を持つページまたはコンポーネントの開始時に 1 つ作り、破棄するときに `dispose()` を呼びます。このサイトのデモもこの形で作っています。各デモの iwpc の部分はフレームワークを使わない TypeScript のモジュールで、ページの UI はそれを呼び出すだけです。
 
-フックを用意しているのは React だけです（[React](doc:react) を参照）。ほかのフレームワーク向けのバインディングはありません。
+[Angular](doc:angular)、[React](doc:react)、[Solid](doc:solid)、[Svelte](doc:svelte)、[Vue](doc:vue) 向けのエントリーポイントがあります。どれも、同じ 5 つ（インスタンス、親との接続、ピアの状態、バス、バスのリスナー）を、そのフレームワークの流儀に合わせた形で提供します。
 
 ## 次に読むページ {#next}
 

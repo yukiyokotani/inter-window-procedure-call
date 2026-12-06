@@ -17,13 +17,17 @@ The library covers these four points: request and response are correlated, the r
 pnpm add @silurus/iwpc
 ```
 
-The package has no runtime dependencies. You bring a schema library: the examples use `valibot`, and `zod`, `arktype` or anything else that implements [Standard Schema](https://standardschema.dev) works the same way. React is needed only for the `@silurus/iwpc/react` entry point.
+The package has no runtime dependencies. You bring a schema library: the examples use `valibot`, and `zod`, `arktype` or anything else that implements [Standard Schema](https://standardschema.dev) works the same way. A framework is needed only for its own entry point, and each one is an optional peer dependency.
 
-| Entry point             | Contents                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------- |
-| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No React.    |
-| `@silurus/iwpc/react`   | Hooks: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. React 18 and 19. |
-| `@silurus/iwpc/testing` | `createMemoryTransportPair`, an in-memory pipe for tests.                                   |
+| Entry point             | Contents                                                                                     |
+| ----------------------- | -------------------------------------------------------------------------------------------- |
+| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No framework. |
+| `@silurus/iwpc/angular` | Injection functions that return signals. Angular 20 and later. See [Angular](doc:angular).   |
+| `@silurus/iwpc/react`   | Hooks. React 18 and 19. See [React](doc:react).                                              |
+| `@silurus/iwpc/solid`   | Primitives. Solid 1.9 and 2. See [Solid](doc:solid).                                         |
+| `@silurus/iwpc/svelte`  | Stores. Svelte 4 and 5. See [Svelte](doc:svelte).                                            |
+| `@silurus/iwpc/vue`     | Composables. Vue 3.3 and later. See [Vue](doc:vue).                                          |
+| `@silurus/iwpc/testing` | `createMemoryTransportPair`, an in-memory pipe for tests.                                    |
 
 ## A first call {#example}
 
@@ -51,7 +55,7 @@ Handlers are passed when the instance is created, so a peer can call as soon as 
 
 The core entry point has no framework dependency. Create the instance once, when the page or the component that owns the connection starts, and call `dispose()` when it is torn down. The demos on this site are built that way: the iwpc part of each one is a plain TypeScript module, and the page's UI only calls it.
 
-Hooks are provided for React; see [React](doc:react). There are no bindings for other frameworks.
+There are entry points for [Angular](doc:angular), [React](doc:react), [Solid](doc:solid), [Svelte](doc:svelte) and [Vue](doc:vue). Each wraps the same five things in that framework's own form: the instance, the parent connection, peer state, the bus, and a bus listener.
 
 ## Next {#next}
 

@@ -1,0 +1,53 @@
+`@silurus/iwpc/vue` has five composables. They cover the same five things as the other framework entry points: the instance, the parent connection, peer state, the bus, and a bus listener. `vue` is an optional peer dependency of the package, so there is nothing extra to install.
+
+Inputs may be a value, a ref or a getter. Outputs are read-only refs. Call the composables synchronously in `setup` or inside `effectScope().run`: each one ends with the scope it was called in.
+
+## Functions {#api}
+
+| Composable                              | Returns                                                                                                                                                            |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `useIwpc(options?)`                     | A shallow ref of the window's `Iwpc`: `null` in `setup` and on the server, the instance once the component is mounted, disposed on unmount. Options are read once. |
+| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each a computed ref. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed.                               |
+| `usePeerState(peer)`                    | A ref of the peer's state. `undefined` while there is no peer.                                                                                                     |
+| `useBus(iwpc, name, contract)`          | A shallow ref of the `Bus` while there is an instance, otherwise `null`. `name` may be a ref.                                                                      |
+| `useBusListener(bus, method, listener)` | Subscribes to one bus notification while the scope lives.                                                                                                          |
+
+## The instance and its teardown {#instance}
+
+<!-- example: vue.ts -->
+
+- `useIwpc` creates the instance in `onMounted` and disposes it when the component unmounts. Use one per window and share its ref with `provide` and `inject`.
+- Called outside a component, in a detached `effectScope`, `useIwpc` creates the instance at once and disposes it when the scope stops.
+
+## The parent connection {#parent}
+
+`useParent` in the example above connects to the opener, the parent frame or the `noopener` channel once `iwpc` holds the instance.
+
+- It reads its options when it connects. They are not reactive, and it does not connect again when they change.
+- It never closes the connection when its component unmounts. The connection belongs to the `Iwpc`, which is disposed by the scope that called `useIwpc`.
+
+## Peer state {#peer-state}
+
+The parent side opens windows from event handlers, so it keeps the peer in a ref. Use `shallowRef` for it.
+
+<!-- example: vue-parent.ts -->
+
+## The bus {#bus}
+
+The example above also opens a bus with `useBus` and listens with `useBusListener`. See [The bus](doc:bus) for what a bus is.
+
+## On the server {#server}
+
+Where there is no global `window`, nothing is created, with or without a `host` option. The ref of `useIwpc` is `null` on the server and in the first client render, so hydration sees the same output.
+
+## Versions and tests {#versions}
+
+- Supported: Vue 3.3 and later (the peer dependency range is `>=3.3`).
+- The package's tests run on Vue 3.5, including server rendering.
+- Not covered by the package's tests: Vue versions before 3.5, `<KeepAlive>`, and `<Suspense>` with `async setup`.
+
+## Limits {#limits}
+
+- Options are plain objects read once. They are not reactive.
+- Keep peers and buses in `shallowRef`. Wrapping one in `ref` or `reactive` makes Vue proxy it, and the proxy is not the object the library handed out.
+- After an `await` in `async setup` there is no active scope. Call the composables before it.
