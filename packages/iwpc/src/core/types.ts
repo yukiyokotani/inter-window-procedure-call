@@ -331,7 +331,12 @@ export type ClosedReason =
    * from the pinned child page (pinned parent, R14).
    */
   | 'bye'
-  /** Handshake timeout (R4; child: also while reconnecting). */
+  /**
+   * The first handshake timed out (R4). A reconnecting child starts a new
+   * attempt instead (R19) and closes only with `attemptsExhausted`. A
+   * parent has a handshake timer only before its first session, also while
+   * the child it offered a transport to has not confirmed it (R20).
+   */
   | 'handshakeTimeout'
   /** Child: session lost with no `$/connect` attempt left. */
   | 'attemptsExhausted';

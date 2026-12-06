@@ -275,9 +275,10 @@ describe('one peer per window', () => {
       postMessage: () => {},
       closed: false
     } as unknown as Window;
-    expect(() =>
+    // Refused through the promise, as every refusal (#82, finding 17).
+    await expect(
       iwpc.attach(target, { remote: childApi, origin: '*' })
-    ).toThrow(TypeError);
+    ).rejects.toBeInstanceOf(TypeError);
     // The window is free: this attach runs (and times out), it is not
     // refused as a second peer.
     const next = iwpc.attach(target, {
@@ -458,5 +459,88 @@ describe('connect(): one transport, one session (#82, finding 12)', () => {
     expect(childStates).toEqual(['closed:transportClosed']);
     p.a.dispose();
     p.b.dispose();
+  });
+});
+
+describe('options are checked before anything opens, and refused through the promise (#82, finding 17)', () => {
+  const opener = () => {
+    const opened: unknown[] = [];
+    const { window: host } = fakeWindow();
+    (host as unknown as { open: unknown }).open = (...args: unknown[]) => {
+      opened.push(args);
+      return null;
+    };
+    return { host, opened };
+  };
+
+  it.each([
+    [
+      'a heartbeat timeout not above its interval',
+      { heartbeat: { interval: 1_000, timeout: 500 } },
+      RangeError
+    ],
+    ['a NaN timeout', { timeout: Number.NaN }, RangeError],
+    ['a zero handshake timeout', { handshakeTimeout: 0 }, RangeError],
+    [
+      'a noopener child on another origin',
+      { noopener: true, url: 'https://other.example/child' },
+      TypeError
+    ],
+    [
+      'a noopener child with another origin',
+      { noopener: true, origin: 'https://other.example' },
+      TypeError
+    ]
+  ] as const)('open(): %s', async (_, given, error) => {
+    const { host, opened } = opener();
+    const iwpc = createIwpc(host);
+    const { url, ...rest } = given as { url?: string };
+    await expect(
+      iwpc.open(url ?? '/child', { remote: childApi, ...rest })
+    ).rejects.toBeInstanceOf(error);
+    expect(opened).toEqual([]);
+    iwpc.dispose();
+  });
+
+  it('attach(), connect() and parent(): a bad duration is a rejection, and the window stays free', async () => {
+    const iwpc = createIwpc(window);
+    const target = {
+      postMessage: () => {},
+      closed: false
+    } as unknown as Window;
+    await expect(
+      iwpc.attach(target, { remote: childApi, timeout: -1 })
+    ).rejects.toBeInstanceOf(RangeError);
+    const { createMemoryTransportPair } = await import('./transport');
+    const [up] = createMemoryTransportPair();
+    await expect(
+      iwpc.connect(up, {
+        remote: parentApi,
+        role: 'child',
+        handshakeTimeout: Number.NaN
+      })
+    ).rejects.toBeInstanceOf(RangeError);
+    await expect(
+      iwpc.parent({ remote: parentApi, heartbeat: { interval: 0, timeout: 1 } })
+    ).rejects.toBeInstanceOf(RangeError);
+    // Not taken by the refused attach().
+    const next = iwpc.attach(target, {
+      remote: childApi,
+      origin: 'https://frame.example'
+    });
+    iwpc.dispose();
+    await expect(next).rejects.toBeInstanceOf(Error);
+  });
+
+  it('createIwpc() refuses a bad default duration; a call refuses a bad timeout', async () => {
+    expect(() => createIwpc(window, { timeout: Number.NaN })).toThrow(
+      RangeError
+    );
+    const p = setup(() => new Promise<number>(() => {}));
+    await settle();
+    await expect(
+      p.toParent.call.add({ a: 1, b: 2 }, { timeout: Number.NaN })
+    ).rejects.toBeInstanceOf(RangeError);
+    await expect(p.toParent.call.add({ a: 1, b: 2 })).resolves.toBe(3);
   });
 });

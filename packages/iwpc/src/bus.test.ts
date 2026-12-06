@@ -126,3 +126,86 @@ describe('bus', () => {
     expect(() => mine.emit.reset()).toThrow(IwpcDisposedError);
   });
 });
+
+describe('several bus() calls of one instance with one name (#82, finding 20)', () => {
+  const loose = defineContract({
+    counterChanged: { params: v.object({ value: v.number() }) }
+  });
+  const strict = defineContract({
+    counterChanged: {
+      params: v.object({ value: v.pipe(v.number(), v.minValue(10)) })
+    },
+    other: {}
+  });
+
+  it('share one channel: they do not hear each other, and each hears other windows', async () => {
+    const name = crypto.randomUUID();
+    const iwpc = createIwpc(window);
+    closers.push(() => iwpc.dispose());
+    const one = iwpc.bus(name, events);
+    const two = iwpc.bus(name, events);
+    const other = bus(name);
+    const seen: unknown[] = [];
+    one.on.counterChanged((p) => seen.push(['one', p]));
+    two.on.counterChanged((p) => seen.push(['two', p]));
+    one.emit.counterChanged({ value: 1 });
+    await settle();
+    expect(seen).toEqual([]);
+    other.emit.counterChanged({ value: 2 });
+    await settle();
+    expect(seen).toEqual([
+      ['one', { value: 2 }],
+      ['two', { value: 2 }]
+    ]);
+  });
+
+  it('each validates against its own contract; a method none knows is reported once', async () => {
+    const name = crypto.randomUUID();
+    const errors: IwpcProtocolError[] = [];
+    const iwpc = createIwpc(window, { onProtocolError: (e) => errors.push(e) });
+    closers.push(() => iwpc.dispose());
+    const a = iwpc.bus(name, loose);
+    const b = iwpc.bus(name, strict);
+    const seen: unknown[] = [];
+    a.on.counterChanged((p) => seen.push(['loose', p]));
+    b.on.counterChanged((p) => seen.push(['strict', p]));
+    const raw = new BroadcastChannel(`iwpc-bus:${name}`);
+    closers.push(() => raw.close());
+    raw.postMessage({
+      jsonrpc: '2.0',
+      method: 'counterChanged',
+      params: { value: 3 }
+    });
+    raw.postMessage({ jsonrpc: '2.0', method: 'nobody' });
+    raw.postMessage({ jsonrpc: '2.0', method: 'other' });
+    await settle();
+    expect(seen).toEqual([['loose', { value: 3 }]]);
+    expect(errors.map((e) => e.reason).sort()).toEqual([
+      'invalidNotificationParams',
+      'unknownNotification'
+    ]);
+  });
+
+  it('the channel stays open until the last of them closes', async () => {
+    const name = crypto.randomUUID();
+    const iwpc = createIwpc(window);
+    closers.push(() => iwpc.dispose());
+    const a = iwpc.bus(name, events);
+    const b = iwpc.bus(name, events);
+    const other = bus(name);
+    const seen: unknown[] = [];
+    b.on.reset(() => seen.push('b'));
+    a.close();
+    expect(() => a.emit.reset()).toThrow(IwpcDisposedError);
+    other.emit.reset();
+    await settle();
+    expect(seen).toEqual(['b']);
+    b.close();
+    // A new bus() opens a new channel.
+    const c = iwpc.bus(name, events);
+    c.on.reset(() => seen.push('c'));
+    other.emit.reset();
+    await settle();
+    expect(seen).toEqual(['b', 'c']);
+  });
+});

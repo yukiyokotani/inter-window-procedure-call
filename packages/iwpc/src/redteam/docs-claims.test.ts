@@ -175,11 +175,14 @@ describe('README: open / attach / parent', () => {
     expect(settled).toHaveBeenCalledWith(expect.any(IwpcHandshakeError));
   });
 
-  it('parent() returns the same promise on every call', () => {
+  it('parent() returns the same promise for the same contract; another contract gets its own Peer on the same connection (#82, finding 5)', () => {
     const iwpc = iwpcFor();
     const a = iwpc.parent({ remote: noApi });
     a.catch(() => {});
-    expect(iwpc.parent({ remote: api })).toBe(a);
+    expect(iwpc.parent({ remote: noApi })).toBe(a);
+    const b = iwpc.parent({ remote: api });
+    b.catch(() => {});
+    expect(b).not.toBe(a);
   });
 
   // REDTEAM: pagehide disposes the instance for good (iwpc.ts:167-168), so a

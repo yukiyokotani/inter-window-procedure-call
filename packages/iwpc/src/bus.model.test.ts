@@ -23,10 +23,15 @@
  * - Delivered: a valid message reaches every other bus of the name that
  *   stays open (the platform delivers, and the bus drops nothing).
  * - No ordering across senders is promised, and none is checked.
+ *
+ * Window A has two buses of the name on one channel (`createBusChannel`,
+ * as two `iwpc.bus()` calls of one instance; #82, finding 20): A2 never
+ * dispatches A's emits (one window: NoSelfDelivery), gets B's like A does
+ * (Delivered), and A's own `close()` leaves it open (A2 stays open).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createBus } from './bus';
+import { createBus, createBusChannel } from './bus';
 import { defineContract } from './contract';
 import type { StandardSchemaV1 } from './contract';
 import type { IwpcProtocolError } from './errors';
@@ -106,6 +111,9 @@ async function flush(): Promise<void> {
 
 type Action = { readonly label: string; run(): void };
 
+/** Mutant: window A's second bus gets a channel of its own. */
+let separateChannels = false;
+
 /**
  * One run: replays `choices` (indices into the enabled actions at each
  * point) and returns what happened plus the actions still enabled.
@@ -127,7 +135,17 @@ async function replay(choices: readonly number[]) {
     });
     return bus;
   };
-  const a = make('n', 'A');
+  const windowA = createBusChannel('n', (e: IwpcProtocolError) => {
+    if (e.reason === 'invalidNotificationParams')
+      errors.push({ bus: 'A*', at: time });
+  });
+  const a = windowA.open(contract);
+  a.on.ping((p) => received.push({ bus: 'A', tag: p.tag, n: p.n }));
+  // The mutant: a channel of its own, as each `bus()` call had before.
+  const a2 = separateChannels
+    ? createBus('n', contract)
+    : windowA.open(contract);
+  a2.on.ping((p) => received.push({ bus: 'A2', tag: p.tag, n: p.n }));
   const b = make('n', 'B');
   make('other', 'C');
   const once = {
@@ -213,6 +231,9 @@ function check(run: Awaited<ReturnType<typeof replay>>): string[] {
       if (count(bus, tag) > 1) bad.push(`AtMostOnce: ${bus} got ${tag} twice`);
   if (count('A', 'a1') + count('A', 'a2') + count('B', 'b1') > 0)
     bad.push('NoSelfDelivery: a bus got its own emit');
+  if (count('A2', 'a1') + count('A2', 'a2') > 0)
+    bad.push("NoSelfDelivery: a bus got its own window's emit");
+  if (count('A2', 'b1') > 1) bad.push('AtMostOnce: A2 got b1 twice');
   if (run.received.some((r) => r.bus === 'C'))
     bad.push('NoSelfDelivery: another name got a message');
   if (run.received.some((r) => r.bus.endsWith('!')))
@@ -233,6 +254,8 @@ function check(run: Awaited<ReturnType<typeof replay>>): string[] {
     bad.push('Delivered: B stayed open and missed a1');
   if (run.emittedB && count('A', 'b1') !== 1)
     bad.push('Delivered: A stayed open and missed b1');
+  if (run.emittedB && count('A2', 'b1') !== 1)
+    bad.push('Delivered: A2 stayed open and missed b1');
   return bad;
 }
 
@@ -268,7 +291,7 @@ describe('bus guarantees, every interleaving', () => {
     const result = await search();
     expect(result.failure).toBeUndefined();
     // Every run ended in a state with nothing left to do.
-    expect(result.runs).toBe(8228);
+    expect(result.runs).toBe(44_548);
   }, 120_000);
 
   // The checks can fail: an environment that breaks the platform's
@@ -282,6 +305,16 @@ describe('bus guarantees, every interleaving', () => {
     }
     vi.stubGlobal('BroadcastChannel', Twice);
     expect((await search()).failure).toMatch(/AtMostOnce/);
+  }, 120_000);
+
+  it("catches a window's second bus on a channel of its own (the per-call bus of #82, finding 20)", async () => {
+    vi.stubGlobal('BroadcastChannel', FakeChannel);
+    separateChannels = true;
+    try {
+      expect((await search()).failure).toMatch(/NoSelfDelivery/);
+    } finally {
+      separateChannels = false;
+    }
   }, 120_000);
 
   it('catches delivery to the sender (mutant platform)', async () => {

@@ -21,7 +21,10 @@ import { gzipSync } from 'node:zlib';
 
 /** entry → the packages it may import, and its gzip limit in bytes. */
 const ENTRIES = {
-  index: { allowed: [], limit: 30_000 },
+  // The #82 hardening (per-caller parent() facades, one bus channel per
+  // name, option checks, the handler cap) took it from about 29 kB to
+  // 30.7 kB in 2026-12. Measured unminified, comments included.
+  index: { allowed: [], limit: 32_000 },
   testing: { allowed: [], limit: 1_500 },
   react: { allowed: ['react'], limit: 5_000 },
   vue: { allowed: ['vue'], limit: 5_000 },

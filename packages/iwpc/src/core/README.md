@@ -137,9 +137,10 @@ The proof covers `step` composed with an environment that behaves as below.
    that throws for that reason is ignored). Session transports are FIFO per
    direction; the handshake path is FIFO per sending page.
 6. **Unsendable payloads.** If sending a call's request throws for its
-   payload, feed `sendFailed`. Check that a handler's result can be cloned
-   before reporting `handlerSettled` (report `threw` with the clone error if
-   not), so its one response is always sendable.
+   payload, feed `sendFailed`. If sending a handler's response throws for
+   its payload (the transport is open), send a failure response with the
+   same id instead, so the call still gets its one response (nothing went
+   out on the throw).
 7. **The handshake path** delivers `$/connect` to the parent and results to
    the child; on `pagehide` the shell feeds `dispose` (the model's reload
    posts `$/bye` exactly when connected), except that `pagehide` with
@@ -161,7 +162,7 @@ enforced; `src/peer.test.ts` has one `describe` per obligation.
 | 3   | `#armTimer` / `#clearTimer`: one timer per `timerKey`; a firing timer checks it is still the table's entry and removes itself before feeding. The heartbeat timeout may wait longer (`#heartbeatGrace`, #36): a timer firing late, each wait at most once per period so that it always fires in the end (#82, finding 3) | "obligation 3", `heartbeat-throttle.test.ts`, `browser/liveness.soak.spec.ts`                                      |
 | 4   | `#call` (fresh ref), `#settle` (entry removed first), `#reportHandler` (`reported` flag; every path of `runHandler` ends in it; an abort reports at once)                                                                                                                                                                | "obligation 4" (sync throw, rejection, abort-only, ignored signal, session end, invalid params)                    |
 | 5   | `#drain` forgets an unopened offer after its step; `#openTransport` opens only offers; `closeTransport` is idempotent; `#send` ignores a throw from a closed transport                                                                                                                                                   | "obligation 5"                                                                                                     |
-| 6   | `#send` feeds `sendFailed` for a call's request; `runHandler` checks the result with `structuredClone`; an unsendable notification is reported (`unsendable`)                                                                                                                                                            | "obligation 6"                                                                                                     |
+| 6   | `#send` feeds `sendFailed` for a call's request, answers an unsendable result with a failure (#82, finding 15: no clone before the send's own), and reports an unsendable notification (`unsendable`)                                                                                                                    | "obligation 6"                                                                                                     |
 | 7   | the `connect/` adapters; `createIwpc` disposes every peer on `pagehide`, or suspends and resumes them (`persisted`)                                                                                                                                                                                                      | "obligation 7", `connect/*.test.ts`, `lifecycle.test.ts`, `browser/handshake.spec.ts`, `browser/lifecycle.spec.ts` |
 | 8   | `toInbound`                                                                                                                                                                                                                                                                                                              | "obligation 8", `wire/jsonrpc.test.ts` "ParseFailure.request"                                                      |
 
