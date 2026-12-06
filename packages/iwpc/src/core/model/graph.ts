@@ -13,14 +13,22 @@
  * stuttering there forever, which is fair iff no group is enabled.
  */
 
+/** Fairness groups per mask word (kept below 31 bits: no sign bit). */
+export const WORD = 30;
+const FULL = (1 << WORD) - 1;
+
 export class Graph {
   /** `edges[i]` targets of state `i`; parallel `labels` hold fairness groups (-1 = none). */
   private readonly offsets: number[] = [0];
   private targets = new Int32Array(1 << 16);
   private labels = new Int8Array(1 << 16);
   private edgeCount = 0;
-  /** Bitmask of fairness groups enabled (with a state change) at each state. */
-  readonly enabled: number[] = [];
+  /**
+   * Fairness groups enabled (with a state change) at each state: a bitmask,
+   * or for more than {@link WORD} groups one mask per {@link WORD} groups
+   * (group `g` is bit `g % WORD` of word `floor(g / WORD)`).
+   */
+  readonly enabled: (number | readonly number[])[] = [];
 
   get states(): number {
     return this.offsets.length - 1;
@@ -31,7 +39,10 @@ export class Graph {
   }
 
   /** Adds state `this.states`'s out-edges; call once per state, in id order. */
-  addState(out: readonly (readonly [number, number])[], enabled: number): void {
+  addState(
+    out: readonly (readonly [number, number])[],
+    enabled: number | readonly number[]
+  ): void {
     const needed = this.edgeCount + out.length;
     if (needed > this.targets.length) {
       let size = this.targets.length;
@@ -62,15 +73,29 @@ export class Graph {
     keep: (state: number) => boolean,
     visit: (state: number) => boolean
   ): number {
-    const all = (1 << groups) - 1;
+    const words = Math.max(1, Math.ceil(groups / WORD));
+    const all = Array.from({ length: words }, (_, i) =>
+      i < words - 1
+        ? FULL
+        : groups - i * WORD >= WORD
+          ? FULL
+          : (1 << (groups - i * WORD)) - 1
+    );
+    const enabledWord = (s: number, i: number): number => {
+      const e = this.enabled[s] ?? 0;
+      return typeof e === 'number' ? (i === 0 ? e : 0) : (e[i] ?? 0);
+    };
     for (const component of this.components(keep)) {
-      let taken = 0;
-      let disabledSomewhere = 0;
+      const taken = new Array<number>(words).fill(0);
+      const disabledSomewhere = new Array<number>(words).fill(0);
       let selfLoop = false;
       let witness = -1;
       const inside = new Set(component);
       for (const s of component) {
-        disabledSomewhere |= all & ~(this.enabled[s] ?? 0);
+        for (let i = 0; i < words; i++) {
+          disabledSomewhere[i] =
+            (disabledSomewhere[i] ?? 0) | ((all[i] ?? 0) & ~enabledWord(s, i));
+        }
         if (witness < 0 && visit(s)) witness = s;
         for (
           let e = this.offsets[s] ?? 0;
@@ -81,16 +106,28 @@ export class Graph {
           if (!inside.has(t)) continue;
           if (t === s) selfLoop = true;
           const label = this.labels[e] ?? 0;
-          if (label >= 0) taken |= 1 << label;
+          if (label >= 0) {
+            const i = Math.floor(label / WORD);
+            taken[i] = (taken[i] ?? 0) | (1 << (label % WORD));
+          }
         }
       }
       if (witness < 0) continue;
       if (component.length === 1 && !selfLoop) {
         // Only stuttering keeps a behaviour here.
-        if ((this.enabled[component[0] ?? 0] ?? 0) === 0) return witness;
+        const only = component[0] ?? 0;
+        let any = 0;
+        for (let i = 0; i < words; i++) any |= enabledWord(only, i);
+        if (any === 0) return witness;
         continue;
       }
-      if (((taken | disabledSomewhere) & all) === all) return witness;
+      let fair = true;
+      for (let i = 0; i < words; i++) {
+        const a = all[i] ?? 0;
+        if ((((taken[i] ?? 0) | (disabledSomewhere[i] ?? 0)) & a) !== a)
+          fair = false;
+      }
+      if (fair) return witness;
     }
     return -1;
   }

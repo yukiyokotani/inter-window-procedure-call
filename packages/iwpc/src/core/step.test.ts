@@ -599,6 +599,27 @@ describe('reserved and user methods on a session', () => {
     ).toEqual([{ type: 'deliverNotification', method: 'log', params: ['y'] }]);
   });
 
+  test('$/tree messages go out only while connected and are delivered inbound in order', () => {
+    const params = { op: 'ask', req: 'x:1' };
+    expect(step(connectedChild(), { type: 'treeSend', params })[1]).toEqual([
+      { type: 'send', transport: 7, message: notification('$/tree', params) }
+    ]);
+    expect(step(child(), { type: 'treeSend', params })[1]).toEqual([]);
+    expect(
+      step(connectedChild(), recv(7, notification('$/tree', params)))[1]
+    ).toEqual([{ type: 'deliverTree', params }]);
+    // Not from the current session: dropped like any other message (E1).
+    const state = connectedChild();
+    expect(step(state, recv(8, notification('$/tree', params)))).toEqual([
+      state,
+      []
+    ]);
+    // Reserved: a user notification cannot use the name.
+    expect(
+      step(connectedChild(), { type: 'notify', method: '$/tree', params })[1]
+    ).toEqual([]);
+  });
+
   test('messages from another transport are dropped (R2)', () => {
     const state = connectedChild();
     expect(step(state, recv(8, request('P:0', 'work')))).toEqual([state, []]);

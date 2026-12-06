@@ -80,6 +80,8 @@ function oddEvents(): PeerEvent[] {
     { type: 'call', ref: STALE + 1, method: '$/x', timeout: 1 },
     { type: 'notify', method: '$/bye' },
     { type: 'notify', method: 'log' },
+    { type: 'treeSend', params: { op: 'ask', req: 'x' } },
+    { type: 'treeSend', params: [] },
     { type: 'timer', timer: { kind: 'handshake' } },
     { type: 'timer', timer: { kind: 'connectRetry' } },
     { type: 'timer', timer: { kind: 'heartbeat' } },
