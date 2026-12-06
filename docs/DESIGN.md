@@ -1023,10 +1023,19 @@ Rules they share:
 - No binding creates an `Iwpc` on a server or subscribes to anything there.
 - A connection belongs to the `Iwpc`, not to the function that reads it:
   only disposing the instance closes a peer.
-- A bus is opened per call and closed with its owner; on a name change the
-  new bus is open before the previous one closes.
+- Each bus function holds a bus of its own (its contract, its listeners),
+  closed with its owner; on a name change the new bus is open before the
+  previous one closes. The buses of one `Iwpc` with one name share one
+  channel (see the bus above), so two components of a window that open the
+  same bus do not hear each other.
 - An entry imports its framework and nothing else (`scripts/check-entries.mjs`
   checks the built files).
+- Size is checked on the built files, minified and gzipped in the check (the
+  published files are not minified): the core entry with its chunks, and
+  what each other entry adds on top of it. Measured 2026-12: core 26.2 kB;
+  on top of it, React 1.3 kB, Vue 1.3 kB, Solid 1.3 kB, Svelte 1.2 kB,
+  Angular 1.3 kB, testing 0.8 kB. Each limit is the measurement plus about
+  10%.
 
 ## Public entry points
 
