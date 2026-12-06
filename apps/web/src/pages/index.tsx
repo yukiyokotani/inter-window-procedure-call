@@ -1,4 +1,5 @@
 import { ArrowRight, Megaphone, MessagesSquare, Repeat } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { SpecFacts } from '@/components/docs/spec-facts';
 import { PageBackground, SiteFooter, SiteNav } from '@/components/site-chrome';
@@ -38,46 +39,103 @@ const SESSIONS: { name: Session; path: string; className: string }[] = [
   }
 ];
 
-type Idea = { label: string; title: Text; description: Text };
+type Idea = { label: string; title: Text; description: ReactNode };
 
+const CODE = 'font-mono text-foreground';
+
+// What a reader gets, one thing per block. The formal verification has its
+// own section right below, so it is not repeated here.
 const ideas: Idea[] = [
   {
-    label: 'Problem',
+    label: 'Call',
     title: {
-      en: 'postMessage delivers one message',
-      ja: 'postMessage は 1 通を届けるだけ'
+      en: 'Await a function that runs in another window',
+      ja: '別のウィンドウの関数を await で呼び出し'
     },
-    description: {
-      en: 'window.postMessage does not tie a response to its request, check what arrived, or report that the other window reloaded or closed. The library adds those parts, so one window can call a function in another and await the result.',
-      ja: 'window.postMessage は、応答とリクエストの対応付けも、届いた値の確認も、相手ウィンドウのリロードや終了の通知も行いません。このライブラリがその部分を補い、別のウィンドウの関数を呼び出して結果を await できるようにします。'
-    }
+    description: tr(
+      <>
+        Write a function in the popup or iframe, call it from the opener as{' '}
+        <code className={CODE}>await child.call.greet({'{ name }'})</code>, and
+        get its return value. You do not write the{' '}
+        <code className={CODE}>postMessage</code> listeners, the matching of
+        responses to requests, or the timeouts.
+      </>,
+      <>
+        ポップアップや iframe の側に書いた関数を{' '}
+        <code className={CODE}>await child.call.greet({'{ name }'})</code>{' '}
+        の形で呼び、戻り値を受け取れます。
+        <code className={CODE}>postMessage</code>{' '}
+        の送受信、リクエストと応答の対応付け、タイムアウトを自分で書く必要はありません。
+      </>
+    )
   },
   {
-    label: 'Contract',
-    title: { en: 'One shared contract', ja: 'コントラクトを共有する' },
-    description: {
-      en: 'A contract lists the procedures, each with a schema for its params and its result. Both windows import it. The callee validates params before its handler runs, the caller validates the result, and the TypeScript types are inferred from the same schemas.',
-      ja: 'コントラクトには、プロシージャと、その params と result のスキーマを書きます。両方のウィンドウがこれを読み込みます。呼び出された側はハンドラーを実行する前に params を検証し、呼び出した側は result を検証します。TypeScript の型は同じスキーマから推論されます。'
-    }
-  },
-  {
-    label: 'Wire',
-    title: { en: 'JSON-RPC 2.0 messages', ja: 'メッセージは JSON-RPC 2.0' },
-    description: {
-      en: 'Requests, notifications and error objects follow JSON-RPC 2.0. A call is answered with a result or an error. A notification has no answer. An error thrown by a handler arrives in the calling window as a typed error.',
-      ja: 'リクエスト、通知、エラーオブジェクトは JSON-RPC 2.0 に従います。呼び出しには結果かエラーが返り、通知には何も返りません。ハンドラーが投げたエラーは、呼び出した側のウィンドウに型付きのエラーとして届きます。'
-    }
-  },
-  {
-    label: 'Protocol',
+    label: 'Types',
     title: {
-      en: 'Formally verified for correctness (TLA+)',
-      ja: '状態遷移の正当性を形式検証済み（TLA+）'
+      en: 'Typed arguments and results, validated on receipt',
+      ja: '引数と戻り値に型、受け取る側で実行時検証'
     },
-    description: {
-      en: 'The state transitions of the connection protocol (handshake, reloads, the end of every call) are written as a TLA+ model, and TLC checks them against the listed properties within fixed bounds. What is verified is the model. The implementation is not proven: a separate test explores its state machine against the same model.',
-      ja: '接続プロトコル（ハンドシェイク、リロード、呼び出しの終了）を TLA+ のモデルとして記述し、その状態遷移が一覧にある性質を満たすことを、TLC が決められた上限の範囲で検査しています。検証の対象はモデルです。実装そのものは証明しておらず、別のテストでステートマシンを同じモデルと突き合わせています。'
-    }
+    description: tr(
+      <>
+        Describe each call once with schemas from zod, valibot or another
+        Standard Schema library, and import that file in both windows. You get
+        completion and type checking on every call. A value that does not match
+        its schema is rejected by the window that receives it.
+      </>,
+      <>
+        呼び出しの形を zod や valibot などのスキーマで 1
+        か所に書き、両方のウィンドウで import
+        します。補完と型チェックが効き、スキーマに合わない値は受け取った側が拒否します。
+      </>
+    )
+  },
+  {
+    label: 'Reload',
+    title: {
+      en: 'No call left hanging after a reload or a close',
+      ja: 'リロードやクローズでも宙に浮かない呼び出し'
+    },
+    description: tr(
+      <>
+        When the other window reloads or closes, calls that were in flight
+        reject with <code className={CODE}>IwpcConnectionLostError</code>. After
+        a reload, the same <code className={CODE}>Peer</code> object you hold
+        connects again. A timeout or an abort also reaches the handler in the
+        other window.
+      </>,
+      <>
+        相手のウィンドウがリロードされたり閉じられたりすると、途中だった呼び出しは{' '}
+        <code className={CODE}>IwpcConnectionLostError</code>{' '}
+        で終わります。リロードの場合は、手元の同じ{' '}
+        <code className={CODE}>Peer</code>{' '}
+        オブジェクトが再接続します。タイムアウトと abort
+        は、相手側のハンドラーにも伝わります。
+      </>
+    )
+  },
+  {
+    label: 'Windows',
+    title: {
+      en: 'Popups, tabs, iframes, noopener windows, workers',
+      ja: 'ポップアップ、タブ、iframe、noopener、Worker'
+    },
+    description: tr(
+      <>
+        The calling code is the same whatever is on the other side. For a
+        cross-origin iframe you name the other origin. A{' '}
+        <code className={CODE}>noopener</code> window must be same-origin. A
+        worker, or any other channel, connects through a transport you pass in.
+        Messages are JSON-RPC 2.0.
+      </>,
+      <>
+        呼び出しのコードは、相手が何であっても同じです。クロスオリジンの iframe
+        は、相手のオリジンを指定してつなぎます。
+        <code className={CODE}>noopener</code>{' '}
+        ウィンドウは同一オリジンに限ります。Worker
+        などそれ以外の通信路は、トランスポートを渡してつなぎます。メッセージの形式は
+        JSON-RPC 2.0 です。
+      </>
+    )
   }
 ];
 
@@ -120,7 +178,6 @@ const demos: Demo[] = [
 const EYEBROW =
   'font-mono text-xs uppercase tracking-widest text-muted-foreground';
 const HEADING = 'text-2xl font-semibold tracking-tight sm:text-3xl';
-const CODE = 'font-mono text-foreground';
 const LINK =
   'text-foreground underline decoration-muted-foreground/60 underline-offset-4 transition-colors hover:decoration-foreground';
 
@@ -163,8 +220,8 @@ function Hero() {
       </h1>
       <p className='max-w-xl text-pretty wrap-phrase text-base text-muted-foreground sm:text-lg'>
         {tr(
-          'A library for typed function calls between browser windows.',
-          'ブラウザーのウィンドウ間で、型付きの関数呼び出しを行うライブラリです。'
+          'Typed function calls between browser windows.',
+          'ブラウザーのウィンドウ間で使える、型付きの関数呼び出し'
         )}
       </p>
       <div className='mt-2 flex flex-col items-center gap-3 sm:flex-row'>
@@ -189,8 +246,8 @@ function Concept() {
         <span className={EYEBROW}>Concept</span>
         <h2 className={HEADING}>
           {tr(
-            'A function call from one window to another',
-            'ウィンドウから別のウィンドウへの関数呼び出し'
+            'Call a function in another window and await the result',
+            '別のウィンドウの関数を、await で呼ぶ'
           )}
         </h2>
       </div>
@@ -205,7 +262,7 @@ function Concept() {
             </CardHeader>
             <CardContent>
               <p className='text-sm leading-relaxed text-muted-foreground'>
-                {text(idea.description)}
+                {idea.description}
               </p>
             </CardContent>
           </Card>
