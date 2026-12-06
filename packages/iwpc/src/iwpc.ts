@@ -381,6 +381,8 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
   /** The last `parent()` call's options: policy `keep` reconnects with them. */
   let parentOptionsUsed: ParentOptions<ContractDefinition> | undefined;
   let beacon: ReturnType<typeof setInterval> | undefined;
+  /** This page's parent window, as the first `parent()` call found it. */
+  let parentRef: Window | null | undefined;
 
   const tree = new TreeShell({
     host,
@@ -429,10 +431,12 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       if (tree.waitingForParent && !disposed)
         setTimeout(reconnect, CONNECT_RETRY_INTERVAL);
     });
-    // A window child tells the parent's next page who it is.
+    // A window child tells the parent's next page who it is, and watches
+    // the parent's window: closed (or the reference severed, as Firefox and
+    // WebKit do when an opener closes) means it is not coming back.
     if (beacon !== undefined || noopenerConnectionId(host) !== null) return;
-    const opener = host.opener as Window | null;
-    if (opener === null) return;
+    const opener = parentRef;
+    if (opener === null || opener === undefined) return;
     const origin = given.origin ?? host.location.origin;
     beacon = setInterval(() => {
       if (!tree.waitingForParent || disposed) {
@@ -440,11 +444,14 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
         beacon = undefined;
         return;
       }
+      let gone: boolean;
       try {
-        opener.postMessage(adoptBeacon(tree.windowId), origin);
+        gone = opener.closed || parentWindowOf(host) === null;
+        if (!gone) opener.postMessage(adoptBeacon(tree.windowId), origin);
       } catch {
-        // The opener is gone or not reachable: the adopt timer decides.
+        gone = true;
       }
+      if (gone) tree.parentWindowGone();
     }, CONNECT_RETRY_INTERVAL * 2);
   }
 
@@ -917,6 +924,7 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       // that crashed sends no `$/bye`, so watch it as a parent watches a
       // child.
       const parentWindow = parentWindowOf(host);
+      parentRef ??= parentWindow;
       const watchParent =
         parentWindow === null
           ? undefined

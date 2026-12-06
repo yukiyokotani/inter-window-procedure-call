@@ -12,8 +12,21 @@ export type {
   Iwpc,
   IwpcOptions,
   OpenOptions,
-  ParentOptions
+  ParentOptions,
+  TreeOptions
 } from './iwpc';
+export type {
+  ChildInfo,
+  CloseGuard,
+  CloseRequest,
+  CloseResult,
+  CloseWindowOptions,
+  KeptWindow,
+  Lifetime,
+  ParentReloadPolicy,
+  WindowId,
+  WindowNode
+} from './tree/types';
 export type {
   CallOptions,
   CloseReason,
@@ -55,6 +68,7 @@ export type {
 export type { ProtocolErrorDetail, RemoteErrorData } from './errors';
 export {
   IwpcAbortError,
+  IwpcClosingError,
   IwpcConnectionLostError,
   IwpcDisposedError,
   IwpcError,

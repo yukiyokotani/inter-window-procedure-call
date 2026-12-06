@@ -1,0 +1,289 @@
+import { expect, test as base } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
+
+import type { TreePage } from './pages/tree';
+
+/**
+ * The window tree (#73) in real browsers: cascades, reload policies,
+ * refusals, forced closes, silent deaths, `noopener`, frames, a second
+ * origin and re-adoption. Pages: `browser/pages/tree.*`. The same
+ * scenarios on fake windows: `src/tree/shell.test.ts`.
+ */
+
+const test = base.extend<{ errors: string[] }>({
+  errors: [
+    async ({ context }, use) => {
+      const errors: string[] = [];
+      const watch = (page: Page) => {
+        page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
+      };
+      context.pages().forEach(watch);
+      context.on('page', watch);
+      await use(errors);
+      expect(errors).toEqual([]);
+    },
+    { auto: true }
+  ]
+});
+
+/** Runs `f` on a tree page's driver (sent as source: it may use only its argument). */
+const on = <T>(
+  page: Page,
+  f: (t: TreePage, arg: string) => T | Promise<T>,
+  arg?: string
+): Promise<T> =>
+  page.evaluate(
+    `(${f.toString()})(window.t, ${JSON.stringify(arg ?? null)})`
+  ) as Promise<T>;
+
+const CHILD = '/tree.html?parent=1';
+
+async function root(page: Page, path = '/tree.html'): Promise<void> {
+  await page.goto(path);
+  await expect(page.locator('body[data-ready]')).toBeAttached();
+}
+
+/** Opens `url` from `page`; the popup and its window id. */
+async function open(
+  context: BrowserContext,
+  page: Page,
+  url: string,
+  options: Record<string, unknown> = {}
+): Promise<{ page: Page; id: string }> {
+  const [popup, id] = await Promise.all([
+    // The context's `page` event: Firefox emits no `popup` for `noopener`.
+    context.waitForEvent('page'),
+    page.evaluate(
+      `window.t.open(${JSON.stringify(url)}, ${JSON.stringify(options)})`
+    ) as Promise<string>
+  ]);
+  await expect(popup.locator('body[data-ready]')).toBeAttached();
+  return { page: popup, id };
+}
+
+async function threeLevels(
+  context: BrowserContext,
+  page: Page,
+  options: Record<string, unknown> = {},
+  leafUrl = CHILD
+) {
+  await root(page);
+  const middle = await open(context, page, CHILD, options);
+  const leaf = await open(context, middle.page, leafUrl);
+  return { middle, leaf };
+}
+
+const closed = (page: Page) =>
+  expect.poll(() => page.isClosed(), { timeout: 10_000 });
+
+test('closing the root closes the bound tree', async ({ context, page }) => {
+  const { middle, leaf } = await threeLevels(context, page);
+  await page.close();
+  await closed(middle.page).toBe(true);
+  await closed(leaf.page).toBe(true);
+});
+
+test('a root reload under policy close closes the tree', async ({
+  context,
+  page
+}) => {
+  const { middle, leaf } = await threeLevels(context, page);
+  await page.reload();
+  await closed(middle.page).toBe(true);
+  await closed(leaf.page).toBe(true);
+});
+
+test('a root reload under policy keep: the next page adopts the child', async ({
+  context,
+  page
+}) => {
+  const { middle, leaf } = await threeLevels(context, page, {
+    onParentReload: 'keep',
+    adoptTimeout: 8_000
+  });
+  await page.reload();
+  await expect(page.locator('body[data-ready]')).toBeAttached();
+  expect(await on(page, (t) => t.kept())).toEqual([middle.id]);
+  expect(await on(page, (t, id) => t.adopt(id), middle.id)).toBe(middle.id);
+  expect(await on(page, (t, id) => t.ping(id), middle.id)).toBe(middle.id);
+  expect(middle.page.isClosed()).toBe(false);
+  expect(leaf.page.isClosed()).toBe(false);
+  const rootId = await on(page, (t) => t.windowId);
+  await expect
+    .poll(() => on(leaf.page, (t) => t.path()))
+    .toEqual([rootId, middle.id, leaf.id]);
+  // Still bound to the new page.
+  await page.close();
+  await closed(middle.page).toBe(true);
+  await closed(leaf.page).toBe(true);
+});
+
+test('a kept child that is not adopted closes after its adoptTimeout', async ({
+  context,
+  page
+}) => {
+  const { middle } = await threeLevels(context, page, {
+    onParentReload: 'keep',
+    adoptTimeout: 1_500
+  });
+  await page.reload();
+  await closed(middle.page).toBe(true);
+});
+
+test('closing the middle window closes its bound child; the root stays', async ({
+  context,
+  page
+}) => {
+  const { middle, leaf } = await threeLevels(context, page);
+  expect(await on(page, (t, id) => t.closeChild(id), middle.id)).toEqual({
+    closed: true
+  });
+  await closed(middle.page).toBe(true);
+  await closed(leaf.page).toBe(true);
+  expect(await on(page, (t) => t.children())).toEqual([]);
+});
+
+test('a middle window that dies silently: its child closes, the root drops it', async ({
+  context,
+  page
+}) => {
+  const { middle, leaf } = await threeLevels(context, page);
+  await on(middle.page, (t) => t.silence());
+  await middle.page.close();
+  await closed(leaf.page).toBe(true);
+  await expect.poll(() => on(page, (t) => t.children())).toEqual([]);
+});
+
+test('a refusal closes nothing and names the window that refused', async ({
+  context,
+  page
+}) => {
+  const { middle, leaf } = await threeLevels(
+    context,
+    page,
+    {},
+    `${CHILD}&refuse=1`
+  );
+  const leafPath = await on(leaf.page, (t) => t.path());
+  expect(await on(page, (t, id) => t.closeChild(id), middle.id)).toEqual({
+    closed: false,
+    reason: 'refused',
+    by: leafPath
+  });
+  expect(middle.page.isClosed()).toBe(false);
+  expect(leaf.page.isClosed()).toBe(false);
+  expect(await on(page, (t, id) => t.ping(id), middle.id)).toBe(middle.id);
+});
+
+test('a forced close asks nothing and closes the closing set', async ({
+  context,
+  page
+}) => {
+  const { middle, leaf } = await threeLevels(
+    context,
+    page,
+    {},
+    `${CHILD}&refuse=1`
+  );
+  expect(
+    await on(page, (t, id) => t.closeChild(id, { force: true }), middle.id)
+  ).toEqual({ closed: true });
+  await closed(middle.page).toBe(true);
+  await closed(leaf.page).toBe(true);
+});
+
+test('a forced close follows the window to its new page', async ({
+  context,
+  page
+}) => {
+  await root(page);
+  const child = await open(context, page, `${CHILD}&refuse=1`);
+  const result = on(
+    page,
+    (t, id) => t.closeChild(id, { force: true }),
+    child.id
+  );
+  await child.page.reload().catch(() => {});
+  expect(await result).toEqual({ closed: true });
+  await closed(child.page).toBe(true);
+});
+
+test('noopener children join the tree and close with it', async ({
+  context,
+  page
+}) => {
+  await root(page);
+  const middle = await open(context, page, CHILD, { noopener: true });
+  const leaf = await open(context, middle.page, CHILD);
+  const rootId = await on(page, (t) => t.windowId);
+  expect(await on(leaf.page, (t) => t.path())).toEqual([
+    rootId,
+    middle.id,
+    leaf.id
+  ]);
+  await page.close();
+  await closed(middle.page).toBe(true);
+  await closed(leaf.page).toBe(true);
+});
+
+test('a bound iframe is removed when it is closed', async ({ page }) => {
+  await root(page);
+  const id = await on(page, (t) => t.frame('/tree.html?parent=1', 'bound'));
+  expect(await on(page, (t) => t.frames())).toBe(1);
+  expect(await on(page, (t, id) => t.closeChild(id), id)).toEqual({
+    closed: true
+  });
+  expect(await on(page, (t) => t.frames())).toBe(0);
+});
+
+test('a cross-origin child joins the tree and closes on request', async ({
+  context,
+  page
+}, info) => {
+  await root(page);
+  const base = new URL(info.project.use.baseURL ?? 'http://127.0.0.1:4180');
+  const other = `http://localhost:${base.port}/tree.html?parent=1&parentOrigin=${encodeURIComponent(base.origin)}`;
+  const child = await open(context, page, other);
+  expect(await on(child.page, (t) => t.parent)).toBe('connected');
+  expect(await on(page, (t) => t.children())).toEqual([child.id]);
+  expect(await on(page, (t, id) => t.closeChild(id), child.id)).toEqual({
+    closed: true
+  });
+  await closed(child.page).toBe(true);
+});
+
+test('a detached child outlives its parent and becomes a root', async ({
+  context,
+  page
+}) => {
+  await root(page);
+  const child = await open(context, page, CHILD, { lifetime: 'detached' });
+  await page.close();
+  await expect.poll(() => on(child.page, (t) => t.path())).toEqual([child.id]);
+  expect(child.page.isClosed()).toBe(false);
+});
+
+test('tree() reports the subtree', async ({ context, page }) => {
+  const { middle, leaf } = await threeLevels(context, page);
+  const rootId = await on(page, (t) => t.windowId);
+  expect(await on(page, (t) => t.tree())).toEqual({
+    windowId: rootId,
+    lifetime: 'root',
+    state: 'connected',
+    children: [
+      {
+        windowId: middle.id,
+        lifetime: 'bound',
+        state: 'connected',
+        children: [
+          {
+            windowId: leaf.id,
+            lifetime: 'bound',
+            state: 'connected',
+            children: []
+          }
+        ]
+      }
+    ]
+  });
+});
