@@ -176,11 +176,12 @@ memory, and 2.9 million states ran out of a 12 GB heap.
 
 | config                                | what it raises                                  | MaxEpoch | MaxParentEpoch | MaxAttempts | MaxSends | ParentCalls | ChildCalls | MaxFaults | MaxFreezes | distinct states | depth | TLC time |
 | ------------------------------------- | ----------------------------------------------- | -------- | -------------- | ----------- | -------- | ----------- | ---------- | --------- | ---------- | --------------- | ----- | -------- |
-| `deep/IwpcDeepEpochs.cfg`             | three child page loads                          | 3        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | 69,850          | 28    | 15 s     |
-| `deep/IwpcDeepCalls.cfg`              | two concurrent parent calls, with a fault       | 1        | 1              | 1           | 1        | 2           | 1          | 1         | 0          | 1,555,195       | 25    | 344 s    |
-| `deep/IwpcDeepParentReload.cfg`       | parent reload with calls both ways              | 1        | 2              | 2           | 2        | 1           | 1          | 0         | 0          | 1,370,227       | 33    | 371 s    |
+| `deep/IwpcDeepEpochs.cfg`             | three child page loads                          | 3        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | 80,017          | 28    | 10 s     |
+| `deep/IwpcDeepCalls.cfg`              | two concurrent parent calls, with a fault       | 1        | 1              | 1           | 1        | 2           | 1          | 1         | 0          | 3,817,725       | 25    | 766 s    |
+| `deep/IwpcDeepParentReload.cfg`       | parent reload with calls both ways              | 1        | 2              | 2           | 2        | 1           | 1          | 0         | 0          | 2,099,067       | 33    | 546 s    |
 | `deep/IwpcDeepParentReloadFaults.cfg` | parent reload with a lost or duplicated message | 1        | 2              | 2           | 2        | 0           | 0          | 1         | 0          | 1,140           | 17    | 1 s      |
-| `deep/IwpcDeepBfcache.cfg`            | two freezes with calls both ways                | 1        | 1              | 3           | 1        | 1           | 1          | 0         | 2          | 2,905,336       | 30    | 664 s    |
+| `deep/IwpcDeepHeartbeatChild.cfg`     | heartbeat on both sides, a child call           | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | 1,442,258       | 33    | 287 s    |
+| `deep/IwpcDeepBfcache.cfg`            | two freezes with calls both ways                | 1        | 1              | 3           | 1        | 1           | 1          | 0         | 2          | 6,935,069       | 30    | 2849 s   |
 
 ## Properties
 

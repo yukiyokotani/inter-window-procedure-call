@@ -153,15 +153,15 @@ const DEEP_CONFIGS: readonly {
   tlc: { states: number; depth: number };
   /**
    * The explorer keeps every world in memory (about 4 KB each): configs much
-   * past a million states are TLC-only. DeepBfcache (2.9 M) ran out of a
-   * 12 GB heap.
+   * past two million states are TLC-only. DeepBfcache (2.9 M at the time)
+   * ran out of a 12 GB heap.
    */
   explorer: boolean;
 }[] = [
   {
     name: 'deep/IwpcDeepEpochs.cfg',
     bounds: { ...BASE, maxEpoch: 3, maxSends: 1 },
-    tlc: { states: 69_850, depth: 28 },
+    tlc: { states: 80_017, depth: 28 },
     explorer: true
   },
   {
@@ -175,13 +175,13 @@ const DEEP_CONFIGS: readonly {
       childCalls: 1,
       maxFaults: 1
     },
-    tlc: { states: 1_555_195, depth: 25 },
-    explorer: true
+    tlc: { states: 3_817_725, depth: 25 },
+    explorer: false
   },
   {
     name: 'deep/IwpcDeepParentReload.cfg',
     bounds: { ...BASE, maxEpoch: 1, maxParentEpoch: 2, childCalls: 1 },
-    tlc: { states: 1_370_227, depth: 33 },
+    tlc: { states: 2_099_067, depth: 33 },
     explorer: true
   },
   {
@@ -197,6 +197,18 @@ const DEEP_CONFIGS: readonly {
     explorer: true
   },
   {
+    name: 'deep/IwpcDeepHeartbeatChild.cfg',
+    bounds: {
+      ...BASE,
+      maxSends: 1,
+      parentCalls: 0,
+      childCalls: 1,
+      heartbeat: true
+    },
+    tlc: { states: 1_442_258, depth: 33 },
+    explorer: true
+  },
+  {
     name: 'deep/IwpcDeepBfcache.cfg',
     bounds: {
       ...BASE,
@@ -206,7 +218,7 @@ const DEEP_CONFIGS: readonly {
       childCalls: 1,
       maxFreezes: 2
     },
-    tlc: { states: 2_905_336, depth: 30 },
+    tlc: { states: 6_935_069, depth: 30 },
     explorer: false
   }
 ];
