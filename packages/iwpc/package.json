@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "Type-safe RPC between browser windows, tabs, popups and iframes. JSON-RPC 2.0 over MessagePort or BroadcastChannel, with Standard Schema contracts (zod, valibot, arktype) validated on every call.",
   "keywords": [
+    "angular",
     "arktype",
     "broadcastchannel",
     "cross-window",
@@ -51,6 +52,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./react": "./src/react/index.ts",
+    "./angular": "./src/angular/index.ts",
     "./vue": "./src/vue/index.ts",
     "./solid": "./src/solid/index.ts",
     "./svelte": "./src/svelte/index.ts",
@@ -80,6 +82,10 @@
         "types": "./dist/svelte.d.ts",
         "import": "./dist/svelte.js"
       },
+      "./angular": {
+        "types": "./dist/angular.d.ts",
+        "import": "./dist/angular.js"
+      },
       "./testing": {
         "types": "./dist/testing.d.ts",
         "import": "./dist/testing.js"
@@ -103,6 +109,11 @@
     "prepack": "pnpm run build"
   },
   "devDependencies": {
+    "@angular/common": "^22.3.2",
+    "@angular/compiler": "^22.3.2",
+    "@angular/core": "^22.3.2",
+    "@angular/platform-browser": "^22.3.2",
+    "@angular/platform-server": "^22.3.2",
     "@arethetypeswrong/cli": "^0.18.5",
     "@playwright/test": "^1.65.2",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
@@ -116,6 +127,7 @@
     "publint": "^0.3.25",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "rxjs": "^7.8.2",
     "solid-js": "^2.0.4",
     "solid-js-v1": "npm:solid-js@^1.9.20",
     "svelte": "^5.60.2",
@@ -129,12 +141,16 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
+    "@angular/core": ">=20.0.0",
     "react": ">=18",
     "solid-js": "^1.9.0 || ^2.0.0",
     "svelte": "^4.0.0 || ^5.0.0",
     "vue": ">=3.3"
   },
   "peerDependenciesMeta": {
+    "@angular/core": {
+      "optional": true
+    },
     "react": {
       "optional": true
     },
