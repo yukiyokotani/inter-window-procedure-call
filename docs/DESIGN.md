@@ -73,7 +73,10 @@ type JsonRpcMessage =
 
 - `parseMessage(data: unknown)` is total: it returns a discriminated result
   and never throws, whatever the input (cyclic objects, proxies with throwing
-  getters, `null`, huge arrays). It reads each property at most once.
+  getters, `null`, huge arrays). It reads own properties only, through
+  their descriptors, and each key at most once: a key on the prototype
+  chain is absent, and a message with both `result` and `error`, or with
+  neither, is invalid whatever the values are.
 - Messages travel as structured-clone values, not JSON strings. The _shape_ is
   JSON-RPC 2.0; payload values may be anything structured clone allows.
 - `params`, when present, is an object or an array (as the spec requires).
