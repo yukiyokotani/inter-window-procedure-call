@@ -71,12 +71,12 @@ const ideas: Idea[] = [
   {
     label: 'Protocol',
     title: {
-      en: 'State transitions formally verified (TLA+)',
-      ja: '状態遷移を形式検証済み（TLA+）'
+      en: 'Formally verified for correctness (TLA+)',
+      ja: '状態遷移の正当性を形式検証済み（TLA+）'
     },
     description: {
-      en: "The connection protocol (handshake, reloads, the end of every call) is written as a TLA+ model, and TLC model-checks its state transitions within fixed bounds. What is verified is the model. A separate test explores the implementation's state machine against the same model.",
-      ja: '接続プロトコル（ハンドシェイク、リロード、呼び出しの終了）を TLA+ のモデルとして記述し、その状態遷移を TLC が決められた上限の範囲でモデル検査しています。検証の対象はモデルです。実装のステートマシンは、別のテストで同じモデルと突き合わせています。'
+      en: 'The state transitions of the connection protocol (handshake, reloads, the end of every call) are written as a TLA+ model, and TLC checks them against the listed properties within fixed bounds. What is verified is the model. The implementation is not proven: a separate test explores its state machine against the same model.',
+      ja: '接続プロトコル（ハンドシェイク、リロード、呼び出しの終了）を TLA+ のモデルとして記述し、その状態遷移が一覧にある性質を満たすことを、TLC が決められた上限の範囲で検査しています。検証の対象はモデルです。実装そのものは証明しておらず、別のテストでステートマシンを同じモデルと突き合わせています。'
     }
   }
 ];
@@ -250,14 +250,14 @@ function Verification() {
         <span className={EYEBROW}>Formal verification</span>
         <h2 className={HEADING}>
           {tr(
-            "The protocol's state transitions are formally verified (TLA+)",
-            'プロトコルの状態遷移を形式検証済み（TLA+）'
+            'State transitions formally verified for correctness (specified in TLA+, checked with TLC)',
+            '状態遷移の正当性を形式検証済み（TLA+ で記述し、TLC で検査）'
           )}
         </h2>
         <p className='max-w-2xl text-sm leading-relaxed text-muted-foreground'>
           {tr(
-            'TLC checks the model on every pull request. The figures below are read from the spec in the repository when the site is built.',
-            'TLC はプルリクエストごとにモデルを検査します。下の数値は、サイトのビルド時にリポジトリの仕様から読み取っています。'
+            'This is a statement about the protocol model: TLC checks the properties below within fixed bounds, on every pull request. The implementation is tied to the model by a test and is not itself proven.',
+            'これはプロトコルのモデルについての記述です。TLC が、下に挙げる性質を決められた上限の範囲で、プルリクエストごとに検査しています。実装はテストでモデルと突き合わせており、実装そのものを証明したわけではありません。'
           )}
         </p>
       </div>

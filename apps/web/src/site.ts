@@ -158,8 +158,8 @@ export const DOCS: readonly DocPage[] = [
     group: 'protocol',
     title: { en: 'Formal verification', ja: '形式検証' },
     description: {
-      en: 'The state transitions of the connection protocol are formally verified: the protocol is written as a TLA+ model and model-checked with TLC. This page lists what is modelled, which properties are checked and at what sizes, and what the check does not prove.',
-      ja: '接続プロトコルの状態遷移は形式検証済みです（TLA+ のモデルを TLC でモデル検査）。モデル化の範囲、検査している性質とその規模、そしてこの検査では証明していないことをまとめます。'
+      en: 'The state transitions of the connection protocol are formally verified for correctness: the protocol is specified in TLA+ and checked with TLC. This page lists what is modelled, which properties are checked and at what sizes, and what the check does not prove.',
+      ja: '接続プロトコルは、状態遷移の正当性を形式検証済みです（TLA+ で記述し、TLC で検査）。モデル化の範囲、検査している性質とその規模、そしてこの検査では証明していないことをまとめます。'
     }
   }
 ];
@@ -184,8 +184,8 @@ const HOME: Route = {
     ja: `${SITE_NAME}: Inter-Window Procedure Call`
   },
   description: {
-    en: 'Typed function calls between browser windows: one shared contract validated on receipt, JSON-RPC 2.0 messages, and a connection protocol whose state transitions are formally verified (TLA+ model checking).',
-    ja: 'ブラウザーのウィンドウ間で使う、型付きの関数呼び出しライブラリです。コントラクトを共有して受信時に検証し、メッセージは JSON-RPC 2.0 です。接続プロトコルは状態遷移を形式検証済みです（TLA+ によるモデル検査）。'
+    en: 'Typed function calls between browser windows: one shared contract validated on receipt, JSON-RPC 2.0 messages, and a connection protocol whose state transitions are formally verified for correctness (specified in TLA+, checked with TLC).',
+    ja: 'ブラウザーのウィンドウ間で使う、型付きの関数呼び出しライブラリです。コントラクトを共有して受信時に検証し、メッセージは JSON-RPC 2.0 です。接続プロトコルは、状態遷移の正当性を形式検証済みです（TLA+ で記述し、TLC で検査）。'
   }
 };
 

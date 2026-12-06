@@ -9,7 +9,7 @@
 - When the other window reloads or closes, the promises waiting on it stay pending.
 - A `noopener` window has no `window.opener` to post to.
 
-The library covers these four points: request and response are correlated, the receiving side validates every payload, a call always ends (response, timeout, abort, or the session ending), and `noopener` windows connect over a `BroadcastChannel`. The state transitions of the connection protocol, reloads and races included, are formally verified by model checking a TLA+ model; see [Formal verification](doc:verification).
+The library covers these four points: request and response are correlated, the receiving side validates every payload, a call always ends (response, timeout, abort, or the session ending), and `noopener` windows connect over a `BroadcastChannel`. The state transitions of the connection protocol, reloads and races included, are formally verified for correctness (specified in TLA+, checked with TLC). This covers the protocol model within fixed bounds, not the implementation itself; see [Formal verification](doc:verification).
 
 ## Install {#install}
 
