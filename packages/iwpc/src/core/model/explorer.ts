@@ -573,10 +573,11 @@ export function explore(options: ExploreOptions): Report {
           d.handlers[r][k] = { ...handler, aborted: true };
           break;
         }
+        case 'deliverTree':
         case 'deliverNotification':
           issues.push([
             'Conformance',
-            `unexpected notification ${effect.method}`
+            `unexpected notification ${effect.type === 'deliverTree' ? ReservedMethod.Tree : effect.method}`
           ]);
           break;
         case 'protocolError':
