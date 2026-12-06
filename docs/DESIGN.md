@@ -592,7 +592,9 @@ messages into `treeStep` events and runs the effects.
   / `reply` (`tree()`), `closeMe` / `closeMeResult` (`iwpc.closeWindow()`
   asks the parent to close this window). An `ask` or `close` carries the
   asking window's path and the request's timeout; a `no` carries the path
-  of the window that refused. Malformed messages are ignored.
+  of the window that refused. A malformed `$/tree` message, or one to a
+  peer outside the tree (`connect()`), is dropped and reported to
+  `onProtocolError` (`invalidTree`).
 - **Joining.** `open()` and `attach()` resolve once the child said `hello`;
   `parent()` once the parent's `link` arrived. A page that gets no answer
   from an older library version on the other side does not resolve.

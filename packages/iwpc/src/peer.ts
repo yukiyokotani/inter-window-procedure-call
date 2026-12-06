@@ -225,7 +225,8 @@ export interface TreeLink {
 export interface TreeLinkListener {
   /** A session started (`true`) or ended (`false`). */
   session(up: boolean): void;
-  message(params: JsonRpcParams | undefined): void;
+  /** `false`: the message is malformed (reported as `invalidTree`). */
+  message(params: JsonRpcParams | undefined): boolean;
 }
 
 /**
@@ -550,9 +551,18 @@ class PeerShell<R extends ContractDefinition> {
       case 'deliverTree':
         // `step` delivers only from the current session (E1). The tree
         // heard of that session's start after the step that opened it.
-        if (this.#tree === undefined) return;
         try {
-          this.#tree.message(effect.params);
+          // Not silently dropped (#82, finding 21): a peer outside the tree
+          // (`connect()`) or a message the tree cannot read is reported.
+          if (this.#tree?.message(effect.params) !== true) {
+            this.#reportProtocolError(
+              new IwpcProtocolError(
+                'invalidTree',
+                protocolMessage('invalidTree'),
+                { method: ReservedMethod.Tree }
+              )
+            );
+          }
         } catch (error) {
           rethrow(error);
         }
@@ -1339,6 +1349,8 @@ function protocolMessage(reason: ProtocolErrorReason): string {
       return 'Received an invalid $/connect result';
     case 'unexpectedMessage':
       return 'Received a message that has no meaning on this path';
+    case 'invalidTree':
+      return 'Received a $/tree message that is malformed or not expected here';
   }
 }
 

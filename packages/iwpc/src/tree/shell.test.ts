@@ -165,12 +165,12 @@ describe('Obligation 2: messages follow the session', () => {
     const sessions: boolean[] = [];
     pair.parent.tree.listen({
       session: (up) => sessions.push(up),
-      message: () => {}
+      message: () => true
     });
     const first: unknown[] = [];
     pair.child.tree.listen({
       session: () => {},
-      message: (p) => first.push(p)
+      message: (p) => first.push(p) > 0
     });
     await vi.waitFor(() => {
       pump();
@@ -180,7 +180,10 @@ describe('Obligation 2: messages follow the session', () => {
     await vi.waitFor(() => expect(first).toEqual([{ n: 1 }]));
     const next = pair.reload();
     const second: unknown[] = [];
-    next.tree.listen({ session: () => {}, message: (p) => second.push(p) });
+    next.tree.listen({
+      session: () => {},
+      message: (p) => second.push(p) > 0
+    });
     await vi.waitFor(() => expect(sessions).toEqual([true, false]));
     // Down: dropped, not queued for the next session.
     pair.parent.tree.send({ n: 2 });
@@ -604,7 +607,36 @@ describe('the window tree (#73)', () => {
     );
   });
 
-  it('malformed `$/tree` messages are ignored', () => {
+  it('a malformed `$/tree`, or one to a peer outside the tree, is reported (#82, finding 21)', async () => {
+    vi.useRealTimers();
+    const pair = windowPair({ holdHandshake: true });
+    const reasons = (errors: readonly { reason: string }[]) =>
+      errors.map((e) => e.reason);
+    const pump = (): void => {
+      while (pair.toParent.length > 0) pair.deliverToParent();
+      while (pair.toChild.length > 0) pair.deliverToChild();
+    };
+    let up = false;
+    pair.child.tree.listen({
+      session: (u) => (up = u),
+      message: (p) => parseWire(p) !== undefined
+    });
+    await vi.waitFor(() => {
+      pump();
+      expect(up).toBe(true);
+    });
+    pair.parent.tree.send({ op: 'nope' });
+    await vi.waitFor(() =>
+      expect(reasons(pair.childErrors)).toEqual(['invalidTree'])
+    );
+    // The parent side has no tree listener: a `$/tree` to it is reported too.
+    pair.child.tree.send({ op: 'hello', windowId: 'w' });
+    await vi.waitFor(() =>
+      expect(reasons(pair.parentErrors)).toEqual(['invalidTree'])
+    );
+  });
+
+  it('parseWire reads only well-formed `$/tree` messages', () => {
     expect(parseWire(undefined)).toBeUndefined();
     expect(parseWire([1] as never)).toBeUndefined();
     expect(parseWire({ op: 'close', req: 'x' })).toBeUndefined();

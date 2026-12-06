@@ -359,7 +359,13 @@ export type ProtocolErrorReason =
   /** A `$/connect` result that is not `{ protocol: 1, epoch }`, or without a transport. */
   | 'invalidConnectResult'
   /** A message that has no meaning on this path (e.g. a request on the handshake path). */
-  | 'unexpectedMessage';
+  | 'unexpectedMessage'
+  /**
+   * A `$/tree` message the window tree cannot read, or one to a peer that
+   * is not part of the tree (`connect()`); reported by the shell (#82,
+   * finding 21).
+   */
+  | 'invalidTree';
 
 export type PeerEffect =
   /** Send on a session transport. */

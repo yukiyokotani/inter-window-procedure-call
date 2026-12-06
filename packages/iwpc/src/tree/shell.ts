@@ -368,7 +368,11 @@ export class TreeShell {
         }
         this.#childrenChanged();
       },
-      message: (params) => this.#fromChild(edge, params)
+      message: (params) => {
+        if (parseWire(params) === undefined) return false;
+        this.#fromChild(edge, params);
+        return true;
+      }
     });
     handle.peer.onStateChange((state, reason) => {
       if (state !== 'closed') return;
@@ -436,7 +440,9 @@ export class TreeShell {
         if (!up) ended();
       },
       message: (params) => {
+        if (parseWire(params) === undefined) return false;
         if (this.#parent === edge) this.#fromParent(edge, params);
+        return true;
       }
     });
     handle.peer.onStateChange((state) => {
@@ -1162,7 +1168,7 @@ const isString = (x: unknown): x is string => typeof x === 'string';
 const isPath = (x: unknown): x is readonly string[] =>
   Array.isArray(x) && x.every(isString);
 
-/** A `$/tree` message, or undefined for anything malformed (ignored). */
+/** A `$/tree` message, or undefined for anything malformed (reported as `invalidTree`). */
 export function parseWire(params: JsonRpcParams | undefined): Wire | undefined {
   if (typeof params !== 'object' || params === null || Array.isArray(params))
     return undefined;
