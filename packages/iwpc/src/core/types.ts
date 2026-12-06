@@ -288,7 +288,14 @@ export type PeerEvent =
   /** An armed timer fired (the shell removed it from its armed set). */
   | { readonly type: 'timer'; readonly timer: TimerId }
   /** A transport reported that it closed. */
-  | { readonly type: 'transportClosed'; readonly transport: TransportId };
+  | { readonly type: 'transportClosed'; readonly transport: TransportId }
+  /**
+   * The shell noticed that the other side's page ended (its Web Lock was
+   * released) while `transport` was the session. The model's
+   * `HeartbeatTimeout`: it may also fire while the other page is merely
+   * reloading, and does nothing once that session is over.
+   */
+  | { readonly type: 'endNoticed'; readonly transport: TransportId };
 
 // ---------------------------------------------------------------------------
 // Effects

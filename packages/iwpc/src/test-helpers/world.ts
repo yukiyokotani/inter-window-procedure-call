@@ -115,6 +115,121 @@ class FakeStorage {
 /** What a page's script does when it loads in a window. */
 export type PageScript = (window: FakeWindow) => void;
 
+interface LockEntry {
+  readonly name: string;
+  readonly owner: FakeWindow;
+  readonly page: number;
+  readonly grant: (lock: unknown) => unknown;
+  readonly signal?: AbortSignal | undefined;
+  readonly settle: (value: unknown) => void;
+  readonly fail: (error: unknown) => void;
+}
+
+/**
+ * One origin's (and storage partition's) `navigator.locks`, exclusive
+ * locks only. A page's locks are released when it ends (unload, close,
+ * crash), as browsers do; its pending requests are dropped.
+ */
+export class FakeLockManager {
+  readonly #held = new Map<string, LockEntry>();
+  readonly #waiting: LockEntry[] = [];
+
+  view(owner: FakeWindow): object {
+    return {
+      request: (
+        name: string,
+        options: { signal?: AbortSignal; ifAvailable?: boolean },
+        grant: (lock: unknown) => unknown
+      ) =>
+        new Promise((settle, fail) => {
+          const entry: LockEntry = {
+            name,
+            owner,
+            page: owner.pages,
+            grant,
+            signal: options.signal,
+            settle,
+            fail
+          };
+          if (options.signal?.aborted === true) {
+            fail(new DOMException('aborted', 'AbortError'));
+            return;
+          }
+          if (this.#held.has(name)) {
+            if (options.ifAvailable === true) {
+              this.#run(entry, null);
+              return;
+            }
+            this.#waiting.push(entry);
+            options.signal?.addEventListener('abort', () => {
+              const i = this.#waiting.indexOf(entry);
+              if (i < 0) return;
+              this.#waiting.splice(i, 1);
+              fail(new DOMException('aborted', 'AbortError'));
+            });
+            return;
+          }
+          this.#grant(entry);
+        }),
+      query: () =>
+        Promise.resolve({
+          held: [...this.#held.values()].map((e) => ({ name: e.name })),
+          pending: this.#waiting.map((e) => ({ name: e.name }))
+        })
+    };
+  }
+
+  /** The page `owner` shows now ended: its locks go, its requests are dropped. */
+  endPage(owner: FakeWindow): void {
+    for (let i = this.#waiting.length - 1; i >= 0; i--) {
+      if (this.#waiting[i]!.owner === owner) this.#waiting.splice(i, 1);
+    }
+    for (const entry of [...this.#held.values()]) {
+      if (entry.owner === owner) this.#free(entry);
+    }
+  }
+
+  #grant(entry: LockEntry): void {
+    this.#held.set(entry.name, entry);
+    // Granted in a later task, as in browsers.
+    setTimeout(() => this.#run(entry, { name: entry.name }), 0);
+  }
+
+  #run(entry: LockEntry, lock: unknown): void {
+    let result: unknown;
+    try {
+      result = entry.grant(lock);
+    } catch (error) {
+      if (lock !== null) this.#free(entry);
+      entry.fail(error);
+      return;
+    }
+    if (lock === null) {
+      entry.settle(result);
+      return;
+    }
+    Promise.resolve(result).then(
+      (value) => {
+        this.#free(entry);
+        entry.settle(value);
+      },
+      (error: unknown) => {
+        this.#free(entry);
+        entry.fail(error);
+      }
+    );
+  }
+
+  #free(entry: LockEntry): void {
+    if (this.#held.get(entry.name) !== entry) return;
+    this.#held.delete(entry.name);
+    const i = this.#waiting.findIndex((e) => e.name === entry.name);
+    if (i < 0) return;
+    const [next] = this.#waiting.splice(i, 1);
+    this.#grant(next!);
+  }
+}
+
 export interface FakeFrame {
   readonly contentWindow: unknown;
   remove(): void;
@@ -143,7 +258,8 @@ export class FakeWindow extends Target {
   pages = 0;
   readonly #frameOf = new Map<FakeWindow, FakeFrame>();
   readonly frameElements: FakeFrame[] = [];
-  readonly navigator = {};
+  readonly #partition: string | undefined;
+  readonly navigator: { locks?: object } = {};
 
   constructor(
     world: World,
@@ -154,6 +270,8 @@ export class FakeWindow extends Target {
       scripted?: boolean;
       storage?: FakeStorage;
       name?: string;
+      /** Its storage partition, when not its origin's own (a third-party frame). */
+      partition?: string;
     } = {}
   ) {
     super();
@@ -165,6 +283,9 @@ export class FakeWindow extends Target {
     this.scripted = init.scripted ?? init.opener !== undefined;
     this.sessionStorage = init.storage ?? new FakeStorage();
     this.name = init.name ?? '';
+    this.#partition = init.partition;
+    const locks = world.locksFor(this.origin, init.partition);
+    if (locks !== undefined) this.navigator.locks = locks.view(this);
   }
 
   get location(): { href: string; origin: string } {
@@ -234,6 +355,7 @@ export class FakeWindow extends Target {
   unload(persisted = false): void {
     this.dispatch('pagehide', { persisted });
     this.clear();
+    this.#endLocks();
     for (const frame of this.frames.splice(0)) frame.destroy();
     this.frameElements.length = 0;
   }
@@ -273,6 +395,13 @@ export class FakeWindow extends Target {
     this.crashed = true;
     this.closed = true;
     this.clear();
+    this.#endLocks();
+  }
+
+  #endLocks(): void {
+    const locks = this.navigator.locks;
+    if (locks === undefined) return;
+    this.world.locksFor(this.origin, this.#partition)?.endPage(this);
   }
 
   /** `window.open(url)`: a popup whose opener is this window. */
@@ -342,10 +471,22 @@ function viewOf(target: FakeWindow, viewer: FakeWindow): object {
 export class World {
   readonly windows: FakeWindow[] = [];
   readonly #scripts = new Map<string, PageScript>();
+  /** Per origin and partition, when the world has Web Locks. */
+  readonly #locks: Map<string, FakeLockManager> | undefined;
 
-  constructor() {
+  constructor(options: { locks?: boolean } = {}) {
+    this.#locks = options.locks === true ? new Map() : undefined;
     vi.stubGlobal('MessageChannel', FakeMessageChannel);
     vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel);
+  }
+
+  locksFor(origin: string, partition?: string): FakeLockManager | undefined {
+    if (this.#locks === undefined) return undefined;
+    const key = `${partition ?? origin} ${origin}`;
+    let manager = this.#locks.get(key);
+    if (manager === undefined)
+      this.#locks.set(key, (manager = new FakeLockManager()));
+    return manager;
   }
 
   /** Registers what a page at `url` runs when it loads. */

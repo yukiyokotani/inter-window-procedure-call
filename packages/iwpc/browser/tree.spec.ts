@@ -226,6 +226,33 @@ test('noopener children join the tree and close with it', async ({
   await closed(leaf.page).toBe(true);
 });
 
+// Layer 2: each page's Web Lock. A `noopener` edge has no window reference
+// and no heartbeat here; without the lock, a silent end would go unnoticed
+// (the child) or take the handshake timeout, 10 s (the parent).
+test('a noopener child notices its parent died silently within 2 s, by its Web Lock', async ({
+  context,
+  page
+}) => {
+  await root(page);
+  const child = await open(context, page, CHILD, { noopener: true });
+  await on(page, (t) => t.silence());
+  await page.close();
+  await expect.poll(() => child.page.isClosed(), { timeout: 2_000 }).toBe(true);
+});
+
+test('a parent notices a noopener child died silently within 2 s, by its Web Lock', async ({
+  context,
+  page
+}) => {
+  await root(page);
+  const child = await open(context, page, CHILD, { noopener: true });
+  await on(child.page, (t) => t.silence());
+  await child.page.close();
+  await expect
+    .poll(() => on(page, (t) => t.children()), { timeout: 2_000 })
+    .toEqual([]);
+});
+
 test('a bound iframe is removed when it is closed', async ({ page }) => {
   await root(page);
   const id = await on(page, (t) => t.frame('/tree.html?parent=1', 'bound'));

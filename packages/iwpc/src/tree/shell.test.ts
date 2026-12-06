@@ -9,6 +9,7 @@ import type { Peer } from '../peer';
 import { windowPair } from '../test-helpers/windows';
 import { World, asWindow } from '../test-helpers/world';
 import type { FakeWindow } from '../test-helpers/world';
+import { LOCK_GRACE } from './lock';
 import { parseWire, requestId } from './shell';
 import type { CloseRequest } from './types';
 
@@ -109,9 +110,9 @@ async function open(
   return { peer, window };
 }
 
-beforeEach(() => {
-  vi.useFakeTimers();
-  world = new World();
+/** A fresh world with the usual pages; `locks`: it has Web Locks. */
+function newWorld(locks = false): void {
+  world = new World({ locks });
   instances.clear();
   parents.clear();
   answers = {};
@@ -119,6 +120,11 @@ beforeEach(() => {
   registerPage(`${A}/child`, { parent: true });
   registerPage(`${A}/leaf`, { parent: true });
   registerPage(`${B}/child`, { parent: true, origin: A });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  newWorld();
 });
 
 afterEach(() => {
@@ -399,6 +405,93 @@ describe('Obligation 9: a child that reported closed is dropped', () => {
     await expect(until(call)).rejects.toThrow();
     expect(peer.state).toBe('closed');
     expect(of(root).children).toEqual([]);
+  });
+});
+
+describe('Obligation 1 and Web Locks (layer 2)', () => {
+  beforeEach(() => {
+    world.dispose();
+    newWorld(true);
+  });
+
+  async function noopenerChild(
+    from: FakeWindow
+  ): Promise<{ peer: Peer<typeof api>; window: FakeWindow }> {
+    const opening = of(from).open(`${A}/child`, {
+      remote: api,
+      noopener: true
+    });
+    await settle();
+    const window = last();
+    return { peer: await until(opening), window };
+  }
+
+  it('a noopener child notices its parent died silently, by its lock, and closes', async () => {
+    const root = world.tab(`${A}/root`);
+    const { window } = await noopenerChild(root);
+    // No goodbye (a crash, or the post WebKit loses), and no heartbeat.
+    root.crash();
+    await settle(LOCK_GRACE + 100);
+    expect(window.closed).toBe(true);
+  });
+
+  it('without Web Locks the same child notices nothing (the fallback is the heartbeat)', async () => {
+    world.dispose();
+    newWorld(false);
+    const root = world.tab(`${A}/root`);
+    const { window } = await noopenerChild(root);
+    root.crash();
+    await settle(LOCK_GRACE + 1_000);
+    expect(window.closed).toBe(false);
+  });
+
+  it('a parent notices a noopener child died silently, by its lock', async () => {
+    const root = world.tab(`${A}/root`);
+    const { peer, window } = await noopenerChild(root);
+    const pending = peer.call.hang();
+    pending.catch(() => {});
+    window.crash();
+    await settle(LOCK_GRACE + 100);
+    expect(of(root).children).toEqual([]);
+    await expect(pending).rejects.toThrow();
+  });
+
+  it('a reload is noticed too, and the child joins again with the same id', async () => {
+    const root = world.tab(`${A}/root`);
+    const { peer, window } = await noopenerChild(root);
+    const id = of(window).windowId;
+    window.reload();
+    await settle(500);
+    expect(of(root).children.map((c) => c.windowId)).toEqual([id]);
+    expect(await until(peer.call.ping())).toBe('pong');
+  });
+
+  it("a cross-origin child does not wait for its parent's lock: it cannot see it held", async () => {
+    const root = world.tab(`${A}/root`);
+    const opening = of(root).open(`${B}/child`, { remote: api });
+    await settle();
+    const window = last();
+    const peer = await until(opening);
+    // Waiting for a name its own lock manager does not hold would be
+    // granted at once and end the session for nothing.
+    await settle(LOCK_GRACE + 1_000);
+    expect(peer.state).toBe('connected');
+    expect(window.closed).toBe(false);
+    expect(of(root).children.map((c) => c.windowId)).toEqual([
+      of(window).windowId
+    ]);
+  });
+
+  it('a page in the back/forward cache lets its lock go and is linked again on return', async () => {
+    const root = world.tab(`${A}/root`);
+    const { peer, window } = await noopenerChild(root);
+    window.freeze();
+    await settle(LOCK_GRACE + 100);
+    expect(window.closed).toBe(false);
+    window.thaw();
+    await settle(500);
+    expect(window.closed).toBe(false);
+    expect(await until(peer.call.ping())).toBe('pong');
   });
 });
 

@@ -28,6 +28,7 @@ import { IwpcHandshakeError } from '../errors';
 import type { Peer, PeerHandle, PeerTreeApi, TreeLink } from '../peer';
 import { createEpoch } from '../wire';
 import type { JsonRpcParams } from '../wire';
+import { PageLock, pageLockName, watchPageLock } from './lock';
 import type {
   ChildInfo,
   CloseGuard,
@@ -90,6 +91,8 @@ interface ChildEdge {
   /** Its session is up and it said hello. */
   ready: boolean;
   readonly hello: () => void;
+  /** Stops waiting for the child page's Web Lock (layer 2). */
+  stopLock: () => void;
 }
 
 interface ParentEdge {
@@ -99,6 +102,8 @@ interface ParentEdge {
   /** Its current session carried a `link` (model: the edge is up). */
   up: boolean;
   readonly linked: () => void;
+  /** Stops waiting for the parent page's Web Lock (layer 2). */
+  stopLock: () => void;
 }
 
 /** What a `ParentLink` persisted for the next page carries besides the link. */
@@ -126,8 +131,15 @@ type Wire =
       readonly policy: ParentReloadPolicy;
       readonly adoptTimeout: number;
       readonly path: readonly WindowId[];
+      /** The parent page's Web Lock, when it holds one. */
+      readonly lock?: string | undefined;
     }
-  | { readonly op: 'hello'; readonly windowId: WindowId }
+  | {
+      readonly op: 'hello';
+      readonly windowId: WindowId;
+      /** The child page's Web Lock, when it holds one. */
+      readonly lock?: string | undefined;
+    }
   | { readonly op: 'bye'; readonly gone: boolean }
   | { readonly op: 'path'; readonly path: readonly WindowId[] }
   | { readonly op: 'query'; readonly id: string; readonly timeout: number }
@@ -184,10 +196,13 @@ export class TreeShell {
   #frozen = false;
   /** The parent edge was up when this page froze. */
   #frozeLinked = false;
+  /** This page's Web Lock: the other end of each edge waits for it. */
+  readonly #lock: PageLock;
 
   constructor(config: TreeShellConfig) {
     this.#config = config;
     this.#windowId = readWindowId(config.host);
+    this.#lock = new PageLock(config.host);
     // Obligation 4: a page that was a child resumes the edge as its last
     // page left it (a reload); a new tab has nothing stored.
     const stored = readParent(config.host);
@@ -339,7 +354,8 @@ export class TreeShell {
       options,
       windowId: undefined,
       ready: false,
-      hello: hello.resolve
+      hello: hello.resolve,
+      stopLock: () => {}
     };
     this.#children.set(key, edge);
     // Obligations 1 and 2: the edge follows the peer's sessions, and the
@@ -354,7 +370,8 @@ export class TreeShell {
             bound: options.lifetime === 'bound',
             policy: options.policy,
             adoptTimeout: options.adoptTimeout,
-            path: this.path
+            path: this.path,
+            lock: this.#lock.name
           } as unknown as JsonRpcParams);
           this.#fire({
             type: 'childLinked',
@@ -363,6 +380,7 @@ export class TreeShell {
           });
         } else {
           edge.ready = false;
+          edge.stopLock();
           this.#fire({ type: 'childEnded', child: key });
           this.#forcedTargetEnded(edge);
         }
@@ -376,6 +394,7 @@ export class TreeShell {
     });
     handle.peer.onStateChange((state, reason) => {
       if (state !== 'closed') return;
+      edge.stopLock();
       hello.reject(
         new IwpcHandshakeError(
           'The window closed before it joined the window tree'
@@ -412,12 +431,14 @@ export class TreeShell {
       handle,
       note: 'none',
       up: false,
-      linked: linked.resolve
+      linked: linked.resolve,
+      stopLock: () => {}
     };
     this.#parent = edge;
     // Obligation 1: once per linked session, whether the session ends or
     // the peer closes first.
     const ended = (): void => {
+      edge.stopLock();
       if (this.#parent !== edge || !edge.up) return;
       edge.up = false;
       if (this.#frozen) {
@@ -535,6 +556,11 @@ export class TreeShell {
    */
   suspend(): void {
     this.#frozen = true;
+    // A held or awaited Web Lock keeps a page out of the cache; the other
+    // ends notice this page's sessions end, as they do anyway.
+    this.#lock.release();
+    for (const edge of this.#children.values()) edge.stopLock();
+    this.#parent?.stopLock();
   }
 
   /**
@@ -547,6 +573,7 @@ export class TreeShell {
   resume(): void {
     if (!this.#frozen) return;
     this.#frozen = false;
+    this.#lock.take();
     const link = this.#state.parent;
     if (!this.#frozeLinked || link === null || this.#disposed) return;
     this.#frozeLinked = false;
@@ -563,6 +590,9 @@ export class TreeShell {
 
   dispose(): void {
     this.#disposed = true;
+    this.#lock.release();
+    for (const edge of this.#children.values()) edge.stopLock();
+    this.#parent?.stopLock();
     for (const timer of this.#timers.values()) clearTimeout(timer);
     this.#timers.clear();
     for (const controller of this.#asks.values()) controller.abort();
@@ -570,6 +600,17 @@ export class TreeShell {
     for (const edge of this.#children.values())
       edge.handle.tree.listen(undefined);
     this.#parent?.handle.tree.listen(undefined);
+  }
+
+  /**
+   * Waits for the other page's Web Lock on the current session: when it is
+   * granted, that page ended, and the session ends as noticed lost.
+   */
+  #watchLock(link: TreeLink, name: string | undefined): () => void {
+    if (name === undefined) return () => {};
+    const noticeEnd = link.noticeEnd();
+    if (noticeEnd === undefined) return () => {};
+    return watchPageLock(this.#config.host, name, noticeEnd);
   }
 
   // -------------------------------------------------------------------------
@@ -854,8 +895,12 @@ export class TreeShell {
         edge.linked();
         edge.handle.tree.send({
           op: 'hello',
-          windowId: this.#windowId
+          windowId: this.#windowId,
+          lock: this.#lock.name
         } as unknown as JsonRpcParams);
+        // Obligation 1: noticing the parent page's end (layer 2).
+        edge.stopLock();
+        edge.stopLock = this.#watchLock(edge.handle.tree, wire.lock);
         return;
       }
       case 'bye':
@@ -904,6 +949,9 @@ export class TreeShell {
       case 'hello':
         edge.windowId = wire.windowId;
         edge.ready = true;
+        // Obligation 1: noticing the child page's end (layer 2).
+        edge.stopLock();
+        edge.stopLock = this.#watchLock(edge.handle.tree, wire.lock);
         edge.hello();
         if (edge.options.keep !== undefined) this.#remember(edge);
         this.#childrenChanged();
@@ -1205,12 +1253,25 @@ export function parseWire(params: JsonRpcParams | undefined): Wire | undefined {
       ) {
         return undefined;
       }
-      return { op, bound, policy, adoptTimeout, path };
+      const lock = pageLockName(p['lock']);
+      return {
+        op,
+        bound,
+        policy,
+        adoptTimeout,
+        path,
+        ...(lock === undefined ? {} : { lock })
+      };
     }
-    case 'hello':
-      return isString(p['windowId'])
-        ? { op, windowId: p['windowId'] }
-        : undefined;
+    case 'hello': {
+      if (!isString(p['windowId'])) return undefined;
+      const lock = pageLockName(p['lock']);
+      return {
+        op,
+        windowId: p['windowId'],
+        ...(lock === undefined ? {} : { lock })
+      };
+    }
     case 'bye':
       return { op, gone: p['gone'] === true };
     case 'path':

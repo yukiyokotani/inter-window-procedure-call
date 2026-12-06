@@ -220,6 +220,12 @@ export interface TreeLink {
   send(params: JsonRpcParams): void;
   /** One listener: session up / down, and `$/tree` messages on it. */
   listen(listener: TreeLinkListener | undefined): void;
+  /**
+   * For the current session: a function that ends it as noticed lost (the
+   * other page's Web Lock was released), and does nothing once that
+   * session is over. `undefined` when no session is up.
+   */
+  noticeEnd(): (() => void) | undefined;
 }
 
 export interface TreeLinkListener {
@@ -286,7 +292,8 @@ export function createPeer<R extends ContractDefinition>(
     resume: () => shell.feedLifecycle('resume'),
     tree: {
       send: (params) => shell.treeSend(params),
-      listen: (listener) => shell.treeListen(listener)
+      listen: (listener) => shell.treeListen(listener),
+      noticeEnd: () => shell.treeNoticeEnd()
     },
     setTreeApi: (api) => shell.setTreeApi(api)
   };
@@ -1103,6 +1110,15 @@ class PeerShell<R extends ContractDefinition> {
 
   treeSend(params: JsonRpcParams): void {
     this.#feed({ type: 'treeSend', params });
+  }
+
+  treeNoticeEnd(): (() => void) | undefined {
+    const transport = currentTransport(this.#state);
+    if (transport === null) return undefined;
+    return () => {
+      if (this.#status === 'closed') return;
+      this.#feed({ type: 'endNoticed', transport });
+    };
   }
 
   treeListen(listener: TreeLinkListener | undefined): void {

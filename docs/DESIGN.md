@@ -586,8 +586,8 @@ messages into `treeStep` events and runs the effects.
   a counter (`<windowId>:<n>`).
 - **Wire.** Besides the model's messages (`ask`, `close`, `release`,
   `yes`, `no`, `closed`), `$/tree` carries: `link` (parent to child at each
-  session start: binding, policy, adopt timeout, the parent's path),
-  `hello` (the child's id), `bye` (`gone` or not, sent before the peers
+  session start: binding, policy, adopt timeout, the parent's path, the
+  parent page's lock), `hello` (the child's id and page lock), `bye` (`gone` or not, sent before the peers
   close), `path` (a parent's path changed, e.g. it became a root), `query`
   / `reply` (`tree()`), `closeMe` / `closeMeResult` (`iwpc.closeWindow()`
   asks the parent to close this window). An `ask` or `close` carries the
@@ -613,6 +613,24 @@ messages into `treeStep` events and runs the effects.
   for good (goodbye `gone`), which also ends a `keep` wait early. Firefox
   and WebKit clear `window.opener` when the opener closes; the shell keeps
   the reference it first found.
+- **Web Locks (layer 2 of #73).** Each page holds a Web Lock of its own
+  (`iwpc:page:<random id>`) for as long as it lives, and sends its name in
+  `link` and `hello`. The other end of the edge waits for it: the browser
+  grants it when the page ends (close, reload, navigation, a Chromium
+  crash). So a `noopener` child notices its parent's silent death, and a
+  parent notices its `noopener` child's, without a heartbeat. The grant can
+  overtake the page's last messages (its goodbye, a `closed` report), so
+  the session ends 500 ms after it (`LOCK_GRACE`), as a heartbeat timeout
+  would (the step event `endNoticed`, the model's `HeartbeatTimeout`); a
+  session already over by then is left alone. Locks are shared within one
+  origin and storage partition only: a page waits for a lock only if it
+  sees it held (`navigator.locks.query()`), since a waiter in another lock
+  manager would be granted at once. Where it cannot (another origin, a
+  partitioned frame, an insecure context without Web Locks) the other
+  signals remain: the goodbye, the closed-window watch, the heartbeat and
+  the handshake timeout. A page lets its lock go while it is in the
+  back/forward cache (a held lock keeps a page out of it) and takes a new
+  one on `pageshow`.
 - **Back/forward cache.** To the tree, a page restored from the cache is
   the next page of its tab, as after a reload: its own freeze does not
   count as its parent ending, and on `pageshow` an edge that was up waits
@@ -844,7 +862,7 @@ Aborting a call, or its timeout, sends `$/cancel`, so the remote handler's
 
 Defaults: call timeout 30 s, handshake timeout 10 s, `$/connect` repost
 after 100 ms doubling up to 1 s, `closed` poll every 250 ms, Web Lock read
-every 1 s.
+every 1 s, 500 ms from a page lock's grant to the session's end.
 
 ### Departures from the first sketch
 

@@ -59,6 +59,7 @@ const noOps: readonly PeerEvent[] = [
   },
   { type: 'timer', timer: { kind: 'call', ref: STALE } },
   { type: 'transportClosed', transport: STALE },
+  { type: 'endNoticed', transport: STALE },
   ...[
     request('p:0', 'm'),
     request('p:1', '$/ping'),
