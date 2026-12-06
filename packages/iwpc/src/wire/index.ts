@@ -2,7 +2,6 @@ export {
   ErrorCode,
   ReservedMethod,
   createEpoch,
-  createIdGenerator,
   failure,
   isReservedMethod,
   notification,
