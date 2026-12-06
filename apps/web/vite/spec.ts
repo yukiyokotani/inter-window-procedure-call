@@ -17,6 +17,9 @@ const fail = (message: string): never => {
   throw new Error(`iwpc:spec: ${message}`);
 };
 
+/** An issue reference in parentheses: "(#43)", "(#82 finding 23)". */
+const ISSUE = / \(#\d+[^)]*\)/g;
+
 /** The rows of the first Markdown table after `heading`, as cell arrays. */
 function table(readme: string, heading: string): string[][] {
   const start = readme.indexOf(`\n${heading}\n`);
@@ -32,7 +35,7 @@ function table(readme: string, heading: string): string[][] {
           .split('|')
           // Issue references such as "(#43)" mean nothing to a reader of the
           // site, which shows these cells as they are.
-          .map((cell) => cell.trim().replace(/ \(#\d+\)/g, ''))
+          .map((cell) => cell.trim().replace(ISSUE, ''))
       );
     } else if (seen) break;
   }
@@ -64,7 +67,19 @@ function read(root: string): SpecData {
   const config =
     (counts: Map<string, string[]>, states: number, depth: number) =>
     (path: string): SpecConfig => {
-      const about = /^\\\* ?(?:Deep: )?(.*)$/m.exec(file(path))?.[1];
+      // The comment block at the top of the file, as one sentence.
+      const lines = [];
+      for (const line of file(path).split('\n')) {
+        if (!line.startsWith('\\*')) break;
+        lines.push(line.replace(/^\\\* ?/, ''));
+      }
+      const about =
+        lines.length === 0
+          ? undefined
+          : lines
+              .join(' ')
+              .replace(/^Deep: /, '')
+              .replace(ISSUE, '');
       const ja = CONFIGS_JA[path];
       if (about === undefined) return fail(`${path} has no comment line`);
       if (ja === undefined) {

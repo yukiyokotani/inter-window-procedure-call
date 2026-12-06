@@ -58,8 +58,8 @@ for (const t of TRANSPORTS) {
       await expect(count(page)).toHaveText('1');
     });
 
-    // 0.x lost parent → child calls after a child reload over postMessage;
-    // v1 reconnects the same peer on both session kinds.
+    // 0.2 lost parent → child calls after a child reload over postMessage;
+    // 0.3 reconnects the same peer on both session kinds.
     test('child reloaded while connected: parent → child works', async ({
       page
     }) => {

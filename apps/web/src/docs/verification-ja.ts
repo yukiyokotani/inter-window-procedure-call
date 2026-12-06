@@ -46,10 +46,10 @@ export const PROPERTIES_JA: Record<
       '`MutantKeepOldLink`: 遅れて届いた `$/connect` が 2 つ目のポートを開く。'
   },
   HandshakeConverges: {
-    says: '最終的には、両側が同じトランスポートで接続した状態が続くか、どちらかが閉じるか、子ページがなくなるかのいずれかになります。',
-    harm: '両側とも `connected` なのに、メッセージが一切届かない状態がいつまでも続きます。',
+    says: '最終的には、両側が同じトランスポートで接続した状態が続くか、片方が閉じてもう片方も接続済みではなくなるか、子ページがなくなるかのいずれかになります。',
+    harm: '両側とも `connected` なのに、メッセージが一切届かない状態がいつまでも続きます。または、すでに閉じた相手に対して、片方だけが `connected` のままになります。',
     mutant:
-      '`MutantNoHeal`: 2 ページ目が接続したあとで、親が 1 ページ目の遅れた `$/connect` を受理する。2 ページ目はそれを知る手段がない。'
+      '`MutantNoHeal`（`$/bye` が 1 通失われた場合）: 2 ページ目が接続したあとで、親が 1 ページ目の遅れた `$/connect` を受理する。2 ページ目はそれを知る手段がない。`MutantNoReady`: 親が `$/ready` を待たず、`$/connect` を受理した時点で接続済みになる。'
   },
   CancelIsSafe: {
     says: 'ハンドラーのシグナルが abort されるのは 1 回までで、abort された呼び出しにあとから結果やエラーが返ることはありません。',
@@ -82,7 +82,7 @@ export const PROPERTIES_JA: Record<
       '`MutantNoPin`: ピン留めされた親が、どの子ページからの `$/connect` も受理する。'
   },
   GiveUpReachesHandler: {
-    says: '呼び出し側がタイムアウトか abort で呼び出しを打ち切ると、メッセージが失われない限り、相手側のそのハンドラーはいずれ abort されます。',
+    says: '呼び出し側がタイムアウトか abort で呼び出しを打ち切ると、相手側のそのハンドラーはいずれ abort されます。例外は、その `$/cancel` が失われた場合と、相手側のページがなくなったか凍結されている場合だけです。',
     harm: 'タイムアウトのたびに再試行する呼び出し側がいると、相手側には終わらないハンドラーが積み上がり、セッションが終わるまでメモリ、タイマー、処理を抱え続けます。',
     mutant: '`MutantTimeoutNoCancel`: タイムアウト時に `$/cancel` を送らない。'
   },
@@ -98,7 +98,7 @@ export const CONFIGS_JA: Record<string, string> = {
   'Iwpc.cfg':
     'ハンドシェイクの競合（リロード、再送、古い $/connect や重複した $/connect、回復）。親からの呼び出し 1 回。',
   'IwpcChildCalls.cfg':
-    'Iwpc.cfg と同じ条件で、親からの呼び出しの代わりに、子ページごとに呼び出し 1 回。',
+    'Iwpc.cfg と同じ条件で、親からの呼び出しの代わりに、子ページごとに呼び出し 1 回。各試行の送信は 1 回。1 試行あたり 2 回送信する場合は deep/IwpcDeepChildCalls.cfg。',
   'IwpcCalls.cfg':
     '双方向の同時呼び出し。$/connect の試行は 1 ページにつき 1 回、送信も 1 回。',
   'IwpcHeartbeat.cfg':
@@ -106,9 +106,11 @@ export const CONFIGS_JA: Record<string, string> = {
   'IwpcHeartbeatParent.cfg':
     'ハートビートは親側だけ。親のタイムアウトで子も追従しなければならない。親からの呼び出し 1 回。',
   'IwpcHeartbeatChild.cfg':
-    'ハートビートは子側だけ。子ページごとに呼び出し 1 回。両側で有効にした場合は deep/IwpcDeepHeartbeatChild.cfg。',
+    'ハートビートは子側だけ。子ページは 1 つで、呼び出し 1 回。子のリロードを加えた場合は deep/IwpcDeepHeartbeatChildOnly.cfg、両側で有効にした場合は deep/IwpcDeepHeartbeatChild.cfg。',
   'IwpcFaults.cfg':
-    'セッションのメッセージが 1 通、消失または重複する。親からの呼び出し 1 回。',
+    'セッションのメッセージが 1 通、消失または重複する。親からの呼び出し 1 回。各試行の送信は 1 回。1 試行あたり 2 回送信する場合は deep/IwpcDeepFaults.cfg。',
+  'IwpcCombined.cfg':
+    '複数の機能の組み合わせ。凍結、メッセージ 1 通の消失または重複（`$/connect` の結果も含む）、両側のハートビート。親からの呼び出し 1 回。',
   'IwpcFaultsChild.cfg':
     'セッションのメッセージが 1 通、消失または重複する。子ページごとに呼び出し 1 回。',
   'IwpcParentReload.cfg':
@@ -124,6 +126,12 @@ export const CONFIGS_JA: Record<string, string> = {
   'deep/IwpcDeepBfcache.cfg': '凍結 2 回と、双方向の呼び出し。',
   'deep/IwpcDeepCalls.cfg':
     '親からの同時呼び出し 2 つと子からの呼び出し 1 つ、障害 1 回、子ページは 1 つ。',
+  'deep/IwpcDeepChildCalls.cfg':
+    '親からの呼び出しの代わりに、子ページごとに呼び出し 1 回（R20 の追加で通常の構成には大きくなりすぎた IwpcChildCalls.cfg。状態数は約 90 万）。',
+  'deep/IwpcDeepFaults.cfg':
+    'セッションのメッセージが 1 通、消失または重複する。親からの呼び出し 1 回（R20 と LoseResult の追加で通常の構成には大きくなりすぎた IwpcFaults.cfg。状態数は約 140 万）。',
+  'deep/IwpcDeepHeartbeatChildOnly.cfg':
+    'ハートビートは子側だけ。子ページごとに呼び出し 1 回（R20 の追加で通常の構成には大きくなりすぎた IwpcHeartbeatChild.cfg。状態数は約 120 万）。',
   'deep/IwpcDeepEpochs.cfg':
     '子ページの読み込み 3 回、試行 2 回、親からの呼び出し 1 回。',
   'deep/IwpcDeepHeartbeatChild.cfg':

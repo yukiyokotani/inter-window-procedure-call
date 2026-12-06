@@ -4,13 +4,13 @@ Inputs may be a value or an accessor. Outputs are accessors. Call the primitives
 
 ## Functions {#api}
 
-| Primitive                                  | Returns                                                                                                                                |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `createWindowIwpc(options?)`               | An accessor of the window's `Iwpc`: `null` in the component body and on the server, the instance after mount, disposed with the owner. |
-| `createParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each an accessor. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed.      |
-| `createPeerState(peer)`                    | An accessor of the peer's state. `undefined` while there is no peer.                                                                   |
-| `createBus(iwpc, name, contract)`          | An accessor of the `Bus` while there is an instance, otherwise `null`. `name` may be an accessor.                                      |
-| `createBusListener(bus, method, listener)` | Subscribes to one bus notification while the owner lives.                                                                              |
+| Primitive                                  | Returns                                                                                                                                                                         |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createWindowIwpc(options?)`               | An accessor of the window's `Iwpc`: `null` in the component body and on the server, the instance after mount, disposed with the owner.                                          |
+| `createParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each an accessor. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. |
+| `createPeerState(peer)`                    | An accessor of the peer's state. `undefined` while there is no peer.                                                                                                            |
+| `createBus(iwpc, name, contract)`          | An accessor of the `Bus` while there is an instance, otherwise `null`. `name` may be an accessor.                                                                               |
+| `createBusListener(bus, method, listener)` | Subscribes to one bus notification while the owner lives.                                                                                                                       |
 
 ## The instance and its teardown {#instance}
 
@@ -27,6 +27,7 @@ Inputs may be a value or an accessor. Outputs are accessors. Call the primitives
 
 - It reads its options when it connects. They are not reactive.
 - It never closes the connection when its owner is disposed. The connection belongs to the `Iwpc`.
+- When the parent's peer closes for a reason other than this page closing or disposing it, the connection is made anew: `peer` is `null` and `state` is `'connecting'` until the new parent page has attached the window. If nothing answers within `handshakeTimeout`, `state` is `'closed'` with the `error`, and no further attempt is made. See [Reload and reconnect](doc:reconnect#parent-reload).
 
 ## Peer state {#peer-state}
 
@@ -39,6 +40,8 @@ Solid 2 reads a function passed to a setter as an updater. Write `setChild(() =>
 ## The bus {#bus}
 
 The example above also opens a bus with `createBus` and listens with `createBusListener`. When `name` or the instance changes, `createBus` closes the previous bus only once the accessor returns the new one, so no effect reads a closed bus. See [The bus](doc:bus) for what a bus is.
+
+After the instance has been disposed, the bus function gives `null` instead of throwing, because it opens the bus from an effect, where nothing could catch the error.
 
 ## On the server {#server}
 

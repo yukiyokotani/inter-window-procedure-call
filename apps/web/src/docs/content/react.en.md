@@ -2,13 +2,13 @@
 
 ## Functions {#api}
 
-| Hook                                    | Returns                                                                                                                                                                                                                                                    |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `useIwpc(options?)`                     | The window's `Iwpc`, created after mount and disposed on unmount. `null` on the server and during the first render. Options are read once.                                                                                                                 |
-| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`. Does nothing while `iwpc` is `null`; once it is the instance, connects to the opener, the parent frame or the `noopener` channel. `state` follows the peer: `'connecting'` before there is one, `'closed'` if connecting failed. |
-| `usePeerState(peer)`                    | The peer's state, re-rendering on every change. `undefined` while there is no peer.                                                                                                                                                                        |
-| `useBus(iwpc, name, contract)`          | A `Bus` while mounted, otherwise `null`.                                                                                                                                                                                                                   |
-| `useBusListener(bus, method, listener)` | Subscribes to one bus notification. The latest `listener` is the one called.                                                                                                                                                                               |
+| Hook                                    | Returns                                                                                                                                                                                                                                                                                                  |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useIwpc(options?)`                     | The window's `Iwpc`, created after mount and disposed on unmount. `null` on the server and during the first render. Options are read once.                                                                                                                                                               |
+| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`. Does nothing while `iwpc` is `null`; once it is the instance, connects to the opener, the parent frame or the `noopener` channel. `state` follows the peer: `'connecting'` before there is one, `'closed'` if connecting failed. Connects anew when the parent page goes away. |
+| `usePeerState(peer)`                    | The peer's state, re-rendering on every change. `undefined` while there is no peer.                                                                                                                                                                                                                      |
+| `useBus(iwpc, name, contract)`          | A `Bus` while mounted, otherwise `null`.                                                                                                                                                                                                                                                                 |
+| `useBusListener(bus, method, listener)` | Subscribes to one bus notification. The latest `listener` is the one called.                                                                                                                                                                                                                             |
 
 ## The instance and its teardown {#instance}
 
@@ -24,6 +24,7 @@
 
 - It reads `remote` when it connects. After a failed handshake it connects again only when a primitive option (`channel`, `origin`, a timeout) changes, never because an object has a new identity.
 - It never closes the peer when its component unmounts. A connection belongs to the window's `Iwpc`, which is disposed by the component that called `useIwpc`.
+- When the parent's peer closes for a reason other than this page closing or disposing it, the connection is made anew: `peer` is `null` and `state` is `'connecting'` until the new parent page has attached the window. If nothing answers within `handshakeTimeout`, `state` is `'closed'` with the `error`, and no further attempt is made. See [Reload and reconnect](doc:reconnect#parent-reload).
 
 ## Peer state {#peer-state}
 
@@ -37,9 +38,11 @@ The parent side opens windows from event handlers, so it keeps the peer in state
 
 `useBus` opens its bus for an `iwpc` and a `name`, and opens a new one when either changes. It reads `contract` when it opens. See [The bus](doc:bus) for what a bus is.
 
+After the instance has been disposed, the bus function gives `null` instead of throwing, because it opens the bus from an effect, where nothing could catch the error.
+
 ## On the server {#server}
 
-Every hook can render on the server. `useIwpc` returns `null` there and during the first client render, so both renders produce the same output.
+Every hook can render on the server. `useIwpc` returns `null` there and during the first client render, so both renders produce the same output. The built entry starts with `'use client'`: under React Server Components the hooks are client code, and a component that calls them is a client component.
 
 ## Versions and tests {#versions}
 

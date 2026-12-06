@@ -7,7 +7,7 @@
 | コンポーザブル                          | 戻り値                                                                                                                                                                                  |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `useIwpc(options?)`                     | そのウィンドウの `Iwpc` を持つ shallow ref。`setup` の中とサーバー上では `null`、マウント後はインスタンスで、アンマウント時に dispose されます。オプションが読まれるのは 1 回だけです。 |
-| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`。それぞれ computed ref です。`state` は、ピアができる前は `'connecting'`、接続に失敗した場合は `'closed'` です。                                               |
+| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`。それぞれ computed ref です。`state` は、ピアができる前は `'connecting'`、接続に失敗した場合は `'closed'` です。親ページがいなくなると、接続し直します。       |
 | `usePeerState(peer)`                    | ピアの状態を持つ ref。ピアがない間は `undefined` です。                                                                                                                                 |
 | `useBus(iwpc, name, contract)`          | インスタンスがある間は `Bus`、それ以外は `null` を持つ shallow ref。`name` には ref も渡せます。                                                                                        |
 | `useBusListener(bus, method, listener)` | スコープが終了するまで、バスの通知 1 つを購読します。                                                                                                                                   |
@@ -25,6 +25,7 @@
 
 - オプションは接続時に読まれます。リアクティブではなく、変更しても接続し直しません。
 - コンポーネントのアンマウント時に接続を閉じることはありません。接続は `Iwpc` に属しており、`Iwpc` は `useIwpc` を呼んだスコープが dispose します。
+- このページ自身のクローズや dispose 以外の理由で親のピアが閉じると、接続し直します。新しい親ページがウィンドウを attach するまで、`peer` は `null`、`state` は `'connecting'` です。`handshakeTimeout` 以内に応答がなければ、`state` は `'closed'` になって `error` が入り、それ以上は試行しません。[リロードと再接続](doc:reconnect#parent-reload)を参照してください。
 
 ## ピアの状態 {#peer-state}
 
@@ -35,6 +36,8 @@
 ## バス {#bus}
 
 上の例では、`useBus` でバスを開き、`useBusListener` で通知を受け取っています。バスそのものについては[バス](doc:bus)を参照してください。
+
+インスタンスが dispose されたあとは、バスの関数は例外を投げずに `null` を返します。バスをエフェクトの中で開くので、そこで投げた例外は誰も捕捉できないためです。
 
 ## サーバー上での挙動 {#server}
 

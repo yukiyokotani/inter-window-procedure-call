@@ -140,10 +140,10 @@ export const DOCS: readonly DocPage[] = [
   {
     slug: 'migration',
     group: 'guide',
-    title: { en: 'Migrating from 0.x', ja: '0.x からの移行' },
+    title: { en: 'Migrating from 0.2', ja: '0.2 からの移行' },
     description: {
-      en: 'v1 is a rewrite without backward compatibility. This table maps each 0.x API to its v1 counterpart.',
-      ja: 'v1 は後方互換性のない書き直しです。0.x の API が v1 の何に対応するかを表にまとめます。'
+      en: '0.3 is a rewrite of 0.2 with breaking changes. This table maps each 0.2 API to its 0.3 counterpart.',
+      ja: '0.3 は 0.2 を書き直したもので、破壊的変更を含みます。0.2 の API が 0.3 の何に対応するかを表にまとめます。'
     }
   },
   {

@@ -188,7 +188,9 @@ function English() {
             <code>$/connect</code> and retries until a result arrives or its
             handshake timer fires. Stale and duplicate <code>$/connect</code>{' '}
             messages are included, and so is one that is lost because the parent
-            is not listening yet.
+            is not listening yet. The child confirms the result with{' '}
+            <code>$/ready</code> on the session transport it carries, and the
+            parent is connected only once that arrives.
           </li>
           <li>
             <strong>Sessions.</strong> Each accepted <code>$/connect</code>{' '}
@@ -217,8 +219,9 @@ function English() {
             serves only the first child page it accepted.
           </li>
           <li>
-            <strong>Faults.</strong> One session message lost, or one request,
-            response or <code>$/cancel</code> delivered twice.
+            <strong>Faults.</strong> One session message lost, one request,
+            response or <code>$/cancel</code> delivered twice, or one{' '}
+            <code>$/connect</code> result lost on its way to the child.
           </li>
         </ul>
         <p>
@@ -440,10 +443,12 @@ function English() {
           </li>
           <li>
             <strong>
-              Origin and <code>event.source</code> checks.
+              Origin and <code>event.source</code> checks, and the session
+              proof.
             </strong>{' '}
-            Unit tests and tests in real browsers cover who may connect. The
-            model is about ordering and lifecycles.
+            Unit tests and tests in real browsers cover who may connect, and
+            that a window connection starts only for the page that sent the{' '}
+            <code>$/connect</code>. The model is about ordering and lifecycles.
           </li>
           <li>
             <strong>Real time.</strong> Timeouts fire nondeterministically.
@@ -470,8 +475,8 @@ function English() {
           </li>
           <li>
             <strong>A peer that does not follow the protocol</strong>, beyond
-            one lost message or one duplicated request, response or{' '}
-            <code>$/cancel</code>.
+            the faults above: one lost message, or one duplicated request,
+            response or <code>$/cancel</code>.
           </li>
           {spec.requestMemory !== undefined && (
             <li>
@@ -572,7 +577,9 @@ function Japanese() {
             を送り、結果が届くかハンドシェイクのタイマーが切れるまで再送します。古い{' '}
             <code>$/connect</code> や重複した <code>$/connect</code>
             、親がまだ待ち受けていないために失われる <code>$/connect</code>{' '}
-            も含みます。
+            も含みます。子は、結果が運んできたセッション用トランスポートの上で{' '}
+            <code>$/ready</code>{' '}
+            を送って結果を確認し、親はそれが届いた時点で接続済みになります。
           </li>
           <li>
             <strong>セッション。</strong>受理された <code>$/connect</code>{' '}
@@ -604,8 +611,9 @@ function Japanese() {
           </li>
           <li>
             <strong>障害。</strong>セッションのメッセージ 1
-            通の消失、またはリクエスト、レスポンス、<code>$/cancel</code>{' '}
-            のいずれか 1 通の二重配送です。
+            通の消失、リクエスト、レスポンス、<code>$/cancel</code> のいずれか 1
+            通の二重配送、または子に向かう <code>$/connect</code> の結果 1
+            通の消失です。
           </li>
         </ul>
         <p>
@@ -801,9 +809,11 @@ function Japanese() {
           </li>
           <li>
             <strong>
-              オリジンと <code>event.source</code> の確認。
+              オリジンと <code>event.source</code> の確認、セッションの証明。
             </strong>
-            誰が接続してよいかは、単体テストと実際のブラウザーでのテストで確認しています。モデルが扱うのは順序とライフサイクルです。
+            誰が接続してよいか、そしてウィンドウ接続のセッションが{' '}
+            <code>$/connect</code>{' '}
+            を送ったページに対してだけ始まることは、単体テストと実際のブラウザーでのテストで確認しています。モデルが扱うのは順序とライフサイクルです。
           </li>
           <li>
             <strong>実時間。</strong>
@@ -828,7 +838,8 @@ function Japanese() {
             は、義務ごとの単体テストで確認しています。これはテストであり、検証ではありません。
           </li>
           <li>
-            <strong>プロトコルに従わないピア。</strong>メッセージ 1
+            <strong>プロトコルに従わないピア。</strong>
+            上の「障害」に挙げた、メッセージ 1
             通の消失、またはリクエスト、レスポンス、<code>$/cancel</code>{' '}
             のいずれか 1 通の重複を超えるものは対象外です。
           </li>

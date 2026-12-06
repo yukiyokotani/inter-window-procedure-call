@@ -4,13 +4,13 @@ The stores follow the store contract of `svelte/store`, and `$store` works in co
 
 ## Functions {#api}
 
-| Function                           | Returns                                                                                                                                                        |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `iwpcStore(options?)`              | A store of the window's `Iwpc`: created a microtask after the first subscriber arrives, disposed when the last one leaves. `null` otherwise and on the server. |
-| `parentStore(iwpc, { remote, … })` | A store of `{ peer, state, error }`. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Subscribing keeps `iwpc` alive.     |
-| `peerStateStore(peer)`             | A store of the peer's state. `undefined` while there is no peer. `peer` may be a store.                                                                        |
-| `busStore(iwpc, name, contract)`   | A store of the `Bus` while subscribed and there is an instance, otherwise `null`. `name` may be a store. Subscribing keeps `iwpc` alive.                       |
-| `onBus(bus, method, listener)`     | Subscribes to one bus notification and returns the function that stops it. Written for `onMount(() => onBus(…))`.                                              |
+| Function                           | Returns                                                                                                                                                                                                  |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `iwpcStore(options?)`              | A store of the window's `Iwpc`: created a microtask after the first subscriber arrives, disposed when the last one leaves. `null` otherwise and on the server.                                           |
+| `parentStore(iwpc, { remote, … })` | A store of `{ peer, state, error }`. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. Subscribing keeps `iwpc` alive. |
+| `peerStateStore(peer)`             | A store of the peer's state. `undefined` while there is no peer. `peer` may be a store.                                                                                                                  |
+| `busStore(iwpc, name, contract)`   | A store of the `Bus` while subscribed and there is an instance, otherwise `null`. `name` may be a store. Subscribing keeps `iwpc` alive.                                                                 |
+| `onBus(bus, method, listener)`     | Subscribes to one bus notification and returns the function that stops it. Written for `onMount(() => onBus(…))`.                                                                                        |
 
 ## The instance and its teardown {#instance}
 
@@ -26,7 +26,8 @@ The stores follow the store contract of `svelte/store`, and `$store` works in co
 
 - It reads its options once per instance. They are not reactive.
 - It does not close the connection to the parent when it loses its subscribers. The connection belongs to the `Iwpc`.
-- A store's value is current whenever it is read. A `parentStore` that had no subscriber while its peer closed gives a new subscriber that peer with state `'closed'`, and then the new connection once there is one.
+- A store's value is current whenever it is read: a `parentStore` read with no subscriber shows the state its peer has now. Subscribing to one whose peer closed in the meantime starts a new connection, so the subscriber sees `'connecting'` and then the new peer. `get(store)` subscribes for a moment, so it does the same.
+- When the parent's peer closes for a reason other than this page closing or disposing it, the connection is made anew: `peer` is `null` and `state` is `'connecting'` until the new parent page has attached the window. If nothing answers within `handshakeTimeout`, `state` is `'closed'` with the `error`, and no further attempt is made. See [Reload and reconnect](doc:reconnect#parent-reload).
 
 ## Peer state {#peer-state}
 
@@ -39,6 +40,8 @@ The parent side opens windows from event handlers, so it keeps the peer in a sto
 ## The bus {#bus}
 
 The first example on this page opens a bus with `busStore` and listens with `onBus`. `busStore` closes its bus when it loses its subscribers. See [The bus](doc:bus) for what a bus is.
+
+After the instance has been disposed, the bus function gives `null` instead of throwing, because it opens the bus from an effect, where nothing could catch the error.
 
 ## On the server {#server}
 

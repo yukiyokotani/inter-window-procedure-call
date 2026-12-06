@@ -4,13 +4,13 @@ Inputs may be a value, a ref or a getter. Outputs are read-only refs. Call the c
 
 ## Functions {#api}
 
-| Composable                              | Returns                                                                                                                                                            |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `useIwpc(options?)`                     | A shallow ref of the window's `Iwpc`: `null` in `setup` and on the server, the instance once the component is mounted, disposed on unmount. Options are read once. |
-| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each a computed ref. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed.                               |
-| `usePeerState(peer)`                    | A ref of the peer's state. `undefined` while there is no peer.                                                                                                     |
-| `useBus(iwpc, name, contract)`          | A shallow ref of the `Bus` while there is an instance, otherwise `null`. `name` may be a ref.                                                                      |
-| `useBusListener(bus, method, listener)` | Subscribes to one bus notification while the scope lives.                                                                                                          |
+| Composable                              | Returns                                                                                                                                                                            |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useIwpc(options?)`                     | A shallow ref of the window's `Iwpc`: `null` in `setup` and on the server, the instance once the component is mounted, disposed on unmount. Options are read once.                 |
+| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each a computed ref. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. |
+| `usePeerState(peer)`                    | A ref of the peer's state. `undefined` while there is no peer.                                                                                                                     |
+| `useBus(iwpc, name, contract)`          | A shallow ref of the `Bus` while there is an instance, otherwise `null`. `name` may be a ref.                                                                                      |
+| `useBusListener(bus, method, listener)` | Subscribes to one bus notification while the scope lives.                                                                                                                          |
 
 ## The instance and its teardown {#instance}
 
@@ -25,6 +25,7 @@ Inputs may be a value, a ref or a getter. Outputs are read-only refs. Call the c
 
 - It reads its options when it connects. They are not reactive, and it does not connect again when they change.
 - It never closes the connection when its component unmounts. The connection belongs to the `Iwpc`, which is disposed by the scope that called `useIwpc`.
+- When the parent's peer closes for a reason other than this page closing or disposing it, the connection is made anew: `peer` is `null` and `state` is `'connecting'` until the new parent page has attached the window. If nothing answers within `handshakeTimeout`, `state` is `'closed'` with the `error`, and no further attempt is made. See [Reload and reconnect](doc:reconnect#parent-reload).
 
 ## Peer state {#peer-state}
 
@@ -35,6 +36,8 @@ The parent side opens windows from event handlers, so it keeps the peer in a ref
 ## The bus {#bus}
 
 The example above also opens a bus with `useBus` and listens with `useBusListener`. See [The bus](doc:bus) for what a bus is.
+
+After the instance has been disposed, the bus function gives `null` instead of throwing, because it opens the bus from an effect, where nothing could catch the error.
 
 ## On the server {#server}
 

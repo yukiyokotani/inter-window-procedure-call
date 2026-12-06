@@ -10,7 +10,7 @@ The cancelled request is answered once, with error `-32001`, as soon as it is ca
 
 A call that times out does the same: it rejects with `IwpcTimeoutError` and sends `$/cancel`, so a handler the caller gave up on does not run on until the session ends.
 
-In 0.x, aborting or timing out only abandoned the local promise and the remote handler kept running.
+In 0.2, aborting or timing out only abandoned the local promise and the remote handler kept running.
 
 ## The handler's signal {#signal}
 
@@ -25,12 +25,12 @@ For a notification handler there is no caller waiting, so the signal aborts only
 
 ## Every call ends {#settle}
 
-A call ends through one of four things, whichever comes first: its response, its `timeout`, its `signal`, or the end of the session. It settles once.
+A call ends through one of four things, whichever comes first: its response, its `timeout`, its `signal`, or the end of the session. It settles once. A call whose result an asynchronous schema is still validating is pending too, and the same four things end it.
 
 If the other window disappears without a trace, for example a crashed tab in `noopener` mode, nothing announces it. The call then ends at its timeout. The default is 30 s; set `timeout` on `createIwpc` for all calls of a window, or per call.
 
 To notice a dead connection before a call times out, turn on the heartbeat with `heartbeat: { interval, timeout }` on a connection. A ping goes out every `interval`, and the session ends when no answer has arrived for `timeout`, so `timeout` must be longer than `interval`. Pending calls then reject with `IwpcConnectionLostError`.
 
-The heartbeat may run on one side only. The side whose heartbeat ends the session tells the other side, and the two reconnect once both run again. A window that was only slow, in a long task for example, is therefore connected again and not closed.
+The heartbeat may run on one side only. The side whose heartbeat ends the session tells the other side, and the two reconnect once both run again. A window that was only slow, in a long task for example, is therefore connected again and not closed. A custom transport (`connect()`) cannot reconnect, so there a heartbeat that gives up closes the peer; choose a `timeout` that a busy page still meets.
 
 Late timers alone do not end a healthy session. In a background tab the timers are throttled, and a ping and the timeout can fire back to back. The timeout therefore takes effect only once the last ping has gone unanswered for `timeout - interval`, and a page that wakes up late first reads the answers that arrived in the meantime.

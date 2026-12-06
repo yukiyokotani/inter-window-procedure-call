@@ -7,10 +7,11 @@ A contract for a bus holds notifications only.
 ## Behaviour {#behaviour}
 
 - Every same-origin window that opens a bus with the same name receives the notifications.
-- A bus does not receive its own emits.
+- A bus does not receive its own emits, and neither do other buses of the same name from the same `Iwpc`. Every `iwpc.bus(name, …)` of one instance shares one channel, so two components of one window that each open the bus do not hear each other, only other windows. Each has its own contract and listeners, and the channel closes when the last of them closes.
 - Receivers validate. A notification that does not match the receiver's contract is dropped and reported to `onProtocolError`.
 - There is no answer and no delivery confirmation. No ordering is promised across senders.
 - After `bus.close()` nothing more is dispatched to its listeners.
+- `iwpc.bus()` throws `IwpcDisposedError` once the instance has been disposed.
 
 Every same-origin script can open the same channel name. Do not send anything on a bus that other same-origin scripts must not see.
 

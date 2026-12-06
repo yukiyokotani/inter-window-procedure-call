@@ -21,7 +21,7 @@ A frame with `sandbox` but without `allow-same-origin` has an opaque origin: `ev
 
 - Load only content you trust with the procedures you serve to it.
 - Keep the frame's own navigation in mind: links inside it, and the sandbox flags `allow-top-navigation*` and `allow-popups`.
-- The session port is posted with `'*'` in answer to a `$/connect` that just came from the frame. If the frame navigates in the instant between the two, the port goes to the new page, which is again content of the frame.
+- The session port is posted with `'*'` in answer to a `$/connect` that just came from the frame. If the frame navigates in the instant between the two, the port goes to the new page, but that page cannot use it. The session starts only once the page that asked proves a secret it sent with its `$/connect`, to the parent's origin alone, and the parent ignores any other page in the frame.
 - A page outside the frame cannot connect, because it is not the frame's window.
 
 ## Window modes use a dedicated port {#window}
@@ -34,6 +34,7 @@ The session runs on `BroadcastChannel`s, and every same-origin page can open a `
 
 - The channel names contain a random connection id and a per-session id. A page has to learn them before it can listen or inject messages. The connection id is in the child's URL as `__iwpc`.
 - Treat every same-origin script as able to take part, as with any same-origin storage.
+- A popup that has an opener and a page in a frame ignore `__iwpc` in their URL, so a link cannot move them off the window handshake and its origin check.
 - Do not use `noopener` mode for secrets that other same-origin scripts must not see.
 
 The same holds for a [bus](doc:bus): every same-origin window can open it.
@@ -41,6 +42,7 @@ The same holds for a [bus](doc:bus): every same-origin window can open it.
 ## What handlers may trust {#handlers}
 
 - Handlers receive validated params only. Validation says the shape is right, not that the caller is allowed to ask; authorisation is up to you.
+- Each peer runs at most `maxConcurrentHandlers` handlers at a time (an option of `createIwpc`, default 10,000). A request beyond that is answered at once with an error and its handler does not run; the caller gets an `IwpcRemoteError` named `TooManyRequests`.
 - A handler's return value is not validated before it is sent. The caller validates the result.
 - An error thrown by a handler reaches the caller as `IwpcRemoteError` with the error's `name` and `message`. Do not put secrets in error messages.
 

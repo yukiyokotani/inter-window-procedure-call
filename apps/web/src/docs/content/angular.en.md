@@ -4,13 +4,13 @@ Inputs may be a value or a signal. Outputs are signals. Call the functions where
 
 ## Functions {#api}
 
-| Function                                   | Returns                                                                                                                          |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `injectIwpc(options?)`                     | A signal of the window's `Iwpc`: `null` at injection and on the server, the instance after the next render, disposed on destroy. |
-| `injectParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each a signal. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed.   |
-| `injectPeerState(peer)`                    | A signal of the peer's state. `undefined` while there is no peer.                                                                |
-| `injectBus(iwpc, name, contract)`          | A signal of the `Bus` while there is an instance, otherwise `null`. `name` may be a signal.                                      |
-| `injectBusListener(bus, method, listener)` | Subscribes to one bus notification while the context lives.                                                                      |
+| Function                                   | Returns                                                                                                                                                                      |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `injectIwpc(options?)`                     | A signal of the window's `Iwpc`: `null` at injection and on the server, the instance after the next render, disposed on destroy.                                             |
+| `injectParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each a signal. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. |
+| `injectPeerState(peer)`                    | A signal of the peer's state. `undefined` while there is no peer.                                                                                                            |
+| `injectBus(iwpc, name, contract)`          | A signal of the `Bus` while there is an instance, otherwise `null`. `name` may be a signal.                                                                                  |
+| `injectBusListener(bus, method, listener)` | Subscribes to one bus notification while the context lives.                                                                                                                  |
 
 ## The instance and its teardown {#instance}
 
@@ -26,6 +26,7 @@ Inputs may be a value or a signal. Outputs are signals. Call the functions where
 - It reads its options when it connects. They are not reactive.
 - It never closes the connection when its context is destroyed. The connection belongs to the `Iwpc`.
 - `injectParent` and `injectPeerState` are computed, so they follow the peer without waiting for change detection.
+- When the parent's peer closes for a reason other than this page closing or disposing it, the connection is made anew: `peer` is `null` and `state` is `'connecting'` until the new parent page has attached the window. If nothing answers within `handshakeTimeout`, `state` is `'closed'` with the `error`, and no further attempt is made. See [Reload and reconnect](doc:reconnect#parent-reload).
 
 ## Peer state {#peer-state}
 
@@ -37,9 +38,11 @@ The parent side opens windows from event handlers, so it keeps the peer in a sig
 
 The example above also opens a bus with `injectBus` and listens with `injectBusListener`. `injectBus` opens its bus in an effect, so its signal follows `iwpc` and `name` after the next change detection. See [The bus](doc:bus) for what a bus is.
 
+After the instance has been disposed, the bus function gives `null` instead of throwing, because it opens the bus from an effect, where nothing could catch the error.
+
 ## On the server {#server}
 
-`afterNextRender` does not run on the server, so no instance is created there and the signal of `injectIwpc` is `null`. That holds with an explicit `host` option too.
+`afterNextRender` does not run on the server, so no instance is created there and the signal of `injectIwpc` is `null`. That holds with an explicit `host` option too. All five functions do nothing unless `PLATFORM_ID` is `'browser'`, so on a custom platform with another id they stay `null` or `'connecting'`.
 
 ## Versions and tests {#versions}
 

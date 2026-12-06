@@ -22,9 +22,10 @@ Schemas may validate asynchronously. A schema that throws counts as a failed val
 
 ## Rules for procedures {#rules}
 
-- `params` must accept an object or an array (JSON-RPC by-name or by-position). A schema whose input is `any`, `unknown` or a function is rejected. A procedure without input omits `params` and is called with no argument.
-- A method name is a string. These names are rejected: the empty string, a name that starts with `$/` (the prefix is reserved for the protocol's own messages), `__proto__`, `then` (it would make `peer.call` a thenable, so `await peer.call` would send a request), and a name that reads as a number.
-- A name or a `params` schema that breaks these rules is a compile error where the types can see it, and a `TypeError` from `defineContract` otherwise.
+- `params` must accept an object or an array (JSON-RPC by-name or by-position). A schema whose input is `any`, `unknown`, a function, or an object that is neither a record nor an array (a `Date`, a `Map`, a `Set`, a typed array) is a compile error. At run time, a call, a notification or a bus emit whose params are not an object or an array throws a `TypeError` before anything is sent; a call rejects with it. A procedure without input omits `params` and is called with no argument.
+- A method name is a string. These names are rejected: the empty string, a name that starts with `$/` (the prefix is reserved for the protocol's own messages), `__proto__`, `then` (it would make `peer.call` a thenable, so `await peer.call` would send a request), `toString`, `valueOf` and `toJSON` (JavaScript calls them on its own, so `String(peer.call)` or `JSON.stringify(peer.call)` would send a request), and a name that reads as a number.
+- A name that breaks these rules is a compile error where the types can see it, and a `TypeError` from `defineContract` or `bus()` otherwise.
+- A handler that returns nothing answers with `null`. A `void` result schema reads it back as `undefined`, so such calls also work over a transport that encodes JSON.
 - A contract for a [bus](doc:bus) holds notifications only.
 - Only `defineContract` makes a contract; a hand-written object is a compile error. From JavaScript, or through a cast, the same checks run again at run time: `open`, `attach`, `connect` and `parent` reject with a `TypeError` for a `remote` that is not a valid contract, before any window opens or message is sent. `bus()` and `createIwpc()` throw one for an invalid bus contract or `serve`.
 

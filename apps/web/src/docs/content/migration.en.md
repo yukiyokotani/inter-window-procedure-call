@@ -1,6 +1,6 @@
-v1 is a rewrite. The idea is the same as in 0.x; the wire format, the API and the guarantees changed, and there is no backward compatibility.
+0.3 is a rewrite of 0.2 with breaking changes. The idea is the same; the wire format, the API and the guarantees changed, and there is no backward compatibility.
 
-| 0.x                                                                                                | v1                                                                                                                                                     |
+| 0.2                                                                                                | 0.3                                                                                                                                                    |
 | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `new IwpcWindow(window, options)` and `initialize()`                                               | `createIwpc(window, options)`. It is ready to use: no `initialize()`, no `ready`. Connecting is `open()` or `parent()`.                                |
 | `useIwpcWindow(options)`                                                                           | `useIwpc(options)` from `@silurus/iwpc/react`.                                                                                                         |
@@ -23,15 +23,15 @@ v1 is a rewrite. The idea is the same as in 0.x; the wire format, the API and th
 
 ## Migrating one procedure {#procedure}
 
-In 0.x a procedure was registered by id and invoked with type parameters that nothing checked:
+In 0.2 a procedure was registered by id and invoked with type parameters that nothing checked:
 
 ```text
-// 0.x
+// 0.2
 iwpc.register<{ name: string }, string>('GREET', ({ name }) => `hello ${name}`);
 const message = await agent.invoke<{ name: string }, string>('GREET', { name });
 ```
 
-In v1 this becomes three pieces:
+In 0.3 this becomes three pieces:
 
 1. An entry in a shared contract: `greet: { params: v.object({ name: v.string() }), result: v.string() }`.
 2. The handler on the serving side: `implement(childApi, { greet: ({ name }) => … })`.
