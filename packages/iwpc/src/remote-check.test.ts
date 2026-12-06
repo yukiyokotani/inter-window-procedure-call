@@ -113,7 +113,10 @@ describe("a 'serve' or bus contract that is not valid", () => {
   it('bus() throws for a contract with an unknown key', () => {
     const iwpc = createIwpc(window);
     expect(() =>
-      iwpc.bus('remote-check', raw({ tick: { params: v.object({}), x: 1 } }) as never)
+      iwpc.bus(
+        'remote-check',
+        raw({ tick: { params: v.object({}), x: 1 } }) as never
+      )
     ).toThrow(
       /^bus\(\): 'contract' is not a valid contract: .*unknown key 'x'/
     );
