@@ -1,4 +1,10 @@
-import { ArrowRight, Megaphone, MessagesSquare, Repeat } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  Megaphone,
+  MessagesSquare,
+  Repeat
+} from 'lucide-react';
 
 import { CodeBlock } from '@/components/code-block';
 import { Badge } from '@/components/ui/badge';
@@ -26,6 +32,50 @@ const BADGE_CLASS: Record<Demo['badge'], string> = {
   MessagePort: 'bg-sky-500/15 text-sky-300 ring-sky-500/30',
   BroadcastChannel: 'bg-violet-500/15 text-violet-300 ring-violet-500/30'
 };
+
+const README_URL =
+  'https://github.com/yukiyokotani/inter-window-procedure-call/tree/main/packages/iwpc#readme';
+
+type Feature = { label: string; title: string; description: string };
+
+const features: Feature[] = [
+  {
+    label: 'Contract',
+    title: 'Validated where it lands',
+    description:
+      'The callee validates params before its handler runs, and the caller validates the result. Bring zod, valibot, ArkType or any Standard Schema library; the types are inferred from the same schemas.'
+  },
+  {
+    label: 'Wire',
+    title: 'JSON-RPC 2.0',
+    description:
+      'Requests, notifications and error objects follow JSON-RPC 2.0, carried as structured-clone values, so Map, Set, Date and typed arrays arrive as themselves.'
+  },
+  {
+    label: 'Cancel',
+    title: 'Abort reaches the handler',
+    description:
+      'Every call takes a timeout and an AbortSignal. Aborting rejects the call locally and fires ctx.signal in the handler running in the other window.'
+  },
+  {
+    label: 'Reload',
+    title: 'The same peer reconnects',
+    description:
+      'When the other window reloads, pending calls reject with IwpcConnectionLostError and the same Peer object connects again. Pages restored from the back/forward cache resume too.'
+  },
+  {
+    label: 'Settle',
+    title: 'Every call ends',
+    description:
+      'A call ends through its response, its timeout, its signal or the end of the session, whichever comes first. A window that vanishes costs you at most the timeout.'
+  },
+  {
+    label: 'Verified',
+    title: 'Model-checked protocol',
+    description:
+      'The handshake, reloads and the life of every call are specified in TLA+ and checked with TLC on every pull request. The implementation core is a pure function explored against that model.'
+  }
+];
 
 const demos: Demo[] = [
   {
@@ -96,6 +146,7 @@ function Home() {
         <main className='flex flex-col gap-16'>
           <Hero />
           <QuickStart />
+          <Features />
           <Demos />
         </main>
         <Footer />
@@ -120,6 +171,47 @@ function QuickStart() {
   );
 }
 
+function Features() {
+  return (
+    <section id='features' className='flex flex-col gap-6'>
+      <div className='flex flex-col gap-2'>
+        <span className='font-mono text-xs uppercase tracking-widest text-muted-foreground'>
+          Guarantees
+        </span>
+        <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
+          What holds when a window reloads, closes or races
+        </h2>
+        <p className='max-w-2xl text-sm text-muted-foreground'>
+          No runtime dependencies. React hooks ship in{' '}
+          <code className='font-mono text-foreground'>@silurus/iwpc/react</code>
+          , an in-memory transport for tests in{' '}
+          <code className='font-mono text-foreground'>
+            @silurus/iwpc/testing
+          </code>
+          .
+        </p>
+      </div>
+      <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3'>
+        {features.map((feature) => (
+          <Card key={feature.label} className='bg-card/40 backdrop-blur-sm'>
+            <CardHeader className='gap-1'>
+              <CardDescription className='font-mono text-xs uppercase tracking-wider'>
+                {feature.label}
+              </CardDescription>
+              <CardTitle>{feature.title}</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className='text-sm leading-relaxed text-muted-foreground'>
+                {feature.description}
+              </p>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function Nav() {
   return (
     <nav className='flex items-center justify-between'>
@@ -131,16 +223,24 @@ function Nav() {
           @silurus/iwpc
         </span>
       </div>
-      <Button asChild variant='ghost' size='sm'>
-        <a
-          href='https://github.com/yukiyokotani/inter-window-procedure-call'
-          target='_blank'
-          rel='noopener noreferrer'
-        >
-          <GithubMark />
-          GitHub
-        </a>
-      </Button>
+      <div className='flex items-center gap-1'>
+        <Button asChild variant='ghost' size='sm'>
+          <a href={README_URL} target='_blank' rel='noopener noreferrer'>
+            <BookOpen className='size-4' />
+            Docs
+          </a>
+        </Button>
+        <Button asChild variant='ghost' size='sm'>
+          <a
+            href='https://github.com/yukiyokotani/inter-window-procedure-call'
+            target='_blank'
+            rel='noopener noreferrer'
+          >
+            <GithubMark />
+            GitHub
+          </a>
+        </Button>
+      </div>
     </nav>
   );
 }
@@ -160,10 +260,10 @@ function Hero() {
         </span>
       </h1>
       <p className='max-w-xl text-balance text-base text-muted-foreground sm:text-lg'>
-        Talk to popups, iframes, and detached windows like they were local
-        functions. One schema-validated contract, JSON-RPC 2.0 on the wire,
-        timeouts, abort signals that reach the other window, and a typed error
-        hierarchy.
+        Call popups, tabs, iframes and noopener windows like local functions.
+        One schema-validated contract types both sides, JSON-RPC 2.0 goes on the
+        wire, and the connection protocol is specified in TLA+ and
+        model-checked.
       </p>
       <div className='mt-2 flex flex-col items-center gap-3 sm:flex-row'>
         <div className='inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2 font-mono text-sm text-foreground/90'>
@@ -296,7 +396,13 @@ function GithubMark() {
 function Footer() {
   return (
     <footer className='flex flex-col items-center gap-2 border-t border-border pt-8 text-xs text-muted-foreground'>
-      <span>MIT licensed.</span>
+      <span>
+        MIT licensed. v1 is a rewrite; the{' '}
+        <a className='underline underline-offset-4' href={README_URL}>
+          README
+        </a>{' '}
+        has the full documentation and the migration guide from 0.x.
+      </span>
       <span>Built with Vite, React, Tailwind CSS, and shadcn/ui.</span>
     </footer>
   );
