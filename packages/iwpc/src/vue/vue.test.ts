@@ -431,7 +431,7 @@ describe('useBus and useBusListener', () => {
   // does not receive its own emits". The fix belongs in the core (one
   // channel per name per instance); when it lands this test passes and
   // `.fails` must go.
-  it.fails('an emit does not reach a listener of another component in the same window', async () => {
+  it('an emit does not reach a listener of another component in the same window', async () => {
     const iwpc = createIwpc(window);
     const received: number[] = [];
     const a = mount(() => useBus(iwpc, 'vue-same-window', events));
