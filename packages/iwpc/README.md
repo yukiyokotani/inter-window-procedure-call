@@ -158,7 +158,7 @@ export const api = defineContract({
 - `params` must accept an object or an array (JSON-RPC by-name or by-position); a schema whose input is `any`, `unknown` or a function is rejected. Procedures without input omit `params`.
 - Method names must be strings, and not `''`, `'$/…'` (reserved), `'__proto__'`, `'then'` (a method named `then` would make `peer.call` a thenable, so `await peer.call` would send a request) or a name that reads as a number. A violation is a compile error where the types can see it and a `TypeError` from `defineContract` otherwise.
 - Only `defineContract` makes a contract. `implement`, `remote` and `bus` ask for its result, so a hand-written object is a compile error; reuse procedures from another contract by name (`defineContract({ add: other.add })`). From JavaScript (or through a cast) the same checks run again at run time: `open`, `attach`, `connect` and `parent` reject with a `TypeError` for a `remote` that is not a valid contract, before any window opens or message is sent; `bus()` and `createIwpc()` throw one for an invalid bus contract or `serve`.
-- `implement` wants exactly the contract's handlers: a missing or an extra one is an error, also for a handlers object that is not a literal. A notification's handler may return anything (the value is ignored).
+- `implement` wants exactly the contract's handlers: a missing or an extra one is an error, also for a handlers object that is not a literal. A notification's handler may return anything (the value is ignored). As with an event listener, a handler (or bus listener) that throws is reported as an uncaught error and the peer goes on; a promise it returns that rejects stays an unhandled rejection (`unhandledrejection`), so catch inside an `async` handler what you expect to fail.
 - Schemas may validate asynchronously, and a schema that throws counts as a failed validation.
 - Values travel by [structured clone](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm), not JSON: `Map`, `Set`, `Date`, typed arrays and `ArrayBuffer` arrive as themselves, class instances arrive as plain objects, functions and DOM nodes cannot be sent (the call rejects with `IwpcTransportError`).
 
@@ -473,7 +473,7 @@ off();
 bus.close();
 ```
 
-A bus does not receive its own emits; receivers validate and drop (and report) what does not match their contract. To fan out to windows you opened, loop over their peers instead (`for (const child of children) child.notify.increment()`); the demo's fan-out page does that.
+A bus does not receive its own emits, nor do other buses of the same name from the same `Iwpc`: every `iwpc.bus(name, …)` of one instance shares one channel, so two components of one window that each open the bus do not hear each other, only other windows. Each has its own contract and listeners, and the channel closes when the last of them closes. Receivers validate and drop (and report) what does not match their contract; two buses of one name with different contracts each go by their own. To fan out to windows you opened, loop over their peers instead (`for (const child of children) child.notify.increment()`); the demo's fan-out page does that.
 
 `iwpc.bus()` throws `IwpcDisposedError` once the instance was disposed. The bus functions of the framework bindings give `null` then instead (a `name` that changes after the instance was disposed, for example), because they open the bus from an effect, where nothing could catch the error.
 
@@ -1075,6 +1075,7 @@ The connection handshake, reloads, and the lifecycle of every call and handler a
 - **Validate, then trust.** Handlers receive validated params only. A handler's return value is not validated before it is sent; the caller validates the result.
 - Messages that are not JSON-RPC objects on the shared channels are ignored; a malformed message from a peer never throws into your code (it reaches `onProtocolError`).
 - Errors thrown by a handler reach the caller as `IwpcRemoteError` with the error's `name` and `message`. Do not put secrets in error messages.
+- **A peer cannot make you run unbounded work at once.** Each peer runs at most `maxConcurrentHandlers` handlers at a time (`createIwpc(window, { maxConcurrentHandlers })`, default 10 000); a request beyond that is answered at once with an error (the caller gets `IwpcRemoteError` named `TooManyRequests`) and its handler does not run. Requests that keep arriving still cost a little each (parsing, the answer), as any message does.
 
 ## Migrating from 0.x
 

@@ -119,7 +119,8 @@ export function openNoopenerParent(): {
   const parentIwpc = createIwpc(window, {
     serve: implement(parentApi, { hello: () => 'hi' as const })
   });
-  const child = parentIwpc.open('https://app.test/child/', {
+  // A `noopener` child is on the parent's origin.
+  const child = parentIwpc.open(`${window.location.origin}/child/`, {
     remote: childApi,
     noopener: true,
     handshakeTimeout: 5000

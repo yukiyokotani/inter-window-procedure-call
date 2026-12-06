@@ -1,5 +1,5 @@
-import { createBus } from './bus';
-import type { Bus, BusContract } from './bus';
+import { createBusChannel } from './bus';
+import type { Bus, BusChannel, BusContract } from './bus';
 import {
   CONNECTION_PARAM,
   connectionClaim,
@@ -26,6 +26,7 @@ import {
 import type { IwpcProtocolError } from './errors';
 import { createPeer } from './peer';
 import type { HeartbeatOptions, Peer, PeerHandle } from './peer';
+import { checkDuration, checkHeartbeat } from './peer';
 import type { Transport } from './transport';
 import { createEpoch } from './wire';
 
@@ -51,6 +52,20 @@ function checkRemote(remote: unknown, entry: string): void {
   );
 }
 
+/**
+ * Everything about a connection's options that can be wrong, checked
+ * before a window, a channel or a lock is opened (#82, finding 17).
+ */
+function checkConnection(
+  connection: ConnectionOptions<ContractDefinition>,
+  entry: string
+): void {
+  checkRemote(connection.remote, entry);
+  checkDuration(connection.timeout, 'timeout');
+  checkDuration(connection.handshakeTimeout, 'handshakeTimeout');
+  checkHeartbeat(connection.heartbeat);
+}
+
 export interface IwpcOptions<
   S extends ContractDefinition = ContractDefinition
 > {
@@ -70,6 +85,12 @@ export interface IwpcOptions<
   readonly handshakeTimeout?: number | undefined;
   /** Inbound messages that were dropped, and why. */
   readonly onProtocolError?: ((error: IwpcProtocolError) => void) | undefined;
+  /**
+   * Requests each peer runs at once. A request beyond it is answered with
+   * an error (`IwpcRemoteError` named `TooManyRequests` for the caller)
+   * without running its handler. Default 10 000.
+   */
+  readonly maxConcurrentHandlers?: number | undefined;
 }
 
 export interface ConnectionOptions<R extends ContractDefinition> {
@@ -244,19 +265,28 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       implement(contract as never, handlers as never);
     });
   }
+  checkDuration(options.timeout, 'timeout');
+  checkDuration(options.handshakeTimeout, 'handshakeTimeout');
+  if (
+    options.maxConcurrentHandlers !== undefined &&
+    !(
+      Number.isInteger(options.maxConcurrentHandlers) &&
+      options.maxConcurrentHandlers >= 1
+    )
+  ) {
+    throw new RangeError(
+      `'maxConcurrentHandlers' must be a whole number of at least 1, got ${String(options.maxConcurrentHandlers)}`
+    );
+  }
   const serve = options.serve as Implementation<ContractDefinition> | undefined;
   const live = new Set<Live>();
   let disposed = false;
   /** The connection to this page's parent: the latest `parent()` call's. */
-  let parentEntry:
-    | {
-        readonly promise: Promise<Peer<ContractDefinition>>;
-        /** Its handshake failed, or its peer closed: `parent()` starts anew. */
-        readonly over: { value: boolean };
-      }
-    | undefined;
+  let parentEntry: ParentEntry | undefined;
   /** Windows with a live parent-side peer of this instance (one each). */
   const attached = new Set<Window>();
+  /** The open bus channels, by name (one each). */
+  const buses = new Map<string, { channel: BusChannel; item: Live }>();
 
   // Obligation 7. A page that goes into the back/forward cache
   // (`persisted`) is suspended, not disposed, and resumed when it comes
@@ -299,6 +329,8 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       readonly pin?: boolean;
       /** One session only (`connect()`): its end closes the peer. */
       readonly singleSession?: boolean;
+      /** Gets the peer's handle as soon as it exists. */
+      readonly onHandle?: (handle: PeerHandle<R>) => void;
       /** Runs after the peer is suspended (back/forward cache). */
       readonly afterSuspend?: () => void;
       /** Runs before the peer resumes; `false` closes it instead. */
@@ -318,23 +350,33 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       extra.onClosed?.();
       return Promise.reject(new IwpcAbortError('connect', signal.reason));
     }
-    const handle = createPeer({
-      role,
-      remote: connection.remote,
-      handshake,
-      serve,
-      timeout: connection.timeout ?? options.timeout ?? DEFAULT_TIMEOUT,
-      handshakeTimeout:
-        connection.handshakeTimeout ??
-        options.handshakeTimeout ??
-        DEFAULT_HANDSHAKE_TIMEOUT,
-      connectRetryInterval: CONNECT_RETRY_INTERVAL,
-      maxAttempts: extra.maxAttempts,
-      pin: extra.pin,
-      singleSession: extra.singleSession,
-      heartbeat: connection.heartbeat,
-      onProtocolError: options.onProtocolError
-    });
+    let handle: PeerHandle<R>;
+    try {
+      handle = createPeer({
+        role,
+        remote: connection.remote,
+        handshake,
+        serve,
+        timeout: connection.timeout ?? options.timeout ?? DEFAULT_TIMEOUT,
+        handshakeTimeout:
+          connection.handshakeTimeout ??
+          options.handshakeTimeout ??
+          DEFAULT_HANDSHAKE_TIMEOUT,
+        connectRetryInterval: CONNECT_RETRY_INTERVAL,
+        maxAttempts: extra.maxAttempts,
+        pin: extra.pin,
+        singleSession: extra.singleSession,
+        maxConcurrentHandlers: options.maxConcurrentHandlers,
+        heartbeat: connection.heartbeat,
+        onProtocolError: options.onProtocolError
+      });
+    } catch (error) {
+      // Nothing was started: give back what the caller opened for it.
+      handshake.close();
+      extra.onClosed?.();
+      return Promise.reject(error);
+    }
+    extra.onHandle?.(handle);
     const stopWatch = extra.watch?.(handle) ?? (() => {});
     // Every suspend, resume and close starts a new phase: what a resume
     // awaited (the Web Lock) acts only if nothing happened since (#82,
@@ -415,8 +457,14 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
         )
       );
     }
-    // Throws for an origin that is not exact, before anything is recorded.
-    const handshake = parentWindowHandshake(host, target, origin);
+    // Refuses an origin that is not exact, before anything is recorded;
+    // through the promise, as every other refusal (#82, finding 17).
+    let handshake: Handshake;
+    try {
+      handshake = parentWindowHandshake(host, target, origin);
+    } catch (error) {
+      return Promise.reject(error);
+    }
     attached.add(target);
     return start('parent', handshake, connection, {
       watch: (handle) => watchClosed(target, () => handle.gone('windowClosed')),
@@ -440,10 +488,26 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       }
       let href: URL;
       try {
-        checkRemote(openOptions.remote, 'open');
+        checkConnection(openOptions, 'open');
         href = new URL(url, host.location.href);
         if (openOptions.noopener !== true) {
           checkOrigin(openOptions.origin ?? href.origin);
+        } else {
+          // A `BroadcastChannel` reaches only this origin.
+          const own = host.location.origin;
+          if (href.origin !== own) {
+            throw new TypeError(
+              `open(): a noopener child must be on this origin (${own}); '${href.href}' is not`
+            );
+          }
+          if (
+            openOptions.origin !== undefined &&
+            checkOrigin(openOptions.origin) !== own
+          ) {
+            throw new TypeError(
+              `open(): a noopener child is on this origin (${own}); 'origin' cannot be '${openOptions.origin}'`
+            );
+          }
         }
       } catch (error) {
         return Promise.reject(error);
@@ -493,7 +557,7 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
 
     attach(target, attachOptions) {
       try {
-        checkRemote(attachOptions.remote, 'attach');
+        checkConnection(attachOptions, 'attach');
       } catch (error) {
         return Promise.reject(error);
       }
@@ -516,7 +580,7 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
 
     connect(transport, connectOptions) {
       try {
-        checkRemote(connectOptions.remote, 'connect');
+        checkConnection(connectOptions, 'connect');
       } catch (error) {
         return Promise.reject(error);
       }
@@ -556,13 +620,24 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
         );
       }
       try {
-        checkRemote(parentOptions.remote, 'parent');
+        checkConnection(parentOptions, 'parent');
         checkMaxAttempts(parentOptions.maxAttempts);
       } catch (error) {
         return Promise.reject(error);
       }
       if (parentEntry !== undefined && !parentEntry.over.value) {
-        return parentEntry.promise as unknown as Promise<Peer<R>>;
+        // The page's one connection serves every caller (#82, finding 5):
+        // each gets a `Peer` typed by its own contract, provided it asks
+        // for the same connection.
+        const differs = differingOption(parentEntry.options, parentOptions);
+        if (differs !== undefined) {
+          return Promise.reject(
+            new TypeError(
+              `parent(): this page already has a connection to its parent with another '${differs}'; close it first, or pass the same options`
+            )
+          );
+        }
+        return joinParent(parentEntry, parentOptions);
       }
       const over = { value: false };
       const markOver = (): void => {
@@ -575,6 +650,17 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
         return Promise.reject(error);
       }
       const connectionId = noopenerConnectionId(host);
+      // The connection's own options: each caller's `signal` ends only its
+      // own wait (`joinParent`).
+      const connection: ParentOptions<R> = {
+        ...parentOptions,
+        signal: undefined
+      };
+      let handle: PeerHandle<R> | undefined;
+      const onHandle = (made: PeerHandle<R>): void => {
+        handle = made;
+      };
+      let cancel = (): void => handle?.close();
       let promise: Promise<Peer<R>>;
       if (handshake === null) {
         promise = Promise.reject(
@@ -584,7 +670,8 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
         );
       } else if (connectionId === null) {
         const opener = host.opener as Window | null;
-        promise = start('child', handshake, parentOptions, {
+        promise = start('child', handshake, connection, {
+          onHandle,
           maxAttempts: parentOptions.maxAttempts,
           // A popup sees its opener close; a parent that crashed says no
           // goodbye, and the child would look for it for ever (#82,
@@ -647,7 +734,8 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
                   return;
                 }
                 resolve(
-                  start('child', opened, parentOptions, {
+                  start('child', opened, connection, {
+                    onHandle,
                     maxAttempts: parentOptions.maxAttempts,
                     onClosed: () => {
                       claim.release();
@@ -666,6 +754,10 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
               }
             );
           };
+          cancel = () => {
+            if (handle === undefined) waiting.close();
+            else handle.close();
+          };
           live.add(waiting);
           attempt();
         });
@@ -673,11 +765,21 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       // A rejected handshake is over too (start() also reports it through
       // onClosed; this covers the missing opener).
       promise.catch(markOver);
-      parentEntry = {
-        promise: promise as unknown as Promise<Peer<ContractDefinition>>,
-        over
+      const entry: ParentEntry = {
+        connected: promise.then(() => {
+          if (handle === undefined) throw new Error('no peer handle');
+          return handle as unknown as PeerHandle<ContractDefinition>;
+        }),
+        over,
+        options: parentOptions as unknown as ParentOptions<ContractDefinition>,
+        waiting: 0,
+        plain: false,
+        cancel: () => cancel(),
+        facades: new WeakMap()
       };
-      return promise;
+      entry.connected.catch(() => {});
+      parentEntry = entry;
+      return joinParent(entry, parentOptions);
     },
 
     bus(name, contract) {
@@ -686,21 +788,25 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       recheck("bus(): 'contract' is not a valid contract", () =>
         defineContract(contract as never)
       );
-      const bus = createBus(name, contract, options.onProtocolError);
-      const item: Live = {
-        close: () => bus.close(),
-        suspend: () => bus.suspend(),
-        resume: () => bus.resume()
-      };
-      live.add(item);
-      return Object.freeze({
-        emit: bus.emit,
-        on: bus.on,
-        close() {
+      // One channel per name: every `bus()` of this name is a facade on
+      // it with its own contract and listeners (#82, finding 20).
+      let shared = buses.get(name);
+      if (shared === undefined) {
+        const channel = createBusChannel(name, options.onProtocolError, () => {
+          // The last bus of this name closed.
+          buses.delete(name);
           live.delete(item);
-          bus.close();
-        }
-      });
+        });
+        const item: Live = {
+          close: () => channel.close(),
+          suspend: () => channel.suspend(),
+          resume: () => channel.resume()
+        };
+        live.add(item);
+        shared = { channel, item };
+        buses.set(name, shared);
+      }
+      return shared.channel.open(contract);
     },
 
     dispose
@@ -726,6 +832,103 @@ function noopenerConnectionId(host: Window): string | null {
   }
   const id = new URL(host.location.href).searchParams.get(CONNECTION_PARAM);
   return id === null || id === '' ? null : id;
+}
+
+/** The page's connection to its parent, shared by every `parent()` call. */
+interface ParentEntry {
+  /** Resolves when the connection is first `connected`. */
+  readonly connected: Promise<PeerHandle<ContractDefinition>>;
+  /** Its handshake failed, or its peer closed: `parent()` starts anew. */
+  readonly over: { value: boolean };
+  /** The first call's: what a later call must match. */
+  readonly options: ParentOptions<ContractDefinition>;
+  /** Callers with a `signal` still waiting for `connected`. */
+  waiting: number;
+  /** A caller without a `signal` asked: nothing but `close()` ends it. */
+  plain: boolean;
+  /** Ends the connection: every caller gave up before it connected. */
+  readonly cancel: () => void;
+  /** One promise per contract and call timeout, for calls without a `signal`. */
+  readonly facades: WeakMap<object, Map<number | undefined, Promise<unknown>>>;
+}
+
+/**
+ * The options that make a connection; a later `parent()` call must ask for
+ * the same one. `remote` and `timeout` are the caller's own.
+ */
+function differingOption(
+  first: ParentOptions<ContractDefinition>,
+  next: ParentOptions<ContractDefinition>
+): string | undefined {
+  if (first.origin !== next.origin) return 'origin';
+  if ((first.channel ?? DEFAULT_CHANNEL) !== (next.channel ?? DEFAULT_CHANNEL))
+    return 'channel';
+  if (first.handshakeTimeout !== next.handshakeTimeout)
+    return 'handshakeTimeout';
+  if (first.maxAttempts !== next.maxAttempts) return 'maxAttempts';
+  if (
+    first.heartbeat?.interval !== next.heartbeat?.interval ||
+    first.heartbeat?.timeout !== next.heartbeat?.timeout
+  )
+    return 'heartbeat';
+  return undefined;
+}
+
+/**
+ * One caller's view of the shared connection: a `Peer` for its own
+ * contract, and a wait that its own `signal` ends. When every caller has
+ * given up before the connection was made, the connection ends too.
+ */
+function joinParent<R extends ContractDefinition>(
+  entry: ParentEntry,
+  options: ParentOptions<R>
+): Promise<Peer<R>> {
+  const signal = options.signal;
+  if (signal?.aborted === true) {
+    return Promise.reject(new IwpcAbortError('connect', signal.reason));
+  }
+  if (signal === undefined) {
+    entry.plain = true;
+    // The same contract and timeout get the same promise (and `Peer`).
+    let byTimeout = entry.facades.get(options.remote);
+    if (byTimeout === undefined) {
+      byTimeout = new Map();
+      entry.facades.set(options.remote, byTimeout);
+    }
+    const known = byTimeout.get(options.timeout);
+    if (known !== undefined) return known as Promise<Peer<R>>;
+    const made = entry.connected.then((handle) =>
+      handle.facade(options.remote, options.timeout)
+    );
+    byTimeout.set(options.timeout, made);
+    return made;
+  }
+  entry.waiting += 1;
+  return new Promise<Peer<R>>((resolve, reject) => {
+    let done = false;
+    const finish = (): boolean => {
+      if (done) return false;
+      done = true;
+      entry.waiting -= 1;
+      signal.removeEventListener('abort', onAbort);
+      return true;
+    };
+    const onAbort = (): void => {
+      if (!finish()) return;
+      reject(new IwpcAbortError('connect', signal.reason));
+      // Nobody waits any more, and no caller without a signal asked.
+      if (entry.waiting === 0 && !entry.plain) entry.cancel();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    entry.connected.then(
+      (handle) => {
+        if (finish()) resolve(handle.facade(options.remote, options.timeout));
+      },
+      (error: unknown) => {
+        if (finish()) reject(error);
+      }
+    );
+  });
 }
 
 function checkMaxAttempts(maxAttempts: number | undefined): void {

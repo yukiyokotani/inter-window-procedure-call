@@ -361,12 +361,20 @@ interface Buffered {
   opened: boolean;
 }
 
+/**
+ * Messages kept for a session channel the peer has not opened yet. The
+ * parent sends nothing on a session before the child's `$/ready` (R20),
+ * which follows the open, so a legitimate buffer stays empty; anything
+ * past this bound is dropped (#82, finding 14).
+ */
+export const MAX_BUFFERED = 64;
+
 function buffer(transport: Transport): Buffered {
   let queued: unknown[] | null = [];
   const listeners = new Set<(data: unknown) => void>();
   transport.onMessage((data) => {
     if (queued !== null) {
-      queued.push(data);
+      if (queued.length < MAX_BUFFERED) queued.push(data);
       return;
     }
     for (const listener of [...listeners]) listener(data);

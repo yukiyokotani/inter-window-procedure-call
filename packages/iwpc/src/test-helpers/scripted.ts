@@ -37,6 +37,7 @@ export interface ScriptedOptions {
   readonly handshakeTimeout?: number | undefined;
   readonly heartbeat?: HeartbeatOptions | undefined;
   readonly maxAttempts?: number | undefined;
+  readonly maxConcurrentHandlers?: number | undefined;
 }
 
 export function scripted(options: ScriptedOptions): Scripted {
@@ -78,6 +79,7 @@ export function scripted(options: ScriptedOptions): Scripted {
     handshakeTimeout: options.handshakeTimeout ?? 5_000,
     connectRetryInterval: 100,
     maxAttempts: options.maxAttempts,
+    maxConcurrentHandlers: options.maxConcurrentHandlers,
     heartbeat: options.heartbeat,
     epoch: 'E',
     onProtocolError: (error) => errors.push(error)

@@ -705,14 +705,33 @@ iwpc.dispose(); // also on pagehide: $/bye to every peer
   was dropped: invalid or unexpected messages (the core's reasons),
   `unknownNotification`, `invalidNotificationParams`, and `unsendable` (a
   notification whose payload could not be sent).
+- **Bounded work per peer** (#82, finding 14). A peer runs at most
+  `maxConcurrentHandlers` handlers at once (default 10 000); the shell
+  settles a request beyond it at once with an error (`TooManyRequests`),
+  without running its handler: a `HandlerSettles` step like any other, so
+  the model is unchanged. `step` keeps its handler and request-memory lists
+  as arrays: the cap bounds the one, `$/cancel` memory (1 024 ids) the
+  other, so each message costs at most a bounded scan. The child keeps at
+  most 64 messages for a session channel it has not opened (the parent
+  sends nothing there before `$/ready`, so legitimate traffic never fills
+  it).
 - **Bus.** The contract may hold notifications only (`TypeError` otherwise,
   and a type error). Channel `iwpc-bus:<name>`. `emit.*` throws
   `IwpcTransportError` synchronously for a payload that cannot be cloned and
-  `IwpcDisposedError` after `close()`. A bus does not receive its own emits;
-  another bus of the same name in the same window does. Guarantees (checked on
-  every interleaving by `src/bus.model.test.ts`): every listener of another
-  open bus of the name gets a valid message at most once; nothing reaches the
-  sender; nothing is dispatched or reported after `close()`, also when a
+  `IwpcDisposedError` after `close()`. The `bus()` calls of one `Iwpc` with
+  one name share one channel (#82, finding 20): each is a bus with its own
+  contract and listeners, and the channel closes with the last of them (and
+  on `dispose()`; suspended and resumed as one). So a window does not
+  receive its own emits, whichever component made them. Each bus checks a
+  message against its own contract: a bus that has the method validates
+  with its own schema (two contracts may disagree; each bus dispatches or
+  reports by its own); a method that no bus of the name knows is reported
+  once (`unknownNotification`). A bus made with `createBus` (or by another
+  `Iwpc` in the same window) has a channel of its own and is another
+  window to the others. Guarantees (checked on every interleaving by
+  `src/bus.model.test.ts`, which has two buses on one window's channel):
+  every listener of an open bus of the name in another window gets a valid
+  message at most once; nothing reaches the sender's window; nothing is dispatched or reported after `close()`, also when a
   validation was in flight; only payloads that pass the schema reach listeners
   (as the schema's output), the rest go to `onProtocolError` as
   `invalidNotificationParams`. There is no ordering across senders, and a bus

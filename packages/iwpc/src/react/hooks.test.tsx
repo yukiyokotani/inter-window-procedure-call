@@ -173,7 +173,7 @@ describe('useParent and useBus', () => {
     const parentIwpc = createIwpc(window, {
       serve: implement(parentApi, { hello: () => 'hi' as const })
     });
-    const childPeer = parentIwpc.open('https://app.test/child/', {
+    const childPeer = parentIwpc.open(`${window.location.origin}/child/`, {
       remote: childApi,
       noopener: true
     });

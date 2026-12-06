@@ -12,6 +12,7 @@ import {
   connectionLockName,
   handshakeChannelName,
   parentBroadcastHandshake,
+  MAX_BUFFERED,
   sessionChannelName,
   watchConnectionLock
 } from './broadcast';
@@ -334,5 +335,40 @@ describe('watchConnectionLock: a noopener parent notices its child page is gone 
     });
     await vi.advanceTimersByTimeAsync(10_000);
     expect(gone).toBe(0);
+  });
+});
+
+describe('the child keeps at most MAX_BUFFERED messages for a session it has not opened (#82, finding 14)', () => {
+  it('drops the rest', async () => {
+    const id = crypto.randomUUID();
+    const handshake = childBroadcastHandshake('test', id);
+    let offer:
+      | { open(): { onMessage(l: (d: unknown) => void): () => void } }
+      | undefined;
+    handshake.start((_data, o) => {
+      if (o !== undefined) offer = o;
+    });
+    handshake.post({
+      jsonrpc: '2.0',
+      id: 'E:c1',
+      method: '$/connect',
+      params: { protocol: 1, epoch: 'E' }
+    });
+    const flood = new BroadcastChannel(sessionChannelName('test', id, 'E:c1'));
+    channels.push(flood);
+    for (let i = 0; i < MAX_BUFFERED + 50; i++) flood.postMessage(i);
+    const other = new BroadcastChannel(handshakeChannelName('test', id));
+    channels.push(other);
+    await new Promise((r) => setTimeout(r, 50));
+    other.postMessage({
+      jsonrpc: '2.0',
+      id: 'E:c1',
+      result: { protocol: 1, epoch: 'P' }
+    });
+    await until(() => offer !== undefined);
+    const got: unknown[] = [];
+    offer!.open().onMessage((d) => got.push(d));
+    expect(got).toHaveLength(MAX_BUFFERED);
+    handshake.close();
   });
 });

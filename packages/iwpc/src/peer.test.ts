@@ -521,6 +521,61 @@ describe('obligation 6: unsendable payloads', () => {
     });
   });
 
+  it('requests past maxConcurrentHandlers are answered with an error, their handlers not run (#82, finding 14)', async () => {
+    let runs = 0;
+    let finish: (() => void) | undefined;
+    const s = await connectedParent({
+      maxConcurrentHandlers: 2,
+      serve: serving({
+        work: ({ n }: { n: number }) => {
+          runs += 1;
+          return new Promise<number>((resolve) => {
+            finish = () => resolve(n);
+          });
+        }
+      })
+    });
+    for (const id of ['a', 'b', 'c'])
+      s.remote.send(request(id, 'work', { n: 1 }));
+    await flush();
+    expect(runs).toBe(2);
+    expect(responses(s.last, 'c')[0]).toMatchObject({
+      error: { code: -32000, data: { name: 'TooManyRequests' } }
+    });
+    finish?.();
+    await flush();
+    // A slot is free again.
+    s.remote.send(request('d', 'work', { n: 1 }));
+    await flush();
+    expect(runs).toBe(3);
+  });
+
+  it('a notification handler whose promise rejects: left to the page, not rethrown (#82, finding 16)', async () => {
+    const rejected = Promise.reject(new Error('later'));
+    rejected.catch(() => {}); // this test's own: the page would see it
+    const thrown: unknown[] = [];
+    const queue = globalThis.queueMicrotask;
+    vi.stubGlobal('queueMicrotask', (task: () => void) =>
+      queue(() => {
+        try {
+          task();
+        } catch (error) {
+          thrown.push(error);
+        }
+      })
+    );
+    try {
+      const s = await connectedParent({
+        serve: serving({ tell: () => rejected })
+      });
+      s.remote.send({ jsonrpc: '2.0', method: 'tell', params: { line: 'x' } });
+      await flush();
+      expect(thrown).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('a notification that cannot be sent is reported, not thrown', async () => {
     const s = await connectedParent();
     s.peer.notify.tell({ line: (() => 'x') as unknown as string });
