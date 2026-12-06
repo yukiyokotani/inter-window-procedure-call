@@ -167,15 +167,15 @@ const DEEP_CONFIGS: readonly {
   tlc: { states: number; depth: number };
   /**
    * The explorer keeps every world in memory (about 4 KB each): configs much
-   * past two million states are TLC-only. DeepParentReload (2.1 M) fits a
-   * 12 GB heap; DeepBfcache ran out of it at 2.9 M.
+   * past two and a half million states are TLC-only. DeepHeartbeatChild
+   * (2.4 M) fits a 12 GB heap; DeepBfcache ran out of it at 2.9 M.
    */
   explorer: boolean;
 }[] = [
   {
     name: 'deep/IwpcDeepEpochs.cfg',
     bounds: { ...BASE, maxEpoch: 3, maxSends: 1 },
-    tlc: { states: 80_017, depth: 28 },
+    tlc: { states: 165_828, depth: 29 },
     explorer: true
   },
   {
@@ -189,13 +189,13 @@ const DEEP_CONFIGS: readonly {
       childCalls: 1,
       maxFaults: 1
     },
-    tlc: { states: 3_817_725, depth: 25 },
+    tlc: { states: 4_902_441, depth: 27 },
     explorer: false
   },
   {
     name: 'deep/IwpcDeepParentReload.cfg',
     bounds: { ...BASE, maxEpoch: 1, maxParentEpoch: 2, childCalls: 1 },
-    tlc: { states: 2_099_067, depth: 33 },
+    tlc: { states: 1_404_491, depth: 33 },
     explorer: true
   },
   {
@@ -207,7 +207,7 @@ const DEEP_CONFIGS: readonly {
       parentCalls: 0,
       maxFaults: 1
     },
-    tlc: { states: 1_140, depth: 17 },
+    tlc: { states: 2_523, depth: 18 },
     explorer: true
   },
   {
@@ -219,7 +219,7 @@ const DEEP_CONFIGS: readonly {
       childCalls: 1,
       heartbeat: true
     },
-    tlc: { states: 1_442_258, depth: 33 },
+    tlc: { states: 2_391_621, depth: 37 },
     explorer: true
   },
   {
@@ -256,7 +256,7 @@ const DEEP_CONFIGS: readonly {
       childCalls: 1,
       maxFreezes: 2
     },
-    tlc: { states: 6_935_069, depth: 30 },
+    tlc: { states: 11_202_094, depth: 32 },
     explorer: false
   }
 ];
