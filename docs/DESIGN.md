@@ -186,6 +186,21 @@ opened / attached and `event.origin` is the allowed origin. The parent replies
 with the `$/connect` result and transfers one end of a new `MessageChannel`.
 All later traffic uses the port.
 
+The result goes to whatever page the child window shows when it arrives,
+which may be a page the window navigated to after posting `$/connect` (and
+for a sandboxed frame it is posted with `'*'`). So each child page makes a
+random secret and posts every `$/connect` wrapped as
+`{ "iwpc:connect": <request>, "secret": <secret> }`, to the parent's origin
+only. The first message the child sends on the port is
+`{ "iwpc:proof": <secret> }`. Until that proof arrives, the parent's end of
+the session delivers nothing and sends nothing (it queues); anything else
+first, or no proof within 10 s, closes that session transport, which the
+core sees as the model's `TransportClosed`. A pinned parent (R14) also pins
+the first page's secret: a `$/connect` with another secret is dropped
+before the core sees it, so a page that learned the first page's epoch from
+a result cannot pass for it (#82, finding 7). An unwrapped `$/connect` is
+not from an iwpc child and is ignored.
+
 **Broadcast handshake (`noopener`).** The parent generates a connection id and
 adds it to the child URL as the `__iwpc` query parameter. Both sides open the
 handshake channel `<channelName>:<connectionId>`, which carries only
@@ -252,7 +267,9 @@ authoritative; its README gives the counterexample behind each rule.
   suspended `$/bye` starts a new attempt instead of closing.
 - **R14** A pinned parent (sandboxed iframes) serves only the first child page
   it accepted: `$/connect` from another page is ignored, and that page's final
-  `$/bye` closes the parent.
+  `$/bye` closes the parent. The core tells pages apart by epoch; the window
+  handshake adds the page's secret (see "Window handshake"), which, unlike
+  the epoch, never travels with `targetOrigin` `'*'`.
 - **R15** A parent page that goes away (a reload included) ends its children's
   sessions for good: its final `$/bye` closes them (`bye`). The new page is a
   new peer and does not adopt children.
@@ -637,7 +654,12 @@ Errors all extend `IwpcError`: `IwpcTimeoutError`, `IwpcAbortError`,
 `IwpcRemoteError`, `IwpcProtocolError`, `IwpcTransportError`. Errors from the
 other window are rebuilt from the JSON-RPC error object (table above):
 `IwpcRemoteError` carries `code`, `data` and `remoteName` (`data.name`), the
-validation errors carry plain `issues`; never a remote stack.
+validation errors carry plain `issues`; never a remote stack. Nothing the
+other window sent reaches the application unvalidated through an error:
+`IwpcRemoteError.data` keeps only `{ name }`, and `IwpcProtocolError.detail`
+keeps only plain facts about the message (`id`, `method`, `code`, `message`,
+`reason`, and issues reduced to `{ message, path }`), never its params or
+result.
 
 Aborting a call, or its timeout, sends `$/cancel`, so the remote handler's
 `ctx.signal` fires — unlike 0.x, where abort only abandoned the local promise

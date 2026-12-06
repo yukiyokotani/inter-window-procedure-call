@@ -52,6 +52,7 @@ export type {
   ValidationIssue,
   ValidationResult
 } from './contract';
+export type { ProtocolErrorDetail, RemoteErrorData } from './errors';
 export {
   IwpcAbortError,
   IwpcConnectionLostError,

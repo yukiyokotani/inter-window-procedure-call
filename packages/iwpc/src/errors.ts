@@ -101,15 +101,77 @@ export class IwpcInvalidResultError extends IwpcError {
  */
 export class IwpcRemoteError extends IwpcError {
   override name = 'IwpcRemoteError';
+  /**
+   * What the other window sent as `error.data`, reduced to the one field
+   * iwpc itself sends (`name`, the thrown error's name); anything else is
+   * dropped, so no unvalidated value reaches the caller (#82, finding 18).
+   */
+  readonly data: RemoteErrorData | undefined;
   constructor(
     readonly method: string,
     readonly code: number,
     message: string,
-    readonly data?: unknown,
+    data?: unknown,
     readonly remoteName?: string
   ) {
     super(message);
+    const name = read(data, 'name');
+    this.data =
+      data === undefined
+        ? undefined
+        : Object.freeze(typeof name === 'string' ? { name } : {});
   }
+}
+
+export interface RemoteErrorData {
+  readonly name?: string;
+}
+
+/**
+ * What an `IwpcProtocolError` says about the message it is about: plain
+ * strings and numbers read from it, never the message itself (its params or
+ * result were not validated). Validation issues are reduced to
+ * `{ message, path }`.
+ */
+export interface ProtocolErrorDetail {
+  readonly id?: string | number | null;
+  readonly method?: string;
+  readonly code?: number;
+  readonly message?: string;
+  readonly reason?: string;
+  readonly issues?: readonly ValidationIssue[];
+}
+
+const MAX_DETAIL_STRING = 200;
+
+function detailOf(value: unknown): ProtocolErrorDetail | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const out: {
+    id?: string | number | null;
+    method?: string;
+    code?: number;
+    message?: string;
+    reason?: string;
+    issues?: readonly ValidationIssue[];
+  } = {};
+  const text = (x: unknown): string | undefined =>
+    typeof x === 'string' ? x.slice(0, MAX_DETAIL_STRING) : undefined;
+  const id = read(value, 'id');
+  if (typeof id === 'number' || id === null) out.id = id;
+  else if (typeof id === 'string') out.id = id.slice(0, MAX_DETAIL_STRING);
+  const method = text(read(value, 'method'));
+  if (method !== undefined) out.method = method;
+  const reason = text(read(value, 'reason'));
+  if (reason !== undefined) out.reason = reason;
+  // A JSON-RPC error object, or a response carrying one.
+  const error = read(value, 'error');
+  const source = typeof error === 'object' && error !== null ? error : value;
+  const code = read(source, 'code');
+  if (typeof code === 'number') out.code = code;
+  const message = text(read(source, 'message'));
+  if (message !== undefined) out.message = message;
+  if (Array.isArray(read(value, 'issues'))) out.issues = issuesFrom(value);
+  return Object.freeze(out);
 }
 
 /**
@@ -120,13 +182,16 @@ export class IwpcRemoteError extends IwpcError {
  */
 export class IwpcProtocolError extends IwpcError {
   override name = 'IwpcProtocolError';
+  /** Plain facts about the message (#82, finding 18): see {@link ProtocolErrorDetail}. */
+  readonly detail: ProtocolErrorDetail | undefined;
   constructor(
     readonly reason: string,
     message: string,
-    readonly detail?: unknown,
+    detail?: unknown,
     options?: { cause?: unknown }
   ) {
     super(message, options);
+    this.detail = detailOf(detail);
   }
 }
 

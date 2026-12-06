@@ -178,7 +178,13 @@ function fakeWindow(origin = 'https://child.example') {
 
 const connectIds = (posted: unknown[]): string[] => [
   ...new Set(
-    posted.map((m) => String((m as { id?: unknown }).id).split(':')[0] ?? '')
+    posted.map(
+      (m) =>
+        String(
+          ((m as Record<string, unknown>)['iwpc:connect'] as { id?: unknown })
+            .id
+        ).split(':')[0] ?? ''
+    )
   )
 ];
 
