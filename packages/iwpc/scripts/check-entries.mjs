@@ -23,11 +23,11 @@ import { gzipSync } from 'node:zlib';
 const ENTRIES = {
   index: { allowed: [], limit: 30_000 },
   testing: { allowed: [], limit: 1_500 },
-  react: { allowed: ['react'], limit: 4_000 },
-  vue: { allowed: ['vue'], limit: 4_000 },
-  solid: { allowed: ['solid-js'], limit: 4_000 },
-  svelte: { allowed: ['svelte'], limit: 4_000 },
-  angular: { allowed: ['@angular/core'], limit: 4_000 }
+  react: { allowed: ['react'], limit: 5_000 },
+  vue: { allowed: ['vue'], limit: 5_000 },
+  solid: { allowed: ['solid-js'], limit: 5_000 },
+  svelte: { allowed: ['svelte'], limit: 5_000 },
+  angular: { allowed: ['@angular/core'], limit: 5_000 }
 };
 
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '../dist');

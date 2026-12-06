@@ -4,6 +4,7 @@ import {
   CONNECTING,
   constantSource,
   createHostIwpc,
+  openBus,
   parentSource,
   peerStateSource
 } from '.';
@@ -12,6 +13,7 @@ import { createIwpc } from '../iwpc';
 import type { Iwpc } from '../iwpc';
 import type { Peer } from '../peer';
 import {
+  events,
   fakePeer,
   isDisposed,
   openNoopenerParent,
@@ -33,6 +35,27 @@ describe('constantSource', () => {
     expect(source.get()).toBe(1);
     off();
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('openBus', () => {
+  it('opens the bus, and gives null once the instance was disposed', () => {
+    const iwpc = createIwpc(window);
+    const bus = openBus(iwpc, 'binding-open-bus', events);
+    expect(bus).not.toBeNull();
+    bus?.close();
+    iwpc.dispose();
+    expect(openBus(iwpc, 'binding-open-bus', events)).toBeNull();
+  });
+
+  it('passes every other error on', () => {
+    const failure = new TypeError('not a contract');
+    const iwpc = {
+      bus: () => {
+        throw failure;
+      }
+    } as unknown as Iwpc;
+    expect(() => openBus(iwpc, 'x', events)).toThrow(failure);
   });
 });
 
@@ -208,15 +231,153 @@ describe('parentSource', () => {
     });
     expect(source.get()).toBe(source.get());
 
-    // A new subscriber starts from that, and then follows the new attempt.
+    // A new subscriber starts a new attempt, so it starts from CONNECTING
+    // (#82: not from the closed peer), and then follows the attempt.
     const seen: string[] = [];
     const again = source.subscribe(() => seen.push(source.get().state));
-    expect(source.get().state).toBe('closed');
+    expect(source.get()).toBe(CONNECTING);
     const next = fakePeer('connected');
     pending.calls[1]?.resolve(next.peer);
     await tick();
     expect(source.get()).toMatchObject({ peer: next.peer, state: 'connected' });
     expect(seen).toEqual(['connected']);
     again();
+  });
+
+  // #82 finding 20: the parent page went away (R15 closes the peer for good).
+  describe('when the peer closes', () => {
+    const connected = async () => {
+      const pending = pendingParent();
+      const source = parentSource(pending.iwpc, { remote: parentApi });
+      const seen: (typeof CONNECTING)[] = [];
+      const off = source.subscribe(() => seen.push(source.get() as never));
+      const first = fakePeer('connected');
+      pending.calls[0]?.resolve(first.peer);
+      await tick();
+      expect(source.get().peer).toBe(first.peer);
+      seen.length = 0;
+      return { pending, source, seen, off, first };
+    };
+
+    it.each(['bye', 'attemptsExhausted', 'transportClosed'] as const)(
+      'for the reason %s: connects anew and announces the new peer',
+      async (reason) => {
+        const { pending, source, seen, off, first } = await connected();
+        first.set('closed', reason);
+        expect(source.get()).toBe(CONNECTING);
+        expect(pending.calls).toHaveLength(2);
+        // The closed peer is let go of.
+        expect(first.listeners.size).toBe(0);
+
+        const second = fakePeer('connected');
+        pending.calls[1]?.resolve(second.peer);
+        await tick();
+        expect(source.get()).toEqual({
+          peer: second.peer,
+          state: 'connected',
+          error: null
+        });
+        expect(seen.map((snapshot) => snapshot.state)).toEqual([
+          'connecting',
+          'connected'
+        ]);
+
+        // And again when that one closes.
+        second.set('closed', 'bye');
+        expect(pending.calls).toHaveLength(3);
+        off();
+      }
+    );
+
+    it('by dispose (or with no reason): stays closed, no new attempt', async () => {
+      for (const reason of ['disposed', undefined] as const) {
+        const { pending, source, off, first } = await connected();
+        first.set('closed', reason);
+        expect(source.get()).toEqual({
+          peer: first.peer,
+          state: 'closed',
+          error: null
+        });
+        expect(pending.calls).toHaveLength(1);
+        off();
+      }
+    });
+
+    it('a new attempt that fails ends it: closed with the error', async () => {
+      const { pending, source, off, first } = await connected();
+      first.set('closed', 'bye');
+      const failure = new IwpcHandshakeError('no parent');
+      pending.calls[1]?.reject(failure);
+      await tick();
+      expect(source.get()).toEqual({
+        peer: null,
+        state: 'closed',
+        error: failure
+      });
+      expect(pending.calls).toHaveLength(2);
+      off();
+    });
+
+    it('with no subscriber left: no new attempt', async () => {
+      const { pending, source, off, first } = await connected();
+      off();
+      first.set('closed', 'bye');
+      expect(pending.calls).toHaveLength(1);
+      expect(source.get().state).toBe('closed');
+    });
+
+    it('options given as a function are read at every attempt', async () => {
+      const calls: (string | undefined)[] = [];
+      const peers: ReturnType<typeof fakePeer>[] = [];
+      const iwpc = {
+        parent: (options: { channel?: string }) => {
+          calls.push(options.channel);
+          const peer = fakePeer('connected');
+          peers.push(peer);
+          return Promise.resolve(peer.peer);
+        }
+      } as unknown as Iwpc;
+      let channel = 'a';
+      const source = parentSource(iwpc, () => ({ remote: parentApi, channel }));
+      const off = source.subscribe(() => {});
+      await tick();
+      channel = 'b';
+      peers[0]?.set('closed', 'bye');
+      await tick();
+      expect(calls).toEqual(['a', 'b']);
+      expect(source.get().peer).toBe(peers[1]?.peer);
+      off();
+    });
+
+    it('a real parent that goes away: the child connects anew, and fails when nothing answers', async () => {
+      const { parentIwpc, host, child } = openNoopenerParent();
+      const iwpc = createIwpc(host);
+      const source = parentSource(iwpc, {
+        remote: parentApi,
+        handshakeTimeout: 200
+      });
+      const states: string[] = [];
+      const off = source.subscribe(() => states.push(source.get().state));
+      await vi.waitFor(() => expect(source.get().state).toBe('connected'), {
+        timeout: 3000
+      });
+      const first = source.get().peer;
+      await child;
+      states.length = 0;
+
+      // The parent page reloads: its `pagehide` disposes its instance.
+      parentIwpc.dispose();
+      await vi.waitFor(() => expect(first?.state).toBe('closed'));
+      await vi.waitFor(() => expect(states[0]).toBe('connecting'));
+      expect(source.get().peer).toBeNull();
+      // No page re-attaches this window, so the new attempt times out.
+      await vi.waitFor(
+        () => expect(source.get().error).toBeInstanceOf(IwpcHandshakeError),
+        { timeout: 3000 }
+      );
+      expect(states).toEqual(['connecting', 'closed']);
+      off();
+      iwpc.dispose();
+    });
   });
 });

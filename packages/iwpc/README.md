@@ -440,6 +440,8 @@ stateDiagram-v2
 
 **When the parent page goes away.** A parent that reloads or navigates away says goodbye, and its children's peers close (reason `bye`): the new page is a different program, with its own procedures and state, so nothing adopts the old connection. To connect to the new page, the child calls `parent()` again once its peer has closed (it returns a new peer), and the new page attaches the window again (an iframe it renders, or a popup it finds again with `open('', 'name')`). `parent()` also connects anew after a failed handshake; while its connection is live it returns the same promise.
 
+The framework bindings below make that second `parent()` call themselves: when the parent's peer closes for any reason other than this page closing or disposing it, `useParent` and its equivalents give `peer: null` and `state: 'connecting'`, then the new peer once the new page has attached the window. If nothing answers within `handshakeTimeout` (10 s by default) they give `state: 'closed'` with the `error`, and do not try again by themselves. So after the parent window was closed, a child shows `'connecting'` for that long before it shows `'closed'`.
+
 **One peer per window.** `open()` and `attach()` refuse a window that already has a live peer of the same `createIwpc` instance (`IwpcHandshakeError`): two peers would both answer the child.
 
 ## The bus
@@ -473,17 +475,19 @@ bus.close();
 
 A bus does not receive its own emits; receivers validate and drop (and report) what does not match their contract. To fan out to windows you opened, loop over their peers instead (`for (const child of children) child.notify.increment()`); the demo's fan-out page does that.
 
+`iwpc.bus()` throws `IwpcDisposedError` once the instance was disposed. The bus functions of the framework bindings give `null` then instead (a `name` that changes after the instance was disposed, for example), because they open the bus from an effect, where nothing could catch the error.
+
 ## React
 
 `@silurus/iwpc/react` has the hooks the demo needs, designed for React 19 and 18: StrictMode double mounting is safe (the instance for the discarded mount is disposed before the next is created), nothing updates state after unmount, and every hook renders on the server. The built entry starts with `'use client'`: under React Server Components the hooks are client code, and a component that calls them is a client component.
 
-| Hook                                    | Returns                                                                                                                                                        |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `useIwpc(options?)`                     | The window's `Iwpc`, created after mount and disposed on unmount; `null` on the server and during the first render. Options are read once.                     |
-| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`: connects to the opener / parent frame / noopener channel. `state` follows the peer (`'connecting'` before, `'closed'` if it failed). |
-| `usePeerState(peer)`                    | The peer's state (`undefined` while there is no peer), re-rendering on every change.                                                                           |
-| `useBus(iwpc, name, contract)`          | A `Bus` while mounted, else `null`.                                                                                                                            |
-| `useBusListener(bus, method, listener)` | Subscribes to one bus notification; the latest `listener` is always called.                                                                                    |
+| Hook                                    | Returns                                                                                                                                                                                                      |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `useIwpc(options?)`                     | The window's `Iwpc`, created after mount and disposed on unmount; `null` on the server and during the first render. Options are read once.                                                                   |
+| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`: connects to the opener / parent frame / noopener channel. `state` follows the peer (`'connecting'` before, `'closed'` if it failed). Connects anew when the parent page goes away. |
+| `usePeerState(peer)`                    | The peer's state (`undefined` while there is no peer), re-rendering on every change.                                                                                                                         |
+| `useBus(iwpc, name, contract)`          | A `Bus` while mounted, else `null`.                                                                                                                                                                          |
+| `useBusListener(bus, method, listener)` | Subscribes to one bus notification; the latest `listener` is always called.                                                                                                                                  |
 
 <!-- example: react.tsx -->
 
@@ -585,13 +589,13 @@ Hooks are robust to arguments that are new objects on every render, so you do no
 
 `@silurus/iwpc/vue` has the same five as composables, for Vue 3.3 and later (tested on 3.5). Inputs may be a value, a ref or a getter; outputs are read-only refs. Call them synchronously in `setup` (or inside `effectScope().run`): each ends with the scope it was called in.
 
-| Composable                              | Returns                                                                                                                                                            |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `useIwpc(options?)`                     | A shallow ref of the window's `Iwpc`: `null` in `setup` and on the server, the instance once the component is mounted, disposed on unmount. Options are read once. |
-| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each a computed ref. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed.                               |
-| `usePeerState(peer)`                    | A ref of the peer's state (`undefined` while there is no peer).                                                                                                    |
-| `useBus(iwpc, name, contract)`          | A shallow ref of the `Bus` while there is an instance, else `null`. `name` may be a ref.                                                                           |
-| `useBusListener(bus, method, listener)` | Subscribes to one bus notification while the scope lives.                                                                                                          |
+| Composable                              | Returns                                                                                                                                                                            |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useIwpc(options?)`                     | A shallow ref of the window's `Iwpc`: `null` in `setup` and on the server, the instance once the component is mounted, disposed on unmount. Options are read once.                 |
+| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each a computed ref. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. |
+| `usePeerState(peer)`                    | A ref of the peer's state (`undefined` while there is no peer).                                                                                                                    |
+| `useBus(iwpc, name, contract)`          | A shallow ref of the `Bus` while there is an instance, else `null`. `name` may be a ref.                                                                                           |
+| `useBusListener(bus, method, listener)` | Subscribes to one bus notification while the scope lives.                                                                                                                          |
 
 <!-- example: vue.ts -->
 
@@ -684,13 +688,13 @@ What to know:
 
 `@silurus/iwpc/solid` has the same five as primitives, for Solid 1.9 and Solid 2 (tested against both). Inputs may be a value or an accessor; outputs are accessors. Call them in a component body or under `createRoot`: each ends with the owner it was created under.
 
-| Primitive                                  | Returns                                                                                                                                |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `createWindowIwpc(options?)`               | An accessor of the window's `Iwpc`: `null` in the component body and on the server, the instance after mount, disposed with the owner. |
-| `createParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each an accessor. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed.      |
-| `createPeerState(peer)`                    | An accessor of the peer's state (`undefined` while there is no peer).                                                                  |
-| `createBus(iwpc, name, contract)`          | An accessor of the `Bus` while there is an instance, else `null`. `name` may be an accessor.                                           |
-| `createBusListener(bus, method, listener)` | Subscribes to one bus notification while the owner lives.                                                                              |
+| Primitive                                  | Returns                                                                                                                                                                         |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createWindowIwpc(options?)`               | An accessor of the window's `Iwpc`: `null` in the component body and on the server, the instance after mount, disposed with the owner.                                          |
+| `createParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each an accessor. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. |
+| `createPeerState(peer)`                    | An accessor of the peer's state (`undefined` while there is no peer).                                                                                                           |
+| `createBus(iwpc, name, contract)`          | An accessor of the `Bus` while there is an instance, else `null`. `name` may be an accessor.                                                                                    |
+| `createBusListener(bus, method, listener)` | Subscribes to one bus notification while the owner lives.                                                                                                                       |
 
 <!-- example: solid.ts -->
 
@@ -784,13 +788,13 @@ What to know:
 
 A store holds its resource while it has a subscriber: the first subscriber makes it, the last one leaving releases it. `$store` in a component subscribes for the life of the component, so stores can be created in a module and shared by the whole app.
 
-| Function                           | Returns                                                                                                                                                        |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `iwpcStore(options?)`              | A store of the window's `Iwpc`: created a microtask after the first subscriber arrives, disposed when the last one leaves; `null` otherwise and on the server. |
-| `parentStore(iwpc, { remote, … })` | A store of `{ peer, state, error }`. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Subscribing keeps `iwpc` alive.     |
-| `peerStateStore(peer)`             | A store of the peer's state (`undefined` while there is no peer). `peer` may be a store.                                                                       |
-| `busStore(iwpc, name, contract)`   | A store of the `Bus` while subscribed and there is an instance, else `null`. `name` may be a store. Subscribing keeps `iwpc` alive.                            |
-| `onBus(bus, method, listener)`     | Subscribes to one bus notification; returns the function that stops it. For `onMount(() => onBus(…))`.                                                         |
+| Function                           | Returns                                                                                                                                                                                                  |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `iwpcStore(options?)`              | A store of the window's `Iwpc`: created a microtask after the first subscriber arrives, disposed when the last one leaves; `null` otherwise and on the server.                                           |
+| `parentStore(iwpc, { remote, … })` | A store of `{ peer, state, error }`. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. Subscribing keeps `iwpc` alive. |
+| `peerStateStore(peer)`             | A store of the peer's state (`undefined` while there is no peer). `peer` may be a store.                                                                                                                 |
+| `busStore(iwpc, name, contract)`   | A store of the `Bus` while subscribed and there is an instance, else `null`. `name` may be a store. Subscribing keeps `iwpc` alive.                                                                      |
+| `onBus(bus, method, listener)`     | Subscribes to one bus notification; returns the function that stops it. For `onMount(() => onBus(…))`.                                                                                                   |
 
 <!-- example: svelte.ts -->
 
@@ -880,7 +884,7 @@ What to know:
 
 - Stores, not runes. A library that uses runes has to be compiled by the Svelte compiler in the application that installs it, which this package cannot arrange; stores are plain JavaScript. In runes mode use `$store`, or `fromStore(store)` from `svelte/store` for an object with `.current`.
 - Because the instance is created a microtask after the first subscriber, the first client render sees `null`, like the server render. A subscriber that leaves at once creates nothing: `get(iwpc)` on a store nobody else subscribes to returns `null`. Call `get` from code that runs while a component is subscribed (as `open` above does).
-- A store's value is true whenever it is read: a `parentStore` that had no subscriber while its peer closed gives a new subscriber that peer with state `'closed'`, then the new connection once `iwpc.parent()` made one.
+- A store's value is true whenever it is read: a `parentStore` read with no subscriber shows the state its peer has now. Subscribing to one whose peer closed in the meantime starts a new connection, so the subscriber sees `'connecting'` and then the new peer (`get(store)` subscribes for a moment, so it does the same).
 - When the last subscriber leaves, the instance is disposed and its connections end. A later subscriber gets a new instance. If the instance must outlive individual components, subscribe to the store in the root component (`$iwpc` in the root layout).
 - Options are plain objects read once per instance. They are not reactive.
 - `parentStore` and `busStore` do not close the connection to the parent when they lose their subscribers: it belongs to the `Iwpc`. `busStore` closes its bus.
@@ -890,13 +894,13 @@ What to know:
 
 `@silurus/iwpc/angular` has the same five as functions for an injection context, for Angular 20 and later (tested on 22, zoneless). Inputs may be a value or a signal; outputs are signals. Call them where `inject()` works: a field initializer or constructor of a component, directive or service, or `runInInjectionContext`. Each ends with the `DestroyRef` of that context.
 
-| Function                                   | Returns                                                                                                                          |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `injectIwpc(options?)`                     | A signal of the window's `Iwpc`: `null` at injection and on the server, the instance after the next render, disposed on destroy. |
-| `injectParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each a signal. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed.   |
-| `injectPeerState(peer)`                    | A signal of the peer's state (`undefined` while there is no peer).                                                               |
-| `injectBus(iwpc, name, contract)`          | A signal of the `Bus` while there is an instance, else `null`. `name` may be a signal.                                           |
-| `injectBusListener(bus, method, listener)` | Subscribes to one bus notification while the context lives.                                                                      |
+| Function                                   | Returns                                                                                                                                                                      |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `injectIwpc(options?)`                     | A signal of the window's `Iwpc`: `null` at injection and on the server, the instance after the next render, disposed on destroy.                                             |
+| `injectParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each a signal. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. |
+| `injectPeerState(peer)`                    | A signal of the peer's state (`undefined` while there is no peer).                                                                                                           |
+| `injectBus(iwpc, name, contract)`          | A signal of the `Bus` while there is an instance, else `null`. `name` may be a signal.                                                                                       |
+| `injectBusListener(bus, method, listener)` | Subscribes to one bus notification while the context lives.                                                                                                                  |
 
 <!-- example: angular.ts -->
 
@@ -1004,7 +1008,7 @@ export class ParentComponent {
 What to know:
 
 - The entry has no decorators and no templates, so it is ordinary ESM and is not built with the Angular compiler or published in Angular Package Format. It imports `@angular/core` only.
-- The instance is created in `afterNextRender`, which does not run on the server. That holds with an explicit `host` too: no binding creates an instance on a server. Called in a root-provided service, `injectIwpc` gives one instance for the application that is disposed when the application is destroyed.
+- The instance is created in `afterNextRender`, which does not run on the server. That holds with an explicit `host` too: no binding creates an instance on a server. All five functions do nothing unless `PLATFORM_ID` is `'browser'`, so on a custom platform with another id they stay `null` / `'connecting'`. Called in a root-provided service, `injectIwpc` gives one instance for the application that is disposed when the application is destroyed.
 - `injectBus` opens its bus in an effect, so its signal follows `iwpc` and `name` after the next change detection. `injectPeerState` and `injectParent` are computed and have no such delay.
 - Options are plain objects read once (`injectIwpc` when the instance is created, `injectParent` when it connects). They are not reactive.
 - `injectParent` never closes the connection when its context is destroyed: the connection belongs to the `Iwpc`.

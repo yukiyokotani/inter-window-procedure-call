@@ -267,6 +267,38 @@ describe('createParent while parent() is pending', () => {
     expect(result.peer()).toBeNull();
   });
 
+  // #82: the parent page reloaded or went away.
+  it('connects anew when the peer closes for a reason other than dispose', async () => {
+    const pending = pendingParent();
+    const { result, unmount } = mount(() =>
+      createParent(pending.iwpc, { remote: parentApi })
+    );
+    flush();
+    const first = fakePeer('connected');
+    pending.calls[0]?.resolve(first.peer);
+    await tick();
+    flush();
+    expect(result.peer()).toBe(first.peer);
+    first.set('closed', 'bye');
+    flush();
+    expect(result.peer()).toBeNull();
+    expect(result.state()).toBe('connecting');
+    expect(pending.calls).toHaveLength(2);
+    const second = fakePeer('connected');
+    pending.calls[1]?.resolve(second.peer);
+    await tick();
+    flush();
+    expect(result.peer()).toBe(second.peer);
+    expect(result.state()).toBe('connected');
+    // Its own dispose does not connect anew.
+    second.set('closed', 'disposed');
+    flush();
+    expect(result.peer()).toBe(second.peer);
+    expect(result.state()).toBe('closed');
+    expect(pending.calls).toHaveLength(2);
+    unmount();
+  });
+
   it('swapping the instance ignores the answer of the previous one', async () => {
     const a = pendingParent();
     const b = pendingParent();
@@ -348,6 +380,52 @@ describe('createBus and createBusListener', () => {
     expect(seen.slice(-2)).toEqual(['a', 'b']);
     unmount();
     expect(log).toEqual(['open a', 'open b', 'close a', 'close b']);
+  });
+
+  // #82 finding 26.
+  it('a name change after the instance was disposed gives null and does not throw', () => {
+    const iwpc = createIwpc(window);
+    const [name, setName] = createSignal('a');
+    const { result, unmount } = mount(() => createBus(iwpc, name, events));
+    flush();
+    expect(result()).not.toBeNull();
+    iwpc.dispose();
+    expect(() => {
+      setName('b');
+      flush();
+    }).not.toThrow();
+    expect(result()).toBeNull();
+    unmount();
+    // Opened on a disposed instance from the start.
+    const late = mount(() => createBus(iwpc, 'c', events));
+    flush();
+    expect(late.result()).toBeNull();
+    late.unmount();
+  });
+
+  // #82 finding 20(5): `iwpc.bus()` opens a channel of its own per call, so
+  // two buses of one name in one window hear each other, against "a window
+  // does not receive its own emits". The fix belongs in the core (one
+  // channel per name per instance); when it lands this test passes and
+  // `.fails` must go.
+  it.fails('an emit does not reach a listener of another component in the same window', async () => {
+    const iwpc = createIwpc(window);
+    const received: number[] = [];
+    const a = mount(() => createBus(iwpc, 'solid-same-window', events));
+    const b = mount(() => {
+      const bus = createBus(iwpc, 'solid-same-window', events);
+      createBusListener(bus, 'tick', ({ n }) => received.push(n));
+    });
+    flush();
+    try {
+      a.result()?.emit.tick({ n: 1 });
+      await tick(30);
+      expect(received).toEqual([]);
+    } finally {
+      a.unmount();
+      b.unmount();
+      iwpc.dispose();
+    }
   });
 
   // Review of #79. In Solid 2 a write made in an effect is not readable

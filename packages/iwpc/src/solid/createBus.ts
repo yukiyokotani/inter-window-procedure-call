@@ -1,6 +1,7 @@
 import { onCleanup } from 'solid-js';
 import type { Accessor } from 'solid-js';
 
+import { openBus } from '../binding';
 import type { Bus, BusContract } from '../bus';
 import type { NotificationNames, ParamsOutput } from '../contract';
 import type { Iwpc } from '../iwpc';
@@ -37,7 +38,7 @@ export function createBus<C extends BusContract>(
       replace(
         instance === null || instance === undefined
           ? null
-          : instance.bus(busName, contract)
+          : openBus(instance, busName, contract)
       );
     }
   );
