@@ -371,6 +371,145 @@ Properties the model must establish (the verification work refines these):
 - **IdSpaces** — no call of a child page has the id of one of its
   `$/connect` attempts.
 
+## Window tree (#73; model checked, not implemented yet)
+
+An application's windows form a tree: one root, the windows it opened or
+embeds, the windows those opened. This section is the protocol for that
+tree. It is checked in `spec/tree/WindowTree.tla`; the code (step 3 of #73)
+follows it.
+
+**Where the tree lives.** In the windows themselves, edge by edge: each
+parent-child edge is one iwpc session, and the tree's messages are reserved
+messages on it. This works cross-origin and has no single point of failure.
+A same-origin `SharedWorker` hub (layer 3 of #73) may add a directory and
+calls between windows that are not parent and child; it never decides
+whether a window closes.
+
+**Why a companion module.** `WindowTree.tla` models each edge's session by
+what `Iwpc.tla` proves about it, not by its handshake: (E1) messages on a
+session arrive in order and nothing is read from a page after its end was
+noticed; (E2) each side eventually notices that the other side's page
+ended (Web Lock, closed-window watch, heartbeat, handshake timeout) but
+cannot tell a reload from an end for good by that alone; (E3) a call
+settles when it is answered or its session's end is noticed. One edge in
+`Iwpc.tla` is 10^5 to 5·10^5 states; a three-edge tree in the same
+module would be their product. The companion configs are 6,000 to 70,000
+states each and check in under 40 seconds.
+
+**Browser facts it rests on** (`browser/platform.spec.ts`, Chromium,
+Firefox, WebKit): a window opened by script, `noopener` included, can
+close itself; `ref.close()` from `pagehide` closes a child on close,
+reload and navigation; a `BroadcastChannel` post from `pagehide` is lost
+in WebKit about 1 time in 6 to 12 on close or navigation; a Web Lock held
+for a page's life is granted to a waiter within about 20 ms of close,
+reload, navigation and (Chromium) crash; WebKit severs a window reference
+when either side navigates to another site (it reads `closed: true`).
+
+### Terms
+
+- **Bound child.** A child whose lifetime is bound to its parent's. Its
+  **closing set** is itself and its bound descendants, through bound edges
+  only; an unbound child starts a new closing set.
+- **Goodbye.** What a page tells its children as it ends: `gone` or
+  `reload`. Best effort (WebKit loses it).
+- **Close request.** `closeWindow()` on a parent's peer for a child: phase 1
+  asks the child's closing set, phase 2 closes it. Forced: no phase 1.
+
+### Rules
+
+- **T1. Noticing is the guarantee, the goodbye is a hint.** A child acts on
+  noticing that its parent's page ended (E2), whether or not a goodbye came.
+  A bound child whose parent is gone closes itself; an unbound one becomes
+  a root. `ref.close()` and the goodbye only make it sooner. _Model:_
+  `MutantTrustGoodbye` (a bound child closes only when told) leaves a bound
+  child open after its parent ended (CascadeCloses, 6 states).
+- **T2. Reload policy.** `close` (default): a parent's reload ends its bound
+  children like any other end of its page. `keep`: a child that was not
+  told `gone` waits for the same tab to come back and is re-adopted by the
+  new page; if nobody comes in time it is orphaned, and a bound orphan
+  closes. _Model:_ `MutantNoOrphanTimer` waits for ever for a tab that
+  closed during its reload (OrphanResolves, 7 states). A child's own reload
+  is the existing reconnect of `Iwpc.tla`, under both policies.
+- **T3. Phase 1, hop by hop.** The parent asks the target; each window
+  asks its bound children that are connected, and answers yes only when its
+  own `onCloseRequest` and every child it asked said yes. A child that is
+  gone or between pages counts as yes. Any no goes straight up and aborts
+  the request. _Model:_ `MutantGoneBlocks` (wait for an answer from a child
+  that is gone) never ends the request (RequestCompletes, 8 states).
+- **T4. A window being asked opens nothing.** From the ask until its release
+  or close, `open()` / `attach()` on that window reject (`IwpcClosingError`).
+  _Model:_ `MutantOpenWhileHeld` lets the commit close a child that was
+  never asked (NoUnaskedClose, 12 states).
+- **T5. A child that connects to a window in a request joins it.** A child
+  that (re)connects to a window that is being asked is asked too, before
+  that window answers. One that reconnects to a window closing for a request
+  it had consented to is told to close again. _Model:_ without this, the
+  window waits for ever for an answer from a re-adopted child it never asked
+  (RequestCompletes in `TreeKeepChildReload`).
+- **T6. Consent belongs to the window, not the page.** A page that ends while
+  it is being asked (closed, reloaded, navigated away) counts as consent;
+  a window whose page consented and then reloaded is closed with the rest.
+  Windows that were between pages when their parent was asked cannot be
+  asked; if the request commits they close with their parent by the binding.
+- **T7. A refusal holds while its page lives.** A refusal whose page ends
+  before the parent reads it is void, and the parent counts that child as
+  gone (T3). _Model:_ without this rule TLC finds a refuser that closed
+  before its no was read, and the request then closes its parent
+  (RefusalClosesNothing). With it: a request refused by a page that still
+  lives closes nothing. `MutantPartialClose` (close those who said yes
+  after a refusal) is caught by the same property (13 states).
+- **T8. Release.** An aborted request is released top-down. A window also
+  releases (and tells its children) every request whose asking page ended,
+  when it notices that end. _Model:_ `MutantKeepHeld` leaves a window held
+  for ever after the asking page reloaded (HeldReleased, 9 states).
+- **T9. Phase 2, leaves first.** A window told to close tells the children
+  that said yes (forced: all bound children), waits until each has closed
+  or disconnected, then reports `closed` to its parent and closes. _Model:_
+  `MutantTopDown` closes a window before its children (LeavesFirst, 6
+  states). Leaves first means every report reaches a live parent, and a
+  child never depends on noticing (slow) instead of being told.
+- **T10. Only the closing set.** A request closes, directly, only windows in
+  its target's closing set; an unbound child of a closing window becomes a
+  root and keeps working. Requests travel only along edges, so no window
+  closes on a request from outside its ancestors. _Model:_
+  `MutantCloseUnbound` (ClosingSetOnly, 7 states).
+- **T11. A request that is not forced ends with its target's page; a
+  forced close follows the window.** A request ends when the target reports
+  `closed`, and every request on that target ends at once. A request that
+  is not forced also ends when the target's page end is noticed or its new
+  page is re-adopted: a reloaded target is not closed by it (result
+  `reloaded`; the app may ask again). A forced close is about the window:
+  while the page that forced it lives, the target is closed whatever page
+  it shows: the parent's `ref.close()` where it has a reference, otherwise
+  the new page is told to close when it reconnects or is re-adopted. If the
+  target's page ended and nothing came back, the parent stops waiting and
+  reports it closed; a later reconnect from that window is told to close.
+  Every request dies with the page that asked. _Model:_ TLC found two races
+  on the first run (a forced close racing the target's reload, a second
+  request on a window that a first one closed), each leaving a request open
+  for ever (RequestCompletes). `MutantForcedEndsWithPage` (a forced close
+  ends with the target's page) leaves the reloaded target open
+  (ForcedCloseCloses, 9 states).
+- **T12. Calls.** In-flight calls are not cancelled by phase 1. A call to a
+  window that closes is rejected when the caller learns of it: the
+  `closed` report or noticing the end (E3). A call by a page that ends dies
+  with it. _Model:_ `MutantDropCalls` (forget a child that reported
+  `closed` without rejecting the call to it) leaves the call pending for
+  ever (CallsSettle, 10 states).
+
+### Properties (`spec/tree/`)
+
+Safety: **RefusalClosesNothing**, **NoUnaskedClose** (a request that is
+not forced closes, directly or through the binding, only windows that
+consented or could not be asked), **ClosingSetOnly**, **LeavesFirst**.
+Liveness under weak fairness of the protocol's steps (never of the user's):
+**CascadeCloses** (every bound descendant of a window that ended for good
+closes), **CallsSettle**, **RequestCompletes**, **HeldReleased**,
+**OrphanResolves**, **ForcedCloseCloses** (a forced close ends with the
+window closed unless the page that forced it ends first). Each has a mutant
+in `spec/tree/mutants/`, caught by
+`check.sh --mutants`.
+
 ## Public API
 
 Written from the caller's code first (the counter demo's parent and child,
