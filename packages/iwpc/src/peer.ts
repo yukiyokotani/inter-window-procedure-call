@@ -644,7 +644,14 @@ class PeerShell<R extends ContractDefinition> {
       Math.min(Math.max(remaining, 0), MAX_DELAY)
     );
     this.#validating.add(fail);
-    void validate(schema, raw).then((result) => {
+    void validate(schema, raw).then(async (first) => {
+      // A handler that returned nothing answers `null` (#40); a result
+      // schema that refuses `null` but takes `undefined` (`void`) gets that.
+      let result = first;
+      if (!first.ok && raw === null) {
+        const none = await validate(schema, undefined);
+        if (none.ok) result = none;
+      }
       finish(() => {
         if (result.ok) entry.resolve(result.value);
         else

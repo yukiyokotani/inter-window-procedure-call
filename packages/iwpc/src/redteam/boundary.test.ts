@@ -277,7 +277,8 @@ function createJsonTransportPair(): [Transport, Transport] {
 
 describe('custom transports that encode with JSON (WebSocket, worker with JSON)', () => {
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/40
-  it.fails('a request whose result is undefined (void) resolves instead of hanging until the timeout', async () => {
+  // Fixed (#40): the callee answers `null`, the `void` schema reads it back.
+  it('a request whose result is undefined (void) resolves instead of hanging until the timeout', async () => {
     const c = defineContract({
       save: { params: z.object({ x: z.number() }), result: z.void() }
     });
@@ -294,8 +295,8 @@ describe('custom transports that encode with JSON (WebSocket, worker with JSON)'
       caller.connect(a, { remote: c, role: 'parent' }),
       callee.connect(b, { remote: noApi, role: 'child' })
     ]);
-    // JSON.stringify drops `result: undefined`, so the response arrives as
-    // `{"jsonrpc":"2.0","id":…}`: invalid, dropped, and the call times out.
+    // Before #40 the response was `{ result: undefined }`, which JSON.stringify
+    // turned into `{"jsonrpc":"2.0","id":…}`: invalid, dropped, a timeout.
     const outcome = await peer.call.save({ x: 1 }).then(
       () => 'resolved',
       (e: unknown) => (e as Error).name

@@ -69,6 +69,9 @@ windows); the API, the wire format and the guarantees are new, and there is
   last 1024 request ids of a session).
 - `open()` and `attach()` refuse a window that already has a live peer of the
   same instance.
+- A handler that returns nothing answers `result: null`, so `void` calls
+  work over JSON-encoding transports; a `void` result schema reads it back as
+  `undefined`.
 - One live tab per `noopener` child: a duplicated child tab's `parent()`
   rejects with `IwpcHandshakeError` instead of taking the session from the
   original back and forth (Web Locks; not enforced without them).

@@ -172,7 +172,10 @@ describe('contracts that used to compile and fail', () => {
     await expect(peer.call.t({ n: '2' })).resolves.toBe('4');
     await expect(peer.call.vd()).resolves.toBeUndefined();
     await expect(peer.call.ud()).resolves.toBeUndefined();
-    await expect(peer.call.uk()).resolves.toBeUndefined();
+    // A handler that returns nothing answers `result: null` (#40). `void`
+    // and `undefined` schemas refuse `null`, so those calls resolve with
+    // `undefined`; `unknown` takes `null`, so the caller sees `null`.
+    await expect(peer.call.uk()).resolves.toBeNull();
     await expect(peer.call.constructor()).resolves.toBe(1);
     // oxlint-disable-next-line no-base-to-string -- a contract method named toString
     await expect(peer.call.toString()).resolves.toBe('s');

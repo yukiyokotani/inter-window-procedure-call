@@ -80,7 +80,10 @@ type JsonRpcMessage =
 - Messages travel as structured-clone values, not JSON strings. The _shape_ is
   JSON-RPC 2.0; payload values may be anything structured clone allows.
 - `params`, when present, is an object or an array (as the spec requires).
-  A procedure whose input is `void` omits `params`.
+  A procedure whose input is `void` omits `params`. A handler that returns
+  nothing answers `result: null` (the member is required, and JSON drops an
+  `undefined` one); the caller reads `null` as `undefined` when the result
+  schema refuses `null` and takes `undefined` (`void`) (#40).
 - Batches are not supported: an array message is answered with
   `-32600 Invalid Request` (`id: null`).
 - Ids this library generates are strings `"<epoch>:<counter>"`, where `epoch`
