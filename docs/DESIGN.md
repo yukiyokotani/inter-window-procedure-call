@@ -597,21 +597,33 @@ opened on another site from the start keeps both (#82 finding 11).
   `undefined` from then on. A `pagehide` is never a release: a page that
   ends says `ending` (T1). A parent may release a child that is between
   pages (its page ended, its next one not linked yet) or whose session is
-  down (T14): it remembers the release for as long as its own page lives,
-  tells the child's next page `unlink` instead of taking it back, and
-  sends `unlink` on a session that comes back. `peer.close()` then keeps
-  the peer until that session (at most the child's adopt timeout); if
-  none comes, the child gives up on its own (T14) and a bound one closes.
+  down (T14): it remembers the release while the child can still come back
+  to it (its next page is awaited, or its session may come back to the
+  same page), tells the child's next page `unlink` instead of taking it
+  back, and sends `unlink` on a session that comes back. Once the child
+  cannot come back to it, the release is forgotten: a page of the child
+  that comes later is a new root. The shell keeps it for twice the
+  child's adopt timeout and 5 s (at most 10 minutes). `peer.close()`
+  makes the peer `closed` at once (its listeners run, its calls reject);
+  an internal peer of no caller's takes the edge over, carries `unlink` on
+  the child's next session, then closes. Attaching or adopting the same
+  window again meanwhile ends that internal peer first. If no session
+  comes, the child gives up on its own (T14) and a bound one closes.
   `iwpc.dispose()` ends the instance at once: it cannot wait, so a child
   that is between pages or unreachable at that moment is not told; it
   gives up after its adopt timeout like a child whose parent ended. A
   release asked for while the tree is taking a step (from a listener)
   runs after that step and before the peer closes. _Model:_
-  `ParentRelease`, `ChildRelease`, `ReadoptReleased`;
+  `ParentRelease`, `ChildRelease`, `ReadoptReleased`, `ForgetRelease`
+  (the step event `childForgotten`);
   `MutantReleaseIgnored` (the child reads `unlink` and stays bound) lets a
   released child be closed by its former parent (ReleaseRespected);
+  `MutantReleaseCloses` (the next page of a child released between its
+  pages is closed instead of told) breaks ReleaseRespected's second half;
   `MutantReleaseForgotten` (a release between the child's pages is
-  forgotten) takes the next page back bound (ReleaseReaches).
+  forgotten) takes the next page back bound, and `MutantReleaseUnsaid` (a
+  session that comes back to the same page does not carry `unlink`) leaves
+  the child bound (ReleaseReaches).
 - **T14. Edges follow the page, not the session.** A drop (E4) is not a
   page end. Each page has a page id, sent in `link` and `hello`; when the
   session comes back to the same page, the edge resumes: the parent sends
@@ -638,47 +650,22 @@ to its parent and one edge per child peer (`open()` or `attach()`; a
 `connect()` peer is not part of the tree). It turns sessions and `$/tree`
 messages into `treeStep` events and runs the effects.
 
-- **Ids.** A window's id is a random id kept in `sessionStorage`. An
-  iframe shares its embedder's storage, so it keeps its state under its
-  own key: a same-origin frame sets a `data-iwpc-frame` attribute on its
-  `iframe` element and keys on that (the element stays across the frame's
-  reloads; a new element is a new window wherever it is inserted); a frame
-  that cannot reach its element (another origin) keys on its place among
-  its parent's frames. A page takes the stored id, with the stored parent
-  edge and kept children, when:
-  - the page before it handed it over at `pagehide` (a reload, a
-    navigation, the back/forward cache), no longer ago than the longest
-    adopt timeout stored (after that nothing waits for the window); or
-  - it was reloaded (navigation type `reload`, or `document.wasDiscarded`)
-    with no hand-over: the page before died without `pagehide` (a crash,
-    a discarded tab).
-
-  The first page of a new browsing context (navigation type `navigate`,
-  one history entry: a popup opened without `noopener` gets a copy of its
-  opener's storage) never takes it. A frame keyed by its place takes it
-  only on a reload with a hand-over (another frame may have taken the
-  place). Otherwise the page starts with a new id and forgets the stored
-  edge and kept children. The id is taken once per page: every instance
-  created in the page (React's StrictMode creates, disposes and creates
-  again) has it, and the stored parent edge is resumed and written by one
-  instance, the first that resumes it or calls `parent()`. Where Web
-  Locks exist, a page that took an id holds `iwpc:window:<id>` while it
-  shows the window and lets it go at every `pagehide`. A page that finds
-  it held is a copy of a live window (a duplicated tab whose storage
-  carried a fresh hand-over): it takes a new id and forgets the stored
-  edge, before it says `hello` (the parent's messages wait for the
-  lock's answer). A request id is
-  the asking window's id, a counter and a random part
-  (`<windowId>:<n>.<random>`): a child cannot guess the id of a request it
-  was not asked about. A `hello` with another child's id, or with an id
-  that changed during a live session, is refused; the next page of a
-  child (after a drop or between pages) may say another id (its storage
-  was unusable): it is the same window to the edge.
-
+- **Ids.** A window's id is a random id; which id a page shows, and what
+  it takes over from the window's previous page, is decided as in "Window
+  identity" below. A request id is the asking window's id, a counter and a
+  random part (`<windowId>:<n>.<random>`): a child cannot guess the id of
+  a request it was not asked about. A `hello` with another child's id, with
+  the id of a window this page kept and has not adopted yet (only
+  `adopt()` takes that one), or with an id that changed during a live
+  session, is refused; the next page of a child (after a drop or between
+  pages) may say another id (its storage was unusable, or it found itself
+  a copy): it is the same window to the edge.
 - **Wire.** Besides the model's messages (`ask`, `close`, `release`,
   `yes`, `no`, `closed`), `$/tree` carries: `link` (parent to child at each
   session start: binding, policy, adopt timeout, the parent's path, the
-  parent page's lock), `hello` (the child's id and page lock), `bye` (`gone` or not, sent before the peers
+  parent page's lock), `hello` (the child's id and page lock), `lock` (the
+  sender's page lock, when it was granted after its `link` or `hello`
+  went out, or replaced one taken away), `bye` (`gone` or not, sent before the peers
   close, both ways), `path` (a parent's path changed, e.g. it became a
   root), `query` / `reply` (`tree()`), `closeMe` / `closeMeResult`
   (`iwpc.closeWindow()` asks the parent to close this window), `unlink`
@@ -718,6 +705,12 @@ messages into `treeStep` events and runs the effects.
   bound child closes, an unbound child becomes a root, and the parent
   drops it from `children`. Without a heartbeat a hang ends no session:
   messages wait for the page, and calls for their own timeout.
+- **Bounded asks.** A child's own `closeWindow()` asks of its parent run
+  at most 8 at a time per edge; one more is refused at once (`refused`, by
+  the parent's path). The timeout a child chooses is capped at 5 minutes.
+- **Work after a step.** A release or a close asked for while the tree
+  takes a step (from a listener) runs after that step, in the order asked;
+  one that throws is reported (`reportError`) and the rest still run.
 - **Answers.** `onCloseRequest` and every guard from `addCloseGuard` run
   for an `ask`; any `false`, error, or no answer within
   `closeRequestTimeout` (or the request's own `timeout`) is a refusal.
@@ -735,7 +728,11 @@ messages into `treeStep` events and runs the effects.
   the reference it first found.
 - **Web Locks (layer 2 of #73).** Each page holds a Web Lock of its own
   (`iwpc:page:<random id>`) for as long as it lives, and sends its name in
-  `link` and `hello`. The other end of the edge waits for it: the browser
+  `link` and `hello`; a lock granted after those went out is sent in a
+  `lock` message, and a lock taken away (`steal`) is replaced by a new one,
+  sent the same way. Lock names: `iwpc:page:<id>` (a page),
+  `iwpc:window:<id>` (the page showing a window, see "Window identity"),
+  `iwpc:connection:<channel>:<id>` (a `noopener` connection). The other end of the edge waits for it: the browser
   grants it when the page ends (close, reload, navigation, a Chromium
   crash). So a `noopener` child notices its parent's silent death, and a
   parent notices its `noopener` child's, without a heartbeat. The grant can
@@ -768,13 +765,79 @@ messages into `treeStep` events and runs the effects.
   the beacon (with the kept origin) and connects to it as `attach()` would;
   a `noopener` child is found on its channel again. A frame cannot be kept:
   it ends with its parent's page.
+- **Prerendering.** A prerendered page (`document.prerendering`) claims
+  no window id, writes nothing to storage and posts nothing until it is
+  shown (`prerenderingchange`): `open()`, `attach()`, `parent()` and the
+  bus wait for activation.
 - **Limits.** A child whose next page never calls `parent()` is treated
-  as gone at the adopt timeout (a bound one closes). Without Web Locks,
-  a tab duplicated within the hand-over's lifetime after its page went to
-  a page without iwpc carries the hand-over: if both then load an iwpc
-  page they may take the same id. A cross-origin frame that navigates (not a reload)
-  starts as a new window. A frame cannot be kept: `attach()` of an iframe
-  with `onParentReload: 'keep'` rejects with `TypeError`.
+  as gone at the adopt timeout (a bound one closes). The limits of window
+  identity are in its table below. A cross-origin frame that navigates
+  (not a reload) starts as a new window. A frame cannot be kept:
+  `attach()` of an iframe with `onParentReload: 'keep'` rejects with
+  `TypeError`.
+
+### Window identity (`src/tree/identity.ts`)
+
+A page shows a window: the same window across its reloads and same-tab
+navigations, a new one in a new tab, popup or frame. The window's id, its
+edge to its parent and its kept children are stored in `sessionStorage`
+(`iwpc:tree:slot:<place>` names the window a place shows, with the time of
+its last hand-over and the last time a page of it was known alive;
+`iwpc:tree:window:<id>:parent` and `:kept` hold its state). A page takes a
+stored id, with that state, only on positive evidence that it is the
+window's next page:
+
+- **Primary, where Web Locks exist:** the window lock
+  (`iwpc:window:<id>`) is free. A page asks for it with a grace of 1 s (the
+  previous page's release may land after the next page asks). Held by
+  another page for that long: this page is a copy of a live window. It
+  takes a new id under its own key and never writes the original's state.
+  The page holds the lock while it shows the window and lets it go at
+  every `pagehide`. Until the lock answers the id is provisional: nothing
+  is stored under it and no `hello` goes out.
+- **Secondary, which decides alone without Web Locks and can veto the
+  primary:** the previous page handed the id over at `pagehide` within the
+  window's longest adopt timeout (default 10 s), or the page was reloaded
+  (navigation type `reload`, or `document.wasDiscarded`) and a page of
+  the window was alive within that time plus 4 s (live pages note it every
+  2 s while the window has state). A popup with an opener gets a copy of
+  the opener's storage: if the opener shows the same id, the page is a
+  copy. An opener that is closed or now on another origin cannot be asked;
+  it then vetoes a first document (one history entry) and a reload without
+  a hand-over.
+
+The hand-over is taken by the first page that reads it. A frame keys its
+slot on its `iframe` element (a `data-iwpc-frame` attribute it sets) when
+it can reach it, else on its index path from the top, which another frame
+may take: such a frame takes its id back only on a reload with a
+hand-over. State that no slot names is removed when a page claims its id;
+frame slots not alive for an hour, or beyond the 64 most recent, are
+removed when no page holds their window lock.
+
+| Case                                                                                                | With Web Locks                                                                                                                                       | Without Web Locks                                                     | Stated limit                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reload                                                                                              | Id kept, parent link kept                                                                                                                            | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                        |
+| Crash or discarded tab, then reload                                                                 | Id kept, link kept (no hand-over: reloaded, alive recently; the dead page's lock is free)                                                            | Same                                                                  | A window with no stored state is not noted alive: reloaded long after a crash it starts as a new root (it had nothing to lose).                                                                                                                                                                                                                                                          |
+| Same-origin navigation, iwpc on both pages                                                          | Id kept, link kept                                                                                                                                   | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                        |
+| Same-origin navigation over pages without iwpc                                                      | Kept when an iwpc page comes back within the adopt timeout; otherwise a new id, link dropped                                                         | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                        |
+| `location.replace()` in a popup with one history entry                                              | Id kept, link kept (the opener shows another id)                                                                                                     | Same                                                                  | Opener closed or now on another origin: a new id, link dropped (the popup cannot tell itself from a copy of the opener).                                                                                                                                                                                                                                                                 |
+| Popup with an opener (`window.open`, `target=_blank rel=opener`), iwpc created at once, then reload | A new id on its first page; kept across its reloads; link kept                                                                                       | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                        |
+| Popup with an opener, iwpc created only after a reload                                              | A new id; the opener's id and link untouched (its lock is held; the opener shows the stored id)                                                      | A new id (the opener shows the stored id)                             | After its opener closed or left for another origin, such a popup's crash-reload takes a new id.                                                                                                                                                                                                                                                                                          |
+| `noopener` popup                                                                                    | Its own id from its first page (no storage copied), kept across reloads                                                                              | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                        |
+| Duplicated tab                                                                                      | A new id, link dropped; the original keeps both (its lock is held)                                                                                   | A new id, unless the original is between pages with a fresh hand-over | Without Web Locks, a duplicate made while the original shows a page without iwpc, within the hand-over's lifetime, shares the id. The navigation type a duplicate reports was not measured (no driver API).                                                                                                                                                                              |
+| Tab restored after a browser restart                                                                | A new id, link dropped, when the restart took longer than the adopt timeout                                                                          | Same                                                                  | Measured in Chromium (headed, `--restore-last-session`): `back_forward`, history and `sessionStorage` restored. Firefox and WebKit restore no session under Playwright: not measured. A restart within the adopt timeout counts as a reload of every restored window: under `close` a bound child closes once its parent's next page does not link it; under `keep` it is adopted again. |
+| Back/forward, from the back/forward cache                                                           | Id kept, link kept (the page lets its locks go at `pagehide` and claims again at `pageshow`; one that finds its lock held then becomes a new window) | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                        |
+| Back/forward, loaded again                                                                          | As a same-origin navigation (hand-over)                                                                                                              | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                        |
+| Prerendered page                                                                                    | Nothing claimed, stored or posted until activation; then as a navigation                                                                             | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                        |
+| Same-origin iframe: reload                                                                          | Id kept (element key)                                                                                                                                | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                        |
+| Same-origin iframe: remounted (a new element), or inserted before another                           | A new id; the others unaffected                                                                                                                      | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                        |
+| Same-origin iframe: `cloneNode()` of its element (key copied)                                       | A new id under a new key; the original's slot and state untouched                                                                                    | Same                                                                  | A clone loaded while the original is between pages may take the hand-over; the original's next page then starts as a new window.                                                                                                                                                                                                                                                         |
+| Cross-origin iframe                                                                                 | Reload: id kept (index key); remounted: a new id                                                                                                     | Same                                                                  | After a frame is inserted before it, its next reload takes a new id. A frame at a place another live frame holds keeps its state in memory only.                                                                                                                                                                                                                                         |
+| No usable `sessionStorage`                                                                          | Every page a new id; the parent takes it as the next page of its child (T14)                                                                         | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                        |
+
+Each row has a unit test on fake windows (`src/tree/shell.test.ts`, "the
+decision table", run with and without Web Locks) and, where a driver can
+produce it, a test in Chromium, Firefox and WebKit (`browser/tree.spec.ts`).
 
 ### Properties (`spec/tree/`)
 
@@ -794,7 +857,8 @@ close ends with the window closed unless the page that forced it ends
 first, or the window was released or given up on), **EdgeConverges** (a
 dropped edge comes back, or both sides let it go), **ReleaseReaches**
 (a child released between its pages or during a drop learns it while
-the page that released it lives). Each has a mutant
+the page that released it lives and the child can still come back to
+it). Each has a mutant
 in `spec/tree/mutants/`, caught by `check.sh --mutants` and, on the code,
 by `src/core/tree/model/` (`pnpm test`).
 
@@ -1101,7 +1165,7 @@ Rules they share:
   checks the built files).
 - Size is checked on the built files, minified and gzipped in the check (the
   published files are not minified): the core entry with its chunks, and
-  what each other entry adds on top of it. Measured 2026-12: core 28.2 kB;
+  what each other entry adds on top of it. Measured 2026-12: core 30.1 kB;
   on top of it, React 1.7 kB, Vue 1.6 kB, Solid 1.6 kB, Svelte 1.6 kB,
   Angular 1.7 kB, testing 0.8 kB. Each limit is the measurement plus about
   10%.

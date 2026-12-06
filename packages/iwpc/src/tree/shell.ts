@@ -29,7 +29,9 @@ import { checkDuration } from '../peer';
 import type { Peer, PeerHandle, PeerTreeApi, TreeLink } from '../peer';
 import { createEpoch } from '../wire';
 import type { JsonRpcParams } from '../wire';
-import { PageLock, WindowLock, pageLockName, watchPageLock } from './lock';
+import { DEFAULT_ADOPT_TIMEOUT, pageIdentity } from './identity';
+import type { KeptChild, PageIdentity, StoredParent } from './identity';
+import { PageLock, pageLockName, watchPageLock } from './lock';
 import type {
   ChildInfo,
   CloseGuard,
@@ -41,23 +43,25 @@ import type {
   WindowNode
 } from './types';
 
+export { DEFAULT_ADOPT_TIMEOUT };
+export type { KeptChild };
 export const DEFAULT_CLOSE_REQUEST_TIMEOUT = 10_000;
-export const DEFAULT_ADOPT_TIMEOUT = 10_000;
 const DEFAULT_TREE_TIMEOUT = 2_000;
-const STORAGE = 'iwpc:tree:';
-
-/** A child this page opened with `onParentReload: 'keep'`, kept across its reload. */
-export interface KeptChild {
-  readonly windowId: WindowId;
-  readonly lifetime: Lifetime;
-  readonly adoptTimeout: number;
-  /** The URL it was opened with (so the new page can tell what it is). */
-  readonly url: string;
-  readonly origin: string;
-  /** `noopener` children: the channel and connection id to listen on again. */
-  readonly channel?: string | undefined;
-  readonly connectionId?: string | undefined;
-}
+/**
+ * A child's own `closeWindow()` asks its parent with a timeout it chose:
+ * at most this long (#92 round 3, finding 8).
+ */
+const MAX_CLOSE_ME_TIMEOUT = 300_000;
+/** At most this many of a child's `closeWindow()` asks run at once. */
+const MAX_PENDING_CLOSE_MES = 8;
+/**
+ * A release kept for a child that is between pages, or whose session is
+ * down, lasts twice its adopt timeout and this margin (its next page takes
+ * the edge over within one adopt timeout of its last page's end, then
+ * waits one adopt timeout at most), and never longer than `MAX_LINGER`.
+ */
+const LINGER_MARGIN = 5_000;
+const MAX_LINGER = 600_000;
 
 export interface TreeShellConfig {
   readonly host: Window;
@@ -80,6 +84,13 @@ export interface ChildEdgeOptions {
    * `iframe`), when this page has a reference to it.
    */
   readonly discard?: (() => void) | undefined;
+  /**
+   * A new peer for the same child that is no caller's: it carries a
+   * release to the child's next session once the caller's peer closed.
+   */
+  readonly remnant?: (() => PeerHandle<ContractDefinition>) | undefined;
+  /** `adopt()`: the kept window this edge takes back. */
+  readonly adopting?: WindowId | undefined;
   /** For a `keep` child: how to find it again after this page reloads. */
   readonly keep?:
     | Omit<KeptChild, 'windowId' | 'lifetime' | 'adoptTimeout'>
@@ -88,7 +99,8 @@ export interface ChildEdgeOptions {
 
 interface ChildEdge {
   readonly key: ChildKey;
-  readonly handle: PeerHandle<ContractDefinition>;
+  /** The caller's peer; once released while no session was up, a remnant. */
+  handle: PeerHandle<ContractDefinition>;
   readonly options: ChildEdgeOptions;
   windowId: WindowId | undefined;
   /** Its session is up and it said hello. */
@@ -106,11 +118,16 @@ interface ChildEdge {
   released: boolean;
   /** A session of the peer is up (whatever page it reaches). */
   sessionUp: boolean;
+  /** The current session joined the core (`childLinked` or Reconnect). */
+  joined: boolean;
   /**
-   * Released while no session was up: the peer stays until the next
-   * session carries `unlink` (at most the child's adopt timeout), T13.
+   * Released while no session was up: a remnant (not the caller's peer)
+   * stays until the next session carries `unlink` (T13), at most twice
+   * the child's adopt timeout and a margin (ForgetRelease).
    */
   linger: ReturnType<typeof setTimeout> | undefined;
+  /** The `lock` name the child's page sent last. */
+  lock: string | undefined;
   /** `closeMe` ids handled on this edge (a re-sent one is not run twice). */
   readonly closeMes: Map<string, CloseMeEntry>;
 }
@@ -137,21 +154,14 @@ interface ParentEdge {
   stopLock: () => void;
 }
 
-/** At most this many `closeMe` ids are remembered per edge. */
 /** A promise this shell owes its caller. */
 interface Pending<T> {
   readonly resolve: (value: T) => void;
   readonly reject: (error: unknown) => void;
 }
 
+/** At most this many `closeMe` ids are remembered per edge. */
 const CLOSE_ME_MEMORY = 64;
-
-/** What a `ParentLink` persisted for the next page carries besides the link. */
-interface StoredParent {
-  readonly link: ParentLink;
-  readonly adoptTimeout: number;
-  readonly path: readonly WindowId[];
-}
 
 /** Extra fields a request carries on the wire, outside the model's message. */
 interface RequestExtras {
@@ -189,6 +199,8 @@ type Wire =
       readonly lock?: string | undefined;
       readonly page?: string;
     }
+  /** The sender's Web Lock, held after it sent `link` or `hello`. */
+  | { readonly op: 'lock'; readonly lock: string }
   | { readonly op: 'bye'; readonly gone: boolean }
   | { readonly op: 'path'; readonly path: readonly WindowId[] }
   | { readonly op: 'query'; readonly id: string; readonly timeout: number }
@@ -207,8 +219,6 @@ type Wire =
 
 export class TreeShell {
   readonly #config: TreeShellConfig;
-  /** This window's own area of the tab's `sessionStorage` (finding 1). */
-  readonly #store: Store;
   /** This page's identity, shared with the page's other instances. */
   readonly #identity: PageIdentity;
   #windowId: WindowId;
@@ -254,6 +264,10 @@ export class TreeShell {
   #running = false;
   /** Work asked for while a step ran (a peer's close after its release). */
   readonly #idle: (() => void)[] = [];
+  /** `#idle` is being run: later work queues behind it. */
+  #draining = false;
+  /** The page's identity answered and this instance took its edge over. */
+  #started = false;
   #ending = false;
   #disposed = false;
   /** In the back/forward cache: this page's own sessions end, not its parent. */
@@ -262,58 +276,82 @@ export class TreeShell {
   #frozeLinked = false;
   /** This page's Web Lock: the other end of each edge waits for it. */
   readonly #lock: PageLock;
+  readonly #stopLockNews: () => void;
+  readonly #unuse: () => void;
 
   constructor(config: TreeShellConfig) {
     this.#config = config;
     const identity = pageIdentity(config.host);
     this.#identity = identity;
-    this.#store = identity.store;
     this.#windowId = identity.windowId;
+    this.#unuse = identity.use();
     this.#lock = new PageLock(config.host);
-    // Obligation 4: a page that was a child resumes the edge as its last
-    // page left it (a reload); a new tab has nothing stored. Of the
-    // instances of one page, the first one resumes it.
-    const stored =
-      identity.inherited && identity.parentOwner === undefined
-        ? readParent(this.#store)
-        : undefined;
-    if (stored !== undefined) identity.parentOwner = this;
-    if (!identity.confirmed) identity.waiters.add(this.#identified);
-    if (stored === undefined) {
-      this.#state = initialTreeState();
-    } else {
-      this.#parentPath = stored.path;
-      this.#adoptTimeout = stored.adoptTimeout;
-      const [state, effects] = resumedTreeState(stored.link);
-      this.#state = state;
-      this.#run(effects);
-      // Bound to a parent that is gone: this page ends at once, once
-      // `createIwpc` has returned (and it is known to be that window).
-      if (this.#ending) this.#whenIdentified(() => this.#config.endPage());
-    }
+    // A lock granted after `link` / `hello` went out is sent on its own.
+    this.#stopLockNews = this.#lock.onHeld((name) => this.#announceLock(name));
+    this.#state = initialTreeState();
     for (const guard of config.onCloseRequest === undefined
       ? []
       : [config.onCloseRequest]) {
       this.#guards.add(guard);
     }
+    if (identity.confirmed) this.#start();
+    else identity.waiters.add(this.#identified);
+  }
+
+  /**
+   * Obligation 4: once it is known which window this page shows, a page
+   * that took the window over resumes the edge to its parent as its last
+   * page left it (a reload); anything else has nothing stored. Of the
+   * instances of one page, the first one resumes it.
+   */
+  #start(): void {
+    this.#started = true;
+    const identity = this.#identity;
+    this.#windowId = identity.windowId;
+    const owner = identity.parentOwner;
+    const stored =
+      identity.inherited && (owner === undefined || owner === this)
+        ? identity.readParent()
+        : undefined;
+    if (stored === undefined) {
+      this.#afterStep();
+      return;
+    }
+    identity.parentOwner = this;
+    this.#parentPath = stored.path;
+    this.#adoptTimeout = stored.adoptTimeout;
+    const [state, effects] = resumedTreeState(stored.link);
+    this.#state = state;
+    this.#run(effects);
+    this.#afterStep();
+    // Bound to a parent that is gone: this page ends at once, once
+    // `createIwpc` has returned.
+    if (this.#ending)
+      queueMicrotask(() => {
+        if (!this.#disposed) this.#config.endPage();
+      });
   }
 
   /** Work parked until the window lock answered (messages from the parent). */
   readonly #parked: (() => void)[] = [];
 
-  #whenIdentified(work: () => void): void {
-    if (this.#identity.confirmed) queueMicrotask(work);
+  /** Runs `work` once this instance knows its window (storage writes). */
+  #whenStarted(work: () => void): void {
+    if (this.#started) work();
     else this.#parked.push(work);
   }
 
   /**
    * The window lock answered. `kept` false: another live page shows this
-   * window; this page is a copy, has a new id, and resumes no edge.
+   * window; this page is a copy, has a new id, and takes no edge over.
    */
   readonly #identified = (kept: boolean): void => {
     this.#identity.waiters.delete(this.#identified);
     if (this.#disposed) return;
-    if (!kept) {
+    if (!this.#started) {
+      this.#start();
+    } else if (!kept) {
+      // Back from the cache, and another page took the window meanwhile.
       this.#windowId = this.#identity.windowId;
       const parent = this.#state.parent;
       if (parent !== null && this.#parent?.up !== true) {
@@ -327,6 +365,18 @@ export class TreeShell {
     }
     for (const work of this.#parked.splice(0)) work();
   };
+
+  /** Sends this page's new lock name on every edge that is up (A4). */
+  #announceLock(name: string): void {
+    if (this.#disposed) return;
+    const wire = { op: 'lock', lock: name } as unknown as JsonRpcParams;
+    for (const edge of this.#children.values()) {
+      if (edge.sessionUp && !edge.hung && !edge.released)
+        edge.handle.tree.send(wire);
+    }
+    const parent = this.#parent;
+    if (parent?.up === true && !parent.hung) parent.handle.tree.send(wire);
+  }
 
   // -------------------------------------------------------------------------
   // What `Iwpc` exposes
@@ -474,15 +524,49 @@ export class TreeShell {
       note: 'none',
       released: false,
       sessionUp: false,
+      joined: false,
       linger: undefined,
+      lock: undefined,
       closeMes: new Map()
     };
     this.#children.set(key, edge);
-    // Obligations 1 and 2: the edge follows the peer's sessions, and the
-    // tree reads only the current session's `$/tree` messages.
+    this.#listenChild(edge, handle, hello.reject);
+    return {
+      api: {
+        windowId: () => (edge.released ? undefined : edge.windowId),
+        lifetime: () => (edge.released ? undefined : options.lifetime),
+        closeWindow: (closeOptions) =>
+          this.#closeChild(edge, closeOptions ?? {}),
+        release: (close) => {
+          // Also between the child's pages, or while its session is down:
+          // the core tells its next session (T13), through a remnant once
+          // the caller's peer is closed.
+          if (!edge.released && this.#children.get(key) === edge)
+            this.#fire({ type: 'releaseChild', child: key });
+          this.whenIdle(close);
+        }
+      },
+      hello: hello.promise
+    };
+  }
+
+  /**
+   * Obligations 1 and 2: the edge follows the sessions of `handle` (the
+   * caller's peer, or the remnant that replaced it), and the tree reads
+   * only the current session's `$/tree` messages.
+   */
+  #listenChild(
+    edge: ChildEdge,
+    handle: PeerHandle<ContractDefinition>,
+    rejectHello?: (error: Error) => void
+  ): void {
+    const key = edge.key;
+    const options = edge.options;
     handle.tree.listen({
       session: (up) => {
+        if (edge.handle !== handle) return;
         edge.sessionUp = up;
+        edge.joined = false;
         if (up) {
           // The child learns its binding first; then the model's Open /
           // Readopt (its rejoin messages follow on the same session).
@@ -499,6 +583,7 @@ export class TreeShell {
           // After a drop, the child's `hello` tells whether it is the
           // same page (Reconnect) or the next one.
           if (!edge.hung) {
+            edge.joined = true;
             this.#fire({
               type: 'childLinked',
               child: key,
@@ -520,18 +605,23 @@ export class TreeShell {
         }
         this.#childrenChanged();
       },
-      message: (params) => this.#fromChild(edge, params)
+      message: (params) =>
+        edge.handle === handle
+          ? this.#fromChild(edge, params)
+          : parseWire(params) !== undefined
     });
     handle.peer.onStateChange((state, reason) => {
       if (state !== 'closed') return;
-      edge.stopLock();
-      if (edge.linger !== undefined) clearTimeout(edge.linger);
-      edge.linger = undefined;
-      hello.reject(
+      rejectHello?.(
         new IwpcHandshakeError(
           'The window closed before it joined the window tree'
         )
       );
+      // A caller's peer replaced by a remnant: the edge is the remnant's.
+      if (edge.handle !== handle) return;
+      edge.stopLock();
+      if (edge.linger !== undefined) clearTimeout(edge.linger);
+      edge.linger = undefined;
       if (edge.hung) {
         if (reason === 'windowClosed') {
           this.#childPageEnded(edge);
@@ -551,28 +641,11 @@ export class TreeShell {
         // The window is gone for good: a forced close of it is done.
         this.#forcedGiveUpNow(edge);
       }
-      this.#children.delete(key);
-      this.#prune(key);
+      if (this.#children.get(key) === edge) this.#children.delete(key);
+      // ForgetRelease for a released child; nothing of any child is kept.
+      this.#fire({ type: 'childForgotten', child: key });
       this.#childrenChanged();
     });
-    return {
-      api: {
-        windowId: () => (edge.released ? undefined : edge.windowId),
-        lifetime: () => (edge.released ? undefined : options.lifetime),
-        closeWindow: (closeOptions) =>
-          this.#closeChild(edge, closeOptions ?? {}),
-        release: (close) => {
-          // Also between the child's pages, or while its session is down:
-          // the core tells its next session (T13).
-          if (!edge.released && this.#children.get(key) === edge)
-            this.#fire({ type: 'releaseChild', child: key });
-          this.whenIdle(() => {
-            if (edge.linger === undefined) close();
-          });
-        }
-      },
-      hello: hello.promise
-    };
   }
 
   /** Child side: the peer to this page's parent. */
@@ -721,7 +794,7 @@ export class TreeShell {
     const adopted = new Set(
       [...this.#children.values()].map((edge) => edge.windowId)
     );
-    return readKept(this.#store).filter((k) => !adopted.has(k.windowId));
+    return this.#identity.readKept().filter((k) => !adopted.has(k.windowId));
   }
 
   /**
@@ -736,10 +809,12 @@ export class TreeShell {
 
   /** A kept child did not come back: forget it. */
   forgetKept(windowId: WindowId): void {
-    writeKept(
-      this.#store,
-      readKept(this.#store).filter((k) => k.windowId !== windowId)
-    );
+    this.#whenStarted(() => {
+      const identity = this.#identity;
+      identity.writeKept(
+        identity.readKept().filter((k) => k.windowId !== windowId)
+      );
+    });
   }
 
   /** This window has closed itself, or is about to. */
@@ -770,17 +845,18 @@ export class TreeShell {
    * without `noopener`, a duplicated tab) has no hand-off: a new window.
    */
   handOff(persisted: boolean): void {
-    const handoff: Handoff = { windowId: this.#windowId, at: Date.now() };
-    write(this.#store, 'handoff', handoff);
-    // The window's next page takes the lock (this page may stay in the cache).
-    this.#identity.lock.release();
-    if (!persisted) pageEnded(this.#config.host);
+    this.#identity.handOff(persisted);
   }
 
-  /** `pageshow` with `persisted`: this page is back; nothing is handed off. */
+  /**
+   * `pageshow` with `persisted`: this page is back and claims its window
+   * again (A3). Another page that took the window meanwhile makes this
+   * one a copy: a new id, and no edge to the parent.
+   */
   takeBack(): void {
-    write(this.#store, 'handoff', undefined);
-    this.#identity.lock.hold(this.#windowId, () => {});
+    const identity = this.#identity;
+    identity.takeBack();
+    if (!identity.confirmed) identity.waiters.add(this.#identified);
   }
 
   /**
@@ -804,8 +880,36 @@ export class TreeShell {
    * a step is not overtaken by the close that follows it).
    */
   whenIdle(work: () => void): void {
-    if (this.#running) this.#idle.push(work);
-    else work();
+    if (this.#running || this.#draining || this.#idle.length > 0) {
+      // Behind what was asked for earlier (round 3, finding 7).
+      this.#idle.push(work);
+      this.#drain();
+    } else {
+      work();
+    }
+  }
+
+  /**
+   * Runs `#idle` in order once no step runs. A throwing item does not
+   * strand the rest: each runs, and each error is reported after.
+   */
+  #drain(): void {
+    if (this.#running || this.#draining) return;
+    this.#draining = true;
+    const errors: unknown[] = [];
+    try {
+      while (!this.#running && this.#idle.length > 0) {
+        const work = this.#idle.shift();
+        try {
+          work?.();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+    } finally {
+      this.#draining = false;
+    }
+    for (const error of errors) reportLater(error);
   }
 
   /**
@@ -821,7 +925,11 @@ export class TreeShell {
     // A held or awaited Web Lock keeps a page out of the cache; the other
     // ends notice this page's sessions end, as they do anyway.
     this.#lock.release();
-    for (const edge of this.#children.values()) edge.stopLock();
+    for (const edge of this.#children.values()) {
+      edge.stopLock();
+      // The page that released them ended: nothing is kept for them.
+      if (edge.linger !== undefined) this.#endLinger(edge);
+    }
     this.#parent?.stopLock();
   }
 
@@ -860,6 +968,8 @@ export class TreeShell {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#lock.release();
+    this.#stopLockNews();
+    this.#unuse();
     for (const edge of this.#children.values()) edge.stopLock();
     this.#parent?.stopLock();
     if (this.#identity.parentOwner === this)
@@ -885,10 +995,13 @@ export class TreeShell {
     for (const entry of pending) entry.reject(error);
     for (const controller of this.#asks.values()) controller.abort();
     this.#asks.clear();
-    for (const edge of this.#children.values()) {
+    for (const edge of [...this.#children.values()]) {
       edge.handle.tree.listen(undefined);
-      if (edge.linger !== undefined) clearTimeout(edge.linger);
+      if (edge.linger === undefined) continue;
+      // A remnant is no caller's: it ends with this instance.
+      clearTimeout(edge.linger);
       edge.linger = undefined;
+      edge.handle.close();
     }
     this.#parent?.handle.tree.listen(undefined);
   }
@@ -941,7 +1054,7 @@ export class TreeShell {
       }
     } finally {
       this.#running = false;
-      while (!this.#running && this.#idle.length > 0) this.#idle.shift()?.();
+      this.#drain();
     }
   }
 
@@ -984,8 +1097,12 @@ export class TreeShell {
   /** After each step: persist the edge, forget what is over, report the path. */
   #afterStep(): void {
     this.#pathChanged();
-    if (this.#virtual === undefined && this.#identity.parentOwner === this)
-      writeParent(this.#store, this.#stored());
+    if (
+      this.#started &&
+      this.#virtual === undefined &&
+      this.#identity.parentOwner === this
+    )
+      this.#identity.writeParent(this.#stored());
     for (const req of [...this.#extras.keys()]) {
       if (
         !Object.hasOwn(this.#state.parts, req) &&
@@ -1162,15 +1279,10 @@ export class TreeShell {
       if (
         this.#state.children[key]?.released === true &&
         (edge.hung || !edge.sessionUp) &&
-        !this.#disposed
+        !this.#disposed &&
+        edge.linger === undefined &&
+        this.#toRemnant(edge)
       ) {
-        // Released while no session reaches the child's page: the next
-        // session carries `unlink` (Reconnect, or ReadoptReleased); the
-        // peer stays until then, at most the child's adopt timeout.
-        edge.linger ??= setTimeout(
-          () => this.#endLinger(edge),
-          clampDelay(edge.options.adoptTimeout)
-        );
         this.#childrenChanged();
         return;
       }
@@ -1188,7 +1300,42 @@ export class TreeShell {
     edge.handle.gone('windowClosed');
   }
 
-  /** A released edge whose next session carried `unlink`: its peer ends. */
+  /**
+   * Released while no session reaches the child's page (round 3, finding
+   * 4): the caller's peer closes now, and a remnant (a peer of no caller's,
+   * serving nothing) carries `unlink` to the next session (Reconnect, or
+   * ReadoptReleased). It lasts until then, at most twice the child's adopt
+   * timeout and a margin (ForgetRelease). `false`: no remnant can be made;
+   * the caller's peer closes and the child is not told.
+   */
+  #toRemnant(edge: ChildEdge): boolean {
+    let remnant: PeerHandle<ContractDefinition> | undefined;
+    try {
+      remnant = edge.options.remnant?.();
+    } catch {
+      remnant = undefined;
+    }
+    if (remnant === undefined) return false;
+    const caller = edge.handle;
+    caller.tree.listen(undefined);
+    edge.stopLock();
+    edge.stopLock = () => {};
+    edge.handle = remnant;
+    edge.sessionUp = false;
+    edge.joined = false;
+    edge.ready = false;
+    edge.linger = setTimeout(
+      () => this.#endLinger(edge),
+      clampDelay(
+        Math.min(2 * edge.options.adoptTimeout + LINGER_MARGIN, MAX_LINGER)
+      )
+    );
+    this.#listenChild(edge, remnant);
+    caller.close();
+    return true;
+  }
+
+  /** A released edge whose next session carried `unlink`: its remnant ends. */
   #endLinger(edge: ChildEdge): void {
     if (edge.linger === undefined) return;
     clearTimeout(edge.linger);
@@ -1229,18 +1376,6 @@ export class TreeShell {
     edge.stopLock();
     this.#settleCloseMe({ closed: false, reason: 'gone' });
     this.#fire({ type: 'parentEnded', goodbye });
-  }
-
-  /** A child whose peer closed: nothing of it is left in the tree state. */
-  #prune(key: ChildKey): void {
-    if (this.#state.children[key]?.linked === true) return;
-    const children = { ...this.#state.children };
-    delete children[key];
-    const own = { ...this.#state.own };
-    for (const [req, r] of Object.entries(own)) {
-      if (r.target === key && r.phase === 'done') delete own[req];
-    }
-    this.#state = { ...this.#state, children, own };
   }
 
   #settle(req: RequestId, result: CoreResult): void {
@@ -1323,6 +1458,8 @@ export class TreeShell {
             this.#fire({ type: 'parentSession', up: true });
             for (const entry of this.#closeMe.values())
               this.#send(edge.handle.tree, entry.wire);
+            // The watch belonged to the session that dropped (A1).
+            this.#watchParent(edge, wire.lock);
             return true;
           }
           // Another page of the parent's tab: the old one ended.
@@ -1339,19 +1476,13 @@ export class TreeShell {
         });
         edge.linked();
         edge.handle.tree.send(hello);
-        // Obligation 1: noticing the parent page's end (layer 2).
-        edge.stopLock();
-        edge.stopLock = this.#watchLock(edge.handle.tree, wire.lock, () => {
-          if (this.#parent !== edge) return false;
-          if (edge.hung) {
-            this.#parentPageEnded(edge, 'ending');
-            return false;
-          }
-          edge.note = 'ending';
-          return true;
-        });
+        this.#watchParent(edge, wire.lock);
         return true;
       }
+      case 'lock':
+        // The parent page's lock, granted after its `link` went out (A4).
+        if (edge.up && !edge.hung) this.#watchParent(edge, wire.lock);
+        return true;
       case 'bye':
         edge.note = wire.gone ? 'gone' : 'ending';
         return true;
@@ -1398,6 +1529,36 @@ export class TreeShell {
     }
   }
 
+  /** Obligation 1: noticing the parent page's end (layer 2). */
+  #watchParent(edge: ParentEdge, lock: string | undefined): void {
+    edge.stopLock();
+    edge.stopLock = this.#watchLock(edge.handle.tree, lock, () => {
+      if (this.#parent !== edge) return false;
+      if (edge.hung) {
+        this.#parentPageEnded(edge, 'ending');
+        return false;
+      }
+      edge.note = 'ending';
+      return true;
+    });
+  }
+
+  /** Obligation 1: noticing the child page's end (layer 2). */
+  #watchChild(edge: ChildEdge, lock: string | undefined): void {
+    edge.lock = lock;
+    edge.stopLock();
+    edge.stopLock = this.#watchLock(edge.handle.tree, lock, () => {
+      if (this.#children.get(edge.key) !== edge) return false;
+      if (edge.hung) {
+        this.#childPageEnded(edge);
+        this.#childrenChanged();
+        return false;
+      }
+      edge.note = 'ending';
+      return true;
+    });
+  }
+
   /** `false`: malformed, misplaced or hostile (reported as `invalidTree`). */
   #fromChild(edge: ChildEdge, params: JsonRpcParams | undefined): boolean {
     const wire = parseWire(params);
@@ -1405,6 +1566,11 @@ export class TreeShell {
     switch (wire.op) {
       case 'hello':
         return this.#hello(edge, wire.windowId, wire.page, wire.lock);
+      case 'lock':
+        // The child page's lock, granted after its `hello` went out (A4).
+        if (edge.ready && !edge.hung && edge.linger === undefined)
+          this.#watchChild(edge, wire.lock);
+        return true;
       case 'bye':
         edge.note = wire.gone ? 'gone' : 'ending';
         return true;
@@ -1416,6 +1582,17 @@ export class TreeShell {
         // twice: the answer of the first goes out again.
         let entry = edge.closeMes.get(wire.id);
         if (entry === undefined) {
+          let pending = 0;
+          for (const old of edge.closeMes.values()) if (!old.settled) pending++;
+          if (pending >= MAX_PENDING_CLOSE_MES) {
+            // A child asking again and again: refused, not queued (finding 8).
+            edge.handle.tree.send({
+              op: 'closeMeResult',
+              id: wire.id,
+              result: { closed: false, reason: 'refused', by: this.path }
+            } as unknown as JsonRpcParams);
+            return true;
+          }
           const created: CloseMeEntry = {
             result: this.#closeChild(edge, {
               force: wire.force,
@@ -1517,6 +1694,15 @@ export class TreeShell {
     for (const other of this.#children.values()) {
       if (other !== edge && other.windowId === windowId) return false;
     }
+    // A window this page kept and has not adopted yet is adopted only by
+    // its `adopt()` (round 3, finding 9).
+    if (
+      edge.windowId !== windowId &&
+      edge.options.adopting !== windowId &&
+      this.#identity.readKept().some((k) => k.windowId === windowId)
+    ) {
+      return false;
+    }
     if (edge.windowId !== undefined && edge.windowId !== windowId) {
       this.#forget(edge);
     }
@@ -1525,6 +1711,7 @@ export class TreeShell {
     const lingering = edge.linger !== undefined;
     if (edge.hung) {
       edge.hung = false;
+      edge.joined = true;
       if (page !== undefined && page === edge.page) {
         this.#fire({ type: 'childSession', child: edge.key, up: true });
       } else {
@@ -1537,26 +1724,24 @@ export class TreeShell {
           bound: edge.options.lifetime === 'bound'
         });
       }
+    } else if (!edge.joined && edge.sessionUp) {
+      // The session came up while the edge was hung, and the old page's
+      // end was noticed before this `hello` (A2): the next page joins now.
+      edge.joined = true;
+      this.#fire({
+        type: 'childLinked',
+        child: edge.key,
+        bound: edge.options.lifetime === 'bound'
+      });
     }
     edge.page = page;
     if (lingering) {
       // Released while the session was down: this session carried
-      // `unlink` (to the same page, or its next one); the peer ends.
+      // `unlink` (to the same page, or its next one); the remnant ends.
       this.whenIdle(() => this.#endLinger(edge));
       return true;
     }
-    // Obligation 1: noticing the child page's end (layer 2).
-    edge.stopLock();
-    edge.stopLock = this.#watchLock(edge.handle.tree, lock, () => {
-      if (this.#children.get(edge.key) !== edge) return false;
-      if (edge.hung) {
-        this.#childPageEnded(edge);
-        this.#childrenChanged();
-        return false;
-      }
-      edge.note = 'ending';
-      return true;
-    });
+    this.#watchChild(edge, lock);
     edge.hello();
     if (edge.options.keep !== undefined) this.#remember(edge);
     this.#childrenChanged();
@@ -1703,23 +1888,29 @@ export class TreeShell {
     const keep = edge.options.keep;
     if (keep === undefined || edge.windowId === undefined) return;
     const windowId = edge.windowId;
-    const kept = readKept(this.#store).filter((k) => k.windowId !== windowId);
-    kept.push({
+    const entry: KeptChild = {
       ...keep,
       windowId,
       lifetime: edge.options.lifetime,
       adoptTimeout: edge.options.adoptTimeout
+    };
+    this.#whenStarted(() => {
+      const identity = this.#identity;
+      const kept = identity.readKept().filter((k) => k.windowId !== windowId);
+      kept.push(entry);
+      identity.writeKept(kept);
     });
-    writeKept(this.#store, kept);
   }
 
   #forget(edge: ChildEdge): void {
     if (edge.windowId === undefined || edge.options.keep === undefined) return;
     const windowId = edge.windowId;
-    writeKept(
-      this.#store,
-      readKept(this.#store).filter((k) => k.windowId !== windowId)
-    );
+    this.#whenStarted(() => {
+      const identity = this.#identity;
+      identity.writeKept(
+        identity.readKept().filter((k) => k.windowId !== windowId)
+      );
+    });
   }
 }
 
@@ -1893,6 +2084,10 @@ export function parseWire(params: JsonRpcParams | undefined): Wire | undefined {
         ...(lock === undefined ? {} : { lock })
       };
     }
+    case 'lock': {
+      const lock = pageLockName(p['lock']);
+      return lock === undefined ? undefined : { op, lock };
+    }
     case 'bye':
       return { op, gone: p['gone'] === true };
     case 'path':
@@ -1908,7 +2103,9 @@ export function parseWire(params: JsonRpcParams | undefined): Wire | undefined {
         ? { op, id: p['id'], node: p['node'] }
         : undefined;
     case 'closeMe': {
-      const timeout = wireDuration(p['timeout']);
+      const asked = wireDuration(p['timeout']);
+      const timeout =
+        asked === undefined ? undefined : Math.min(asked, MAX_CLOSE_ME_TIMEOUT);
       return isId(p['id'])
         ? {
             op,
@@ -1964,330 +2161,15 @@ function timerKey(timer: TreeTimer): string {
   }
 }
 
-// ---------------------------------------------------------------------------
-// sessionStorage (obligation 4). Every access may throw (opaque origins,
-// storage disabled): the tree then works for this page only.
-
-/** One window's area: `iwpc:tree:` and, in a frame, its place among frames. */
-interface Store {
-  readonly host: Window;
-  readonly prefix: string;
-}
-
-function storage(host: Window): Storage | undefined {
-  try {
-    return host.sessionStorage;
-  } catch {
-    return undefined;
+/** Reports an error from work that has no caller to throw to. */
+function reportLater(error: unknown): void {
+  const report = (globalThis as { reportError?: (error: unknown) => void })
+    .reportError;
+  if (typeof report === 'function') {
+    report(error);
+    return;
   }
-}
-
-function read(store: Store, key: string): unknown {
-  try {
-    const raw = storage(store.host)?.getItem(store.prefix + key);
-    return raw === null || raw === undefined
-      ? undefined
-      : (JSON.parse(raw) as unknown);
-  } catch {
-    return undefined;
-  }
-}
-
-function write(store: Store, key: string, value: unknown): void {
-  try {
-    const area = storage(store.host);
-    if (value === undefined) area?.removeItem(store.prefix + key);
-    else area?.setItem(store.prefix + key, JSON.stringify(value));
-  } catch {
-    // Not persisted: a reload starts this window as a new one.
-  }
-}
-
-/**
- * A tab's `sessionStorage` is shared by its same-origin frames: each frame
- * keeps its tree state apart, so an `iframe` never reads its embedder's
- * or a sibling's state. A same-origin frame keys it on its own `iframe`
- * element (a `data-iwpc-frame` attribute it sets there): the element
- * stays across the frame's reloads, and a new element is a new window
- * whatever its place. A frame whose element it cannot reach (another
- * origin than its embedder) keys it on its place among its parent's
- * frames (index path from the top); a place can be taken by another
- * frame, so such a frame takes its state back only on a reload.
- */
-function frameKey(host: Window): {
-  readonly key: string;
-  readonly kind: Place;
-} {
-  try {
-    if (host.parent === host) return { key: '', kind: 'top' };
-  } catch {
-    return { key: `frame:${createEpoch()}:`, kind: 'index' };
-  }
-  try {
-    // Only where the embedder is of this origin: WebKit reports a reach
-    // into another origin's document as an error even when it is caught.
-    const ancestors = (host.location as { ancestorOrigins?: DOMStringList })
-      .ancestorOrigins;
-    const embedder = ancestors === undefined ? undefined : ancestors[0];
-    // `self.origin`: "null" in a sandboxed frame, whatever its URL.
-    const own = (host as { origin?: string }).origin ?? host.location.origin;
-    if (embedder !== undefined && embedder !== own)
-      throw new Error('cross-origin');
-    const element = host.frameElement as {
-      getAttribute(name: string): string | null;
-      setAttribute(name: string, value: string): void;
-    } | null;
-    if (element !== null && element !== undefined) {
-      let key = element.getAttribute(FRAME_ATTRIBUTE);
-      if (!isId(key)) {
-        key = createEpoch();
-        element.setAttribute(FRAME_ATTRIBUTE, key);
-      }
-      return { key: `frame:${key}:`, kind: 'element' };
-    }
-  } catch {
-    // Not reachable: the index path below.
-  }
-  const path: number[] = [];
-  try {
-    let w: Window = host;
-    for (let depth = 0; depth < 64; depth++) {
-      const parent = w.parent;
-      if (parent === w) break;
-      let index = -1;
-      for (let i = 0; i < parent.frames.length; i++) {
-        if (parent.frames[i] === w) {
-          index = i;
-          break;
-        }
-      }
-      if (index < 0) return { key: `frame:${createEpoch()}:`, kind: 'index' };
-      path.unshift(index);
-      w = parent;
-    }
-  } catch {
-    // Not reachable: a window of its own, not persisted across reloads.
-    return { key: `frame:${createEpoch()}:`, kind: 'index' };
-  }
-  return { key: `frame:${path.join('.')}:`, kind: 'index' };
-}
-
-/** How a window's stored state is found: see `frameKey`. */
-type Place = 'top' | 'element' | 'index';
-
-const FRAME_ATTRIBUTE = 'data-iwpc-frame';
-
-/** What `pagehide` leaves for the next page of the window. */
-interface Handoff {
-  readonly windowId: WindowId;
-  /** `Date.now()` at `pagehide`. */
-  readonly at: number;
-}
-
-/**
- * This page's identity, shared by every instance created in it (React's
- * StrictMode creates, disposes and creates again; a page may run two):
- * taken once per page, and the stored parent link has one owner.
- */
-interface PageIdentity {
-  readonly store: Store;
-  windowId: WindowId;
-  /** This page took the window's id and state from its previous page. */
-  inherited: boolean;
-  /** The instance that keeps the parent link (resumes and stores it). */
-  parentOwner: object | undefined;
-  /** `iwpc:window:<id>`, held while this page shows the window. */
-  readonly lock: WindowLock;
-  /** The lock answered: the id is this page's (or it was taken anew). */
-  confirmed: boolean;
-  /** Instances to tell once confirmed (`false`: the id changed). */
-  readonly waiters: Set<(kept: boolean) => void>;
-}
-
-const PAGES = new WeakMap<object, PageIdentity>();
-
-/** This page's identity (finding 1): taken by the first instance of the page. */
-function pageIdentity(host: Window): PageIdentity {
-  const known = PAGES.get(host);
-  if (known !== undefined) return known;
-  const place = frameKey(host);
-  const store: Store = { host, prefix: STORAGE + place.key };
-  const taken = takeIdentity(store, place.kind);
-  const identity: PageIdentity = {
-    store,
-    ...taken,
-    parentOwner: undefined,
-    lock: new WindowLock(host),
-    confirmed: false,
-    waiters: new Set()
-  };
-  PAGES.set(host, identity);
-  claimWindow(identity);
-  return identity;
-}
-
-/**
- * Takes the window's lock. Held by a live page: this page is a copy of
- * that window (finding 5), so it takes a new id and forgets the stored
- * edge and kept children.
- */
-function claimWindow(identity: PageIdentity): void {
-  identity.confirmed = false;
-  identity.lock.hold(identity.windowId, (ours) => {
-    if (!ours) {
-      const windowId = createEpoch();
-      write(identity.store, 'windowId', windowId);
-      write(identity.store, 'parent', undefined);
-      write(identity.store, 'kept', undefined);
-      identity.windowId = windowId;
-      identity.inherited = false;
-      identity.lock.hold(windowId, () => {});
-    }
-    identity.confirmed = true;
-    for (const waiter of [...identity.waiters]) waiter(ours);
+  queueMicrotask(() => {
+    throw error;
   });
-}
-
-/** `pagehide` (not into the cache): the next page takes its identity anew. */
-function pageEnded(host: Window): void {
-  PAGES.delete(host);
-}
-
-/** `PerformanceNavigationTiming.type` of this page, when the browser says. */
-function navigationType(host: Window): string | undefined {
-  try {
-    const entry = host.performance?.getEntriesByType?.('navigation')[0] as
-      | { readonly type?: unknown }
-      | undefined;
-    return typeof entry?.type === 'string' ? entry.type : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The first document of a new top-level browsing context (a popup, a new tab). */
-function newContext(host: Window): boolean {
-  try {
-    return (
-      navigationType(host) === 'navigate' &&
-      host.history.length <= 1 &&
-      (host.document as { wasDiscarded?: boolean }).wasDiscarded !== true
-    );
-  } catch {
-    return false;
-  }
-}
-
-/** The page was reloaded (by the user after a crash, or a discarded tab). */
-function reloaded(host: Window): boolean {
-  try {
-    return (
-      navigationType(host) === 'reload' ||
-      (host.document as { wasDiscarded?: boolean }).wasDiscarded === true
-    );
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Finding 1: this window's id, and whether the page takes the window's
- * stored state (the edge to its parent, its kept children) over.
- *
- * - The previous page handed its id over at `pagehide` (a reload, a
- *   navigation, a page leaving the cache) and not long ago (the longest
- *   adopt timeout stored: past it nothing waits for this window).
- * - Or the page was reloaded with no hand-over: the previous page died
- *   without `pagehide` (a crash, a discarded tab).
- *
- * Anything else is a copy of the storage or nothing: the first document
- * of a new browsing context (a popup opened without `noopener`) never
- * takes it, nor a stale hand-over. A frame keyed by its place takes it
- * only on a reload (another frame may have taken its place).
- */
-function takeIdentity(
-  store: Store,
-  place: Place
-): { readonly windowId: WindowId; readonly inherited: boolean } {
-  const stored = read(store, 'windowId');
-  const handoff = read(store, 'handoff') as Partial<Handoff> | undefined;
-  write(store, 'handoff', undefined);
-  const host = store.host;
-  let fresh = false;
-  if (
-    isId(stored) &&
-    handoff?.windowId === stored &&
-    typeof handoff.at === 'number'
-  ) {
-    const age = Date.now() - handoff.at;
-    fresh = age >= 0 && age <= handoffLifetime(store);
-  }
-  const fromReload = reloaded(host);
-  const inherited =
-    isId(stored) &&
-    !(place === 'top' && newContext(host)) &&
-    (place === 'index' ? fromReload && fresh : fresh || fromReload);
-  if (inherited) return { windowId: stored, inherited: true };
-  const windowId = createEpoch();
-  write(store, 'windowId', windowId);
-  write(store, 'parent', undefined);
-  write(store, 'kept', undefined);
-  return { windowId, inherited: false };
-}
-
-/** How long a hand-over is good for: the longest adopt timeout stored. */
-function handoffLifetime(store: Store): number {
-  let longest = DEFAULT_ADOPT_TIMEOUT;
-  const parent = readParent(store);
-  if (parent !== undefined) longest = Math.max(longest, parent.adoptTimeout);
-  for (const kept of readKept(store))
-    longest = Math.max(longest, kept.adoptTimeout);
-  return longest;
-}
-
-function readParent(store: Store): StoredParent | undefined {
-  const value = read(store, 'parent') as Partial<StoredParent> | undefined;
-  const link = value?.link;
-  if (
-    link === undefined ||
-    !['none', 'up', 'waiting', 'lost'].includes(link.status) ||
-    typeof link.bound !== 'boolean' ||
-    (link.policy !== 'close' && link.policy !== 'keep') ||
-    wireDuration(value?.adoptTimeout) === undefined ||
-    !isPath(value?.path)
-  ) {
-    return undefined;
-  }
-  return {
-    link,
-    adoptTimeout: wireDuration(value?.adoptTimeout) ?? DEFAULT_ADOPT_TIMEOUT,
-    path: value?.path ?? []
-  };
-}
-
-function writeParent(store: Store, value: StoredParent | undefined): void {
-  write(store, 'parent', value);
-}
-
-/** At most this many kept children per window (finding 3). */
-const MAX_KEPT = 64;
-
-function readKept(store: Store): KeptChild[] {
-  const value = read(store, 'kept');
-  if (!Array.isArray(value)) return [];
-  return value.filter(
-    (k): k is KeptChild =>
-      typeof k === 'object' &&
-      k !== null &&
-      isId((k as KeptChild).windowId) &&
-      isString((k as KeptChild).origin) &&
-      isString((k as KeptChild).url) &&
-      ((k as KeptChild).lifetime === 'bound' ||
-        (k as KeptChild).lifetime === 'detached') &&
-      wireDuration((k as KeptChild).adoptTimeout) !== undefined
-  );
-}
-
-function writeKept(store: Store, kept: readonly KeptChild[]): void {
-  write(store, 'kept', kept.length === 0 ? undefined : kept.slice(-MAX_KEPT));
 }

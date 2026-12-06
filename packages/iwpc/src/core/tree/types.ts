@@ -200,7 +200,12 @@ export type TreeEvent =
       readonly child: ChildKey;
       readonly up: boolean;
     }
-  | { readonly type: 'timer'; readonly timer: TreeTimer };
+  | { readonly type: 'timer'; readonly timer: TreeTimer }
+  /**
+   * The peer to a child this window is not linked to is gone: nothing of
+   * the child is kept (ForgetRelease, for a released child).
+   */
+  | { readonly type: 'childForgotten'; readonly child: ChildKey };
 
 export type TreeEffect =
   | {

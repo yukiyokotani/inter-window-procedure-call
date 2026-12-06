@@ -67,7 +67,7 @@ export function connectionLockName(
   channel: string,
   connectionId: string
 ): string {
-  return `iwpc-connection:${handshakeChannelName(channel, connectionId)}`;
+  return `iwpc:connection:${handshakeChannelName(channel, connectionId)}`;
 }
 
 export const LOCK_POLL_INTERVAL = 1_000;

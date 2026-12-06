@@ -9,8 +9,8 @@ import type { Peer } from '../peer';
 import { windowPair } from '../test-helpers/windows';
 import { World, asWindow } from '../test-helpers/world';
 import type { FakeWindow } from '../test-helpers/world';
-import { LOCK_GRACE } from './lock';
-import { parseWire, requestId } from './shell';
+import { LOCK_GRACE, WindowLock } from './lock';
+import { TreeShell, parseWire, requestId } from './shell';
 import type { CloseRequest } from './types';
 
 /**
@@ -1102,6 +1102,196 @@ describe('a hostile or broken $/tree peer', () => {
   });
 });
 
+describe('#92 round 3: the shell', () => {
+  it('work queued from inside a step runs in order after it, and one that throws does not strand the rest (finding 7)', async () => {
+    const reported: unknown[] = [];
+    vi.stubGlobal('reportError', (error: unknown) => reported.push(error));
+    const host = world.tab(`${A}/plain`);
+    const log: string[] = [];
+    const shell: TreeShell = new TreeShell({
+      host: asWindow(host),
+      endPage: () => {},
+      reconnectParent: () => {},
+      onCloseRequest: () => {
+        shell.whenIdle(() => log.push('first'));
+        shell.whenIdle(() => {
+          throw new Error('broken');
+        });
+        shell.whenIdle(() => {
+          log.push('third');
+          shell.whenIdle(() => log.push('fifth'));
+        });
+        shell.whenIdle(() => log.push('fourth'));
+        log.push('in step');
+        return false;
+      }
+    });
+    await settle();
+    void shell.closeWindow();
+    await settle(1_000);
+    expect(log).toEqual(['in step', 'first', 'third', 'fourth', 'fifth']);
+    expect(reported).toHaveLength(1);
+    shell.dispose();
+  });
+
+  it('a child asking closeWindow() again and again: at most a few run at once, the rest are refused at once (finding 8)', async () => {
+    let guards = 0;
+    answers['/child'] = () => {
+      guards += 1;
+      return new Promise<boolean>(() => {});
+    };
+    const root = world.tab(`${A}/root`);
+    const { window } = await open(root, '/child');
+    const results = Array.from({ length: 12 }, () =>
+      of(window).closeWindow({ timeout: 60_000 })
+    );
+    await settle();
+    const refused = await Promise.race([
+      Promise.all(results.slice(8)),
+      settle(1_000).then(() => 'pending' as const)
+    ]);
+    expect(refused).toEqual(
+      Array.from({ length: 4 }, () => ({
+        closed: false,
+        reason: 'refused',
+        by: [of(root).windowId]
+      }))
+    );
+    expect(guards).toBeLessThanOrEqual(8);
+  });
+
+  it('a child-chosen closeWindow() timeout is capped (finding 8)', () => {
+    const wire = parseWire({
+      op: 'closeMe',
+      id: 'x',
+      force: false,
+      timeout: 2_000_000_000
+    } as never);
+    expect(wire).toMatchObject({ op: 'closeMe', timeout: 300_000 });
+  });
+
+  it('a hello with the id of a kept window not adopted yet is refused; adopt() takes it (finding 9)', async () => {
+    const errors: string[] = [];
+    registerPage(`${A}/watched`, {
+      options: { onProtocolError: (error) => errors.push(error.reason) }
+    });
+    const root = world.tab(`${A}/watched`);
+    const kept = await open(root, '/child', {
+      onParentReload: 'keep',
+      noopener: true
+    });
+    const keptId = of(kept.window).windowId;
+    root.reload();
+    await settle();
+    expect(of(root).keptWindows.map((k) => k.windowId)).toEqual([keptId]);
+    // Another child says hello with the kept window's id.
+    world.tap((data) => {
+      if (treeOp(data) !== 'hello') return [data];
+      const message = data as { params: Record<string, unknown> };
+      if (message.params['windowId'] === keptId) return [data];
+      return [{ ...message, params: { ...message.params, windowId: keptId } }];
+    });
+    const opening = of(root).open(`${A}/leaf`, {
+      remote: api,
+      handshakeTimeout: 2_000
+    });
+    await expect(until(opening)).rejects.toThrow();
+    expect(errors).toContain('invalidTree');
+    world.tap(undefined);
+    const adopted = await until(of(root).adopt(keptId, { remote: api }));
+    expect(adopted.windowId).toBe(keptId);
+  });
+
+  it('a child that comes back to the same page after a drop is still watched by its parent’s lock (A1)', async () => {
+    world.dispose();
+    newWorld(true);
+    const HB = { interval: 1_000, timeout: 3_000 };
+    registerPage(`${A}/hb`, { parent: true, heartbeat: HB });
+    const net = { stalled: false };
+    world.tap((data) => (net.stalled ? [] : [data]));
+    const root = world.tab(`${A}/root`);
+    const { window } = await open(root, '/hb', {
+      heartbeat: HB,
+      noopener: true
+    });
+    await settle(1_000);
+    net.stalled = true;
+    await settle(4_000);
+    net.stalled = false;
+    await settle(5_000);
+    expect(window.closed).toBe(false);
+    expect(of(window).path).toEqual([of(root).windowId, of(window).windowId]);
+    // The parent dies without a word: only its lock tells the child.
+    root.crash();
+    await settle(2_000);
+    expect(window.closed).toBe(true);
+  });
+
+  it('a child whose next page says hello only after the old page’s end was noticed is linked, not left listed and unlinked (A2)', async () => {
+    world.dispose();
+    newWorld(true);
+    const HB = { interval: 1_000, timeout: 3_000 };
+    registerPage(`${A}/hb`, { parent: true, heartbeat: HB });
+    const net = { stalled: false };
+    world.tap((data) => (net.stalled ? [] : [data]));
+    const root = world.tab(`${A}/root`);
+    const { window } = await open(root, '/hb', {
+      heartbeat: HB,
+      noopener: true
+    });
+    const id = of(window).windowId;
+    await settle(1_000);
+    net.stalled = true;
+    await settle(4_000);
+    // Another page waits for the child's window lock: the child's next
+    // page counts as a copy only after the grace, and says hello late.
+    const thief = world.tab(`${A}/plain`);
+    new WindowLock(asWindow(thief)).hold(id, 60_000, () => {});
+    await settle();
+    window.crashReload();
+    net.stalled = false;
+    // Checked before the crashed page's own give-up would fire: the fake
+    // world does not stop a crashed page's timers.
+    await settle(2_500);
+    const now = of(window).windowId;
+    expect(now).not.toBe(id);
+    expect(window.closed).toBe(false);
+    expect(of(root).children.map((c) => c.windowId)).toEqual([now]);
+    expect(of(window).path).toEqual([of(root).windowId, now]);
+    // Linked in the parent's state too: a close request reaches it.
+    const peer = of(root).children[0]!.peer;
+    const result = peer.closeWindow();
+    await settle(1_000);
+    expect(await result).toEqual({ closed: true });
+    expect(window.closed).toBe(true);
+  });
+
+  it('a page lock granted after link went out is sent on its own; one taken away is replaced and sent (A4, A5)', async () => {
+    world.dispose();
+    newWorld(true);
+    let first: string | undefined;
+    world.tap((data) => {
+      if (treeOp(data) !== 'link') return [data];
+      const message = data as { params: Record<string, unknown> };
+      // As if the parent's lock were granted only after its link went out.
+      first ??= message.params['lock'] as string;
+      const { lock: _, ...rest } = message.params;
+      return [{ ...message, params: rest }];
+    });
+    const root = world.tab(`${A}/root`);
+    const { window } = await open(root, '/child', { noopener: true });
+    await settle(1_000);
+    expect(first).toBeDefined();
+    // Taken away: the parent takes a new lock and sends its name (`lock`).
+    world.locksFor(A)!.steal(first!);
+    await settle(1_000);
+    // The parent dies without a word: only its new lock tells the child.
+    root.crash();
+    await settle(2_000);
+    expect(window.closed).toBe(true);
+  });
+});
+
 describe('the join wait is bounded (#92 review, finding 8)', () => {
   it('a child that connects but never says hello: open() rejects after the handshake timeout', async () => {
     world.tap((data) => (treeOp(data) === 'hello' ? [] : [data]));
@@ -1362,11 +1552,12 @@ describe('window identity without the hand-over (#92 round 2, findings 1, 5, 6)'
     root.navigate(`${A}/root`);
     const id = of(root).windowId;
     copy.navigate(`${A}/root`);
-    await settle();
+    // The copy's id is provisional until the window lock answers (a grace).
+    await settle(2_000);
     expect(of(copy).windowId).not.toBe(id);
     expect(of(root).windowId).toBe(id);
     copy.reload();
-    await settle();
+    await settle(2_000);
     expect(of(copy).windowId).not.toBe(id);
   });
 
@@ -1398,18 +1589,21 @@ describe('window identity without the hand-over (#92 round 2, findings 1, 5, 6)'
     // Another page claims the child's id while the child lives.
     const store = window.sessionStorage;
     const copy = world.tab(`${A}/plain`);
-    for (const key of ['iwpc:tree:windowId', 'iwpc:tree:handoff'])
-      copy.sessionStorage.setItem(
-        key,
-        key.endsWith('windowId')
-          ? JSON.stringify(id)
-          : JSON.stringify({ windowId: id, at: Date.now() })
-      );
+    copy.sessionStorage.setItem(
+      'iwpc:tree:slot:top',
+      JSON.stringify({ windowId: id, handoff: Date.now() })
+    );
     copy.historyLength = 2;
     copy.navigate(`${A}/root`);
-    await settle();
+    await settle(2_000);
     expect(of(copy).windowId).not.toBe(id);
-    expect(store.getItem('iwpc:tree:windowId')).toBe(JSON.stringify(id));
+    expect(
+      (
+        JSON.parse(store.getItem('iwpc:tree:slot:top') ?? '{}') as {
+          windowId?: string;
+        }
+      ).windowId
+    ).toBe(id);
     expect(of(root).children.map((c) => c.windowId)).toEqual([id]);
   });
 
@@ -1448,7 +1642,9 @@ describe('window identity without the hand-over (#92 round 2, findings 1, 5, 6)'
     // The second instance takes steps of its own.
     await until(other.open(`${A}/leaf`, { remote: api }));
     const stored = JSON.parse(
-      window.sessionStorage.getItem('iwpc:tree:parent') ?? 'null'
+      window.sessionStorage.getItem(
+        `iwpc:tree:window:${of(window).windowId}:parent`
+      ) ?? 'null'
     ) as { link?: { status?: string } } | null;
     expect(stored?.link?.status).toBe('up');
     window.reload();
@@ -1490,6 +1686,351 @@ describe('window identity without the hand-over (#92 round 2, findings 1, 5, 6)'
     root.frameElements[0]!.remove();
     root.frame(`${B}/child`);
     expect(of(last()).windowId).not.toBe(id);
+  });
+});
+
+/**
+ * The decision table of `docs/DESIGN.md` ("Window identity"), one test per
+ * row, each with and without Web Locks.
+ */
+describe('window identity: the decision table (#92 round 3)', () => {
+  function row(name: string, test: (locks: boolean) => Promise<void>): void {
+    for (const locks of [false, true]) {
+      it(`${name} (${locks ? 'with' : 'without'} Web Locks)`, async () => {
+        world.dispose();
+        newWorld(locks);
+        await test(locks);
+      });
+    }
+  }
+
+  const slot = (w: FakeWindow, place = 'top'): string | undefined =>
+    (
+      JSON.parse(
+        w.sessionStorage.getItem(`iwpc:tree:slot:${place}`) ?? '{}'
+      ) as {
+        windowId?: string;
+      }
+    ).windowId;
+  const storedParent = (w: FakeWindow, id: string): string | null =>
+    w.sessionStorage.getItem(`iwpc:tree:window:${id}:parent`);
+
+  /** `w` is a bound child of `root`: listed, and closed with it. */
+  async function boundTo(root: FakeWindow, w: FakeWindow): Promise<void> {
+    expect(w.closed).toBe(false);
+    expect(of(root).children.map((c) => c.windowId)).toContain(of(w).windowId);
+    root.closeFromOutside();
+    await settle(2_000);
+    expect(w.closed).toBe(true);
+  }
+
+  row('a reload: the id and the parent link are kept', async () => {
+    const root = world.tab(`${A}/root`);
+    const { window } = await open(root, '/child');
+    const id = of(window).windowId;
+    window.reload();
+    await settle(30_000);
+    expect(of(window).windowId).toBe(id);
+    await boundTo(root, window);
+  });
+
+  row(
+    'a crash, or a discarded tab, then a reload: the id and the parent link are kept',
+    async () => {
+      const root = world.tab(`${A}/root`);
+      const { window } = await open(root, '/child');
+      const id = of(window).windowId;
+      window.crashReload();
+      await settle(30_000);
+      expect(of(window).windowId).toBe(id);
+      window.crashReload(true);
+      await settle(30_000);
+      expect(of(window).windowId).toBe(id);
+      await boundTo(root, window);
+    }
+  );
+
+  row(
+    'a same-origin navigation: kept with iwpc on both pages, and over a page without it while the window is waited for',
+    async () => {
+      world.page(`${A}/other`, (w) => {
+        const iwpc = createIwpc(asWindow(w), { serve });
+        instances.set(w, iwpc);
+        iwpc.parent({ remote: api }).catch(() => {});
+      });
+      const root = world.tab(`${A}/root`);
+      const { window } = await open(root, '/child');
+      const id = of(window).windowId;
+      window.navigate(`${A}/other`);
+      await settle(1_000);
+      expect(of(window).windowId).toBe(id);
+      window.navigate(`${A}/plain`);
+      await settle(1_000);
+      window.navigate(`${A}/child`);
+      await settle(30_000);
+      expect(of(window).windowId).toBe(id);
+      await boundTo(root, window);
+    }
+  );
+
+  row(
+    'a same-origin navigation over a page without iwpc for longer than anything waits: a new id, no parent link',
+    async () => {
+      const root = world.tab(`${A}/root`);
+      const { window } = await open(root, '/child', { lifetime: 'detached' });
+      const id = of(window).windowId;
+      window.navigate(`${A}/plain`);
+      await settle(60_000);
+      window.navigate(`${A}/child`);
+      await settle(30_000);
+      expect(of(window).windowId).not.toBe(id);
+      expect(window.closed).toBe(false);
+    }
+  );
+
+  row(
+    'location.replace() in a popup with one history entry: the id and the parent link are kept',
+    async () => {
+      const root = world.tab(`${A}/root`);
+      const { window } = await open(root, '/child');
+      const id = of(window).windowId;
+      expect(window.historyLength).toBe(1);
+      window.replace(`${A}/child`);
+      await settle(30_000);
+      expect(of(window).windowId).toBe(id);
+      await boundTo(root, window);
+    }
+  );
+
+  row(
+    'location.replace() in a one-entry popup whose opener is closed: a new id (stated limit)',
+    async () => {
+      const root = world.tab(`${A}/root`);
+      root.open(`${A}/root`);
+      const popup = last();
+      await settle();
+      const id = of(popup).windowId;
+      root.closeFromOutside();
+      popup.replace(`${A}/root`);
+      await settle(2_000);
+      expect(of(popup).windowId).not.toBe(id);
+    }
+  );
+
+  row(
+    'a popup with an opener, iwpc created at once, then reloaded: its own id is kept, the opener’s is not taken',
+    async () => {
+      const root = world.tab(`${A}/root`);
+      const { window } = await open(root, '/child');
+      const id = of(window).windowId;
+      expect(id).not.toBe(of(root).windowId);
+      window.reload();
+      await settle(30_000);
+      expect(of(window).windowId).toBe(id);
+      await boundTo(root, window);
+    }
+  );
+
+  row(
+    'a popup with an opener whose iwpc is created only after a reload: a new id; the opener’s link is untouched',
+    async () => {
+      world.page(`${A}/lazy`, (w) => {
+        if (w.pages < 2) return;
+        const iwpc = createIwpc(asWindow(w), { serve });
+        instances.set(w, iwpc);
+      });
+      const root = world.tab(`${A}/root`);
+      const middle = await open(root, '/child');
+      const middleId = of(middle.window).windowId;
+      const before = storedParent(middle.window, middleId);
+      expect(before).not.toBeNull();
+      // The opener's own code opens it (`window.open`, `target=_blank rel=opener`).
+      middle.window.open(`${A}/lazy`);
+      const popup = last();
+      await settle(500);
+      popup.reload();
+      await settle(2_000);
+      expect(of(popup).windowId).not.toBe(middleId);
+      expect(storedParent(middle.window, middleId)).toBe(before);
+      // The opener closed meanwhile: the popup cannot ask it, and takes nothing.
+      popup.reload();
+      await settle(2_000);
+      const popupId = of(popup).windowId;
+      middle.window.closeFromOutside();
+      await settle(2_000);
+      popup.crashReload();
+      await settle(2_000);
+      expect(of(popup).windowId).not.toBe(middleId);
+      expect(of(popup).windowId).not.toBe(popupId);
+    }
+  );
+
+  row(
+    'a noopener popup: its own id from the start, kept across a reload',
+    async () => {
+      const root = world.tab(`${A}/root`);
+      const { window } = await open(root, '/child', { noopener: true });
+      const id = of(window).windowId;
+      expect(id).not.toBe(of(root).windowId);
+      window.reload();
+      await settle(30_000);
+      expect(of(window).windowId).toBe(id);
+      await boundTo(root, window);
+    }
+  );
+
+  row(
+    'a duplicated tab: a new id and no parent link; the original keeps both',
+    async () => {
+      const root = world.tab(`${A}/root`);
+      const { window } = await open(root, '/child', { lifetime: 'detached' });
+      const id = of(window).windowId;
+      const before = storedParent(window, id);
+      const copy = window.duplicate();
+      await settle(30_000);
+      expect(of(copy).windowId).not.toBe(id);
+      expect(of(window).windowId).toBe(id);
+      expect(storedParent(window, id)).toBe(before);
+      expect(of(root).children.map((c) => c.windowId)).toEqual([id]);
+      copy.reload();
+      await settle(2_000);
+      expect(of(copy).windowId).not.toBe(id);
+    }
+  );
+
+  row(
+    'a duplicated tab while the original is between pages: with Web Locks a new id; without, the same id (stated limit)',
+    async (locks) => {
+      const root = world.tab(`${A}/root`);
+      const id = of(root).windowId;
+      root.navigate(`${A}/plain`);
+      const copy = root.duplicate();
+      root.navigate(`${A}/root`);
+      await settle();
+      copy.navigate(`${A}/root`);
+      await settle(2_000);
+      expect(of(root).windowId).toBe(id);
+      if (locks) expect(of(copy).windowId).not.toBe(id);
+      else expect(of(copy).windowId).toBe(id);
+    }
+  );
+
+  for (const type of ['back_forward', 'reload', 'navigate'] as const) {
+    row(
+      `a tab restored after the browser restarts (navigation type ${type}): a new id, no parent link`,
+      async () => {
+        const root = world.tab(`${A}/root`);
+        const { window } = await open(root, '/child');
+        const id = of(window).windowId;
+        root.closeFromOutside();
+        window.closeFromOutside();
+        await settle(60_000);
+        const restored = world.restore(window, type);
+        await settle(30_000);
+        expect(of(restored).windowId).not.toBe(id);
+        expect(restored.closed).toBe(false);
+        expect(of(restored).path).toEqual([of(restored).windowId]);
+      }
+    );
+  }
+
+  row(
+    'back and forward: from the back/forward cache, or loaded again, the id and the parent link are kept',
+    async () => {
+      const root = world.tab(`${A}/root`);
+      const { window } = await open(root, '/child');
+      const id = of(window).windowId;
+      window.freeze();
+      window.thaw();
+      await settle(30_000);
+      expect(of(window).windowId).toBe(id);
+      window.navigate(`${A}/plain`);
+      window.back(`${A}/child`);
+      await settle(30_000);
+      expect(of(window).windowId).toBe(id);
+      await boundTo(root, window);
+    }
+  );
+
+  row(
+    'a prerendered page claims no id and writes nothing until it is shown',
+    async () => {
+      const tab = world.prerendered(`${A}/root`);
+      await settle(5_000);
+      expect(tab.sessionStorage.getItem('iwpc:tree:slot:top')).toBeNull();
+      tab.activate();
+      await settle(2_000);
+      expect(slot(tab)).toBe(of(tab).windowId);
+    }
+  );
+
+  row(
+    'a same-origin iframe: kept across reloads; a remounted, cloned or inserted frame is a new window and does not change the original',
+    async () => {
+      const root = world.tab(`${A}/root`);
+      root.frame(`${A}/child`);
+      const frame = last();
+      const key = root.frameElements[0]!.getAttribute('data-iwpc-frame')!;
+      const id = of(frame).windowId;
+      root.cloneFrame(0, `${A}/child`);
+      const clone = last();
+      await settle(2_000);
+      const cloneKey = root.frameElements[1]!.getAttribute('data-iwpc-frame');
+      expect(of(clone).windowId).not.toBe(id);
+      expect(cloneKey).not.toBe(key);
+      expect(slot(root, `frame:${key}`)).toBe(id);
+      expect(slot(root, `frame:${cloneKey!}`)).toBe(of(clone).windowId);
+      root.frameBefore(0, `${A}/child`);
+      await settle(2_000);
+      frame.reload();
+      await settle(2_000);
+      expect(of(frame).windowId).toBe(id);
+      clone.reload();
+      await settle(2_000);
+      expect(of(clone).windowId).not.toBe(id);
+    }
+  );
+
+  row(
+    'a cross-origin iframe: kept across a reload; after a frame is inserted before it, a new id (stated limit)',
+    async () => {
+      const root = world.tab(`${A}/root`);
+      root.frame(`${B}/child`);
+      const frame = last();
+      const id = of(frame).windowId;
+      frame.reload();
+      await settle(2_000);
+      expect(of(frame).windowId).toBe(id);
+      root.frameBefore(0, `${B}/child`);
+      const inserted = last();
+      await settle(2_000);
+      expect(of(inserted).windowId).not.toBe(id);
+      frame.reload();
+      await settle(2_000);
+      expect(of(frame).windowId).not.toBe(id);
+      expect(of(frame).windowId).not.toBe(of(inserted).windowId);
+    }
+  );
+
+  it('state no slot names, and frame slots not alive for an hour, are removed', async () => {
+    const root = world.tab(`${A}/root`);
+    root.frame(`${A}/child`);
+    const key = root.frameElements[0]!.getAttribute('data-iwpc-frame')!;
+    root.sessionStorage.setItem(
+      'iwpc:tree:window:ghost:parent',
+      JSON.stringify({})
+    );
+    root.frameElements[0]!.remove();
+    await settle(3_600_000 + 10_000);
+    root.reload();
+    await settle();
+    expect(
+      root.sessionStorage.getItem(`iwpc:tree:slot:frame:${key}`)
+    ).toBeNull();
+    expect(
+      root.sessionStorage.getItem('iwpc:tree:window:ghost:parent')
+    ).toBeNull();
+    expect(slot(root)).toBe(of(root).windowId);
   });
 });
 
@@ -1537,18 +2078,63 @@ describe('a release is a release (#92 round 2, findings 2 and 3)', () => {
     expect(window.closed).toBe(false);
   });
 
-  it('a released child whose page never comes back: the peer closes after its adopt timeout', async () => {
+  it('peer.close() while the child is between pages closes the peer at once (round 3, finding 4)', async () => {
     const root = world.tab(`${A}/root`);
     const { peer, window } = await open(root, '/child', {
       adoptTimeout: 5_000
     });
+    const states: string[] = [];
+    peer.onStateChange((state) => states.push(state));
+    window.unload();
+    await settle();
+    const call = peer.call.hang();
+    call.catch(() => {});
+    peer.close();
+    expect(peer.state).toBe('closed');
+    expect(states.at(-1)).toBe('closed');
+    await expect(call).rejects.toBeDefined();
+    await expect(peer.call.ping()).rejects.toBeDefined();
+    peer.close();
+    expect(peer.state).toBe('closed');
+  });
+
+  it('a released child whose next page comes after the release is forgotten is a new root, not closed', async () => {
+    const root = world.tab(`${A}/root`);
+    const { peer, window } = await open(root, '/child', {
+      adoptTimeout: 5_000
+    });
+    const id = of(window).windowId;
     window.unload();
     await settle();
     peer.close();
-    await settle(4_000);
-    expect(peer.state).not.toBe('closed');
-    await settle(2_000);
-    expect(peer.state).toBe('closed');
+    // Past twice the adopt timeout and the margin: nothing is kept, and
+    // the next page does not take the window over either.
+    await settle(16_000);
+    window.load();
+    await settle(30_000);
+    expect(window.closed).toBe(false);
+    expect(of(window).windowId).not.toBe(id);
+    expect(of(window).path).toEqual([of(window).windowId]);
+  });
+
+  it('attaching a window again while its release is kept: the new edge takes it', async () => {
+    const root = world.tab(`${A}/root`);
+    const ref = root.frame(`${A}/child`);
+    const frame = last();
+    const first = await until(
+      of(root).attach(asWindow(ref as never), { remote: api })
+    );
+    frame.unload();
+    await settle();
+    first.close();
+    const again = of(root).attach(asWindow(ref as never), { remote: api });
+    frame.load();
+    const peer = await until(again);
+    expect(peer.state).toBe('connected');
+    expect(of(root).children.map((c) => c.windowId)).toEqual([
+      of(frame).windowId
+    ]);
+    expect(of(frame).path).toEqual([of(root).windowId, of(frame).windowId]);
   });
 
   it('peer.close() and dispose() asked for from inside a step: the releases go first, no child closes', async () => {

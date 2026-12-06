@@ -55,14 +55,16 @@ export type TreeStep = (state: TreeState, event: TreeEvent) => TreeStepResult;
 /**
  * Environment mutants: what the shell, not `treeStep`, would get wrong
  * (the model's `MutantOpenWhileHeld`, `MutantDropCalls`,
- * `MutantNoOrphanTimer`, `MutantDropIsEnd`, `MutantNoGiveUp`).
+ * `MutantNoOrphanTimer`, `MutantDropIsEnd`, `MutantNoGiveUp`,
+ * `MutantReleaseCloses`).
  */
 export type TreeShellMutant =
   | 'openWhileHeld'
   | 'dropCalls'
   | 'noOrphanTimer'
   | 'dropIsEnd'
-  | 'noGiveUp';
+  | 'noGiveUp'
+  | 'releaseCloses';
 
 export const TREE_INVARIANTS = [
   'RefusalClosesNothing',
@@ -311,6 +313,11 @@ export function explore(options: TreeExploreOptions): TreeReport {
   /** Model `RelLives(c)`: the page that released c is still the live parent page. */
   const relLives = (w: World | Draft, c: Kid): boolean =>
     w.rel[c] === w.page[PAR[c]] + 1 && w.st[PAR[c]] === 'live';
+  /** Model `CanReturn(c)`: c may still connect to its parent's current page. */
+  const canReturn = (w: World | Draft, c: Kid): boolean =>
+    (w.st[c] === 'live' || w.st[c] === 'reloading') &&
+    (cv(w, c) === 'waiting' ||
+      (cv(w, c) === 'up' && w.ep[c] === w.page[PAR[c]]));
   const settleCall = (d: Draft, c: Kid): void => {
     if (d.cd[c] === 'pending') d.cd[c] = 'settled';
   };
@@ -628,8 +635,24 @@ export function explore(options: TreeExploreOptions): TreeReport {
         fire(d, p, { type: 'childEnded', child: c }, issues);
         push(d, `ParentDetect(${c})`, group(`ParentDetect(${c})`), issues);
       }
-      // Readopt(c)
-      if (cv(w, c) === 'waiting' && w.st[c] === 'live' && w.st[p] === 'live') {
+      // Readopt(c), or (MutantReleaseCloses) the released child's adopt
+      // timer runs out: its next page's session was ended untold.
+      if (
+        shell.has('releaseCloses') &&
+        relLives(w, c) &&
+        cv(w, c) === 'waiting' &&
+        w.st[c] === 'live'
+      ) {
+        const d = draft(w);
+        const issues: Issue[] = [];
+        d.adopt = d.adopt.filter((y) => y !== c);
+        fire(d, c, { type: 'timer', timer: { kind: 'adopt' } }, issues);
+        push(d, `Readopt(${c})`, group(`Readopt(${c})`), issues);
+      } else if (
+        cv(w, c) === 'waiting' &&
+        w.st[c] === 'live' &&
+        w.st[p] === 'live'
+      ) {
         const d = draft(w);
         const issues: Issue[] = [];
         d.ep[c] = d.page[p];
@@ -797,6 +820,14 @@ export function explore(options: TreeExploreOptions): TreeReport {
         d.rel[c] = w.page[p] + 1;
         fire(d, p, { type: 'releaseChild', child: c }, issues);
         push(d, `ParentRelease(${c})`, NONE, issues);
+      }
+      // ForgetRelease(c): the remnant that keeps a release ends
+      if (relLives(w, c) && !canReturn(w, c)) {
+        const d = draft(w);
+        const issues: Issue[] = [];
+        d.rel[c] = 0;
+        fire(d, p, { type: 'childForgotten', child: c }, issues);
+        push(d, `ForgetRelease(${c})`, NONE, issues);
       }
       // ChildRelease(c)
       if (releasers.includes(c) && cv(w, c) === 'up' && w.st[c] === 'live') {

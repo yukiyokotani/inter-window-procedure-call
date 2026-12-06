@@ -125,8 +125,10 @@ async function addFrame(
 }
 const parentOrigin = query.get('parentOrigin');
 
+// The id is provisional until the window lock answers: read it each time.
+Object.defineProperty(t, 'windowId', { get: () => iwpc.windowId });
+
 Object.assign(t, {
-  windowId: iwpc.windowId,
   path: () => iwpc.path,
   parent:
     query.get('parent') === '1'
@@ -206,7 +208,7 @@ Object.assign(t, {
   dispose: () => iwpc.dispose(),
   lifetimeOf: (windowId) => peers.get(windowId)?.lifetime ?? null,
   peerStates: (windowId) => states.get(windowId) ?? []
-} satisfies Omit<TreePage, 'refuse'>);
+} satisfies Omit<TreePage, 'refuse' | 'windowId'>);
 
 (window as unknown as { t: TreePage }).t = t;
 document.body.dataset['ready'] = '';
