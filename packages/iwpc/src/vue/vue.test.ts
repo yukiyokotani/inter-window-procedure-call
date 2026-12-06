@@ -24,6 +24,7 @@ import {
   isDisposed,
   openNoopenerParent,
   parentApi,
+  pendingParent,
   reloadablePeer,
   tick,
   trackChannels
@@ -123,6 +124,14 @@ describe('useIwpc', () => {
     expect(instance).not.toBeNull();
     scope.stop();
     expect(isDisposed(instance)).toBe(true);
+  });
+
+  it('with no window (a server render) nothing is created, even with a host', () => {
+    const host = window;
+    vi.stubGlobal('window', undefined);
+    const scope = effectScope();
+    expect(scope.run(() => useIwpc({ host }))?.value).toBeNull();
+    scope.stop();
   });
 
   it('serves the contract it was given', async () => {
@@ -257,6 +266,64 @@ describe('useParent', () => {
     root.unmount();
     await vi.waitFor(() => expect(child.state).not.toBe('connected'));
     parentIwpc.dispose();
+  });
+});
+
+describe('useParent while parent() is pending', () => {
+  it('unmounting first leaves nothing on the peer that arrives later', async () => {
+    const pending = pendingParent();
+    const { result, unmount } = mount(() =>
+      useParent(pending.iwpc, { remote: parentApi })
+    );
+    expect(pending.calls).toHaveLength(1);
+    unmount();
+    const fake = fakePeer('connected');
+    pending.calls[0]?.resolve(fake.peer);
+    await tick();
+    expect(fake.listeners.size).toBe(0);
+    expect(result.state.value).toBe('connecting');
+    expect(result.peer.value).toBeNull();
+  });
+
+  it('swapping the instance ignores the answer of the previous one', async () => {
+    const a = pendingParent();
+    const b = pendingParent();
+    const iwpc = shallowRef<Iwpc | null>(a.iwpc);
+    const { result, unmount } = mount(() =>
+      useParent(iwpc, { remote: parentApi })
+    );
+    iwpc.value = b.iwpc;
+    const stale = fakePeer('connected');
+    a.calls[0]?.resolve(stale.peer);
+    await tick();
+    expect(stale.listeners.size).toBe(0);
+    expect(result.state.value).toBe('connecting');
+    expect(result.peer.value).toBeNull();
+
+    const live = fakePeer('connected');
+    b.calls[0]?.resolve(live.peer);
+    await tick();
+    expect(result.peer.value).toBe(live.peer);
+    expect(result.state.value).toBe('connected');
+    live.set('reconnecting');
+    expect(result.state.value).toBe('reconnecting');
+    unmount();
+    expect(live.listeners.size).toBe(0);
+  });
+
+  it('a scope stopped by a sync watcher of the peer leaves no listener', async () => {
+    const pending = pendingParent();
+    const scope = effectScope();
+    scope.run(() => {
+      const { peer } = useParent(pending.iwpc, { remote: parentApi });
+      watch(peer, (current) => current !== null && scope.stop(), {
+        flush: 'sync'
+      });
+    });
+    const fake = fakePeer('connected');
+    pending.calls[0]?.resolve(fake.peer);
+    await tick();
+    expect(fake.listeners.size).toBe(0);
   });
 });
 

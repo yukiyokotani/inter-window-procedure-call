@@ -671,7 +671,7 @@ export function useParentPage() {
 
 What to know:
 
-- The instance is created in `onMounted`, so the ref is `null` in the first render on the client as it is on the server, and hydration sees the same output. Called outside a component (in a detached `effectScope`), `useIwpc` creates the instance at once.
+- The instance is created in `onMounted`, so the ref is `null` in the first render on the client as it is on the server, and hydration sees the same output. Called outside a component (in a detached `effectScope`), `useIwpc` creates the instance at once. Where there is no global `window` (a server) nothing is created, with or without `host`.
 - Options are plain objects read once: `useIwpc` reads its options when the instance is created, `useParent` when it connects. They are not reactive, and there is no retry when they change.
 - Keep peers and buses in `shallowRef`. Wrapping one in `ref` or `reactive` makes Vue proxy it, and the proxy is not the object the library handed out.
 - `useParent` never closes the connection when its component unmounts: the connection belongs to the `Iwpc`, which the scope that called `useIwpc` disposes. Use one `useIwpc` per window and share its ref with `provide` / `inject`.

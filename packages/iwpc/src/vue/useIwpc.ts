@@ -22,7 +22,8 @@ export type UseIwpcOptions<S extends ContractDefinition = ContractDefinition> =
  * `provide` / `inject`.
  *
  * Outside a component (in an `effectScope`) there is no mount to wait for:
- * the instance is created at once, and disposed when the scope stops.
+ * the instance is created at once, and disposed when the scope stops. With
+ * no global `window` (a server) nothing is created, whatever `host` is.
  *
  * ```ts
  * const iwpc = useIwpc({ serve: implement(childApi, handlers) });
@@ -39,7 +40,7 @@ export function useIwpc<S extends ContractDefinition = ContractDefinition>(
   };
   // `onMounted` does not run on the server.
   if (getCurrentInstance() !== null) onMounted(create);
-  else if (!isServer() || options.host !== undefined) create();
+  else if (!isServer()) create();
   onScopeDispose(() => {
     ended = true;
     const current = iwpc.value;
