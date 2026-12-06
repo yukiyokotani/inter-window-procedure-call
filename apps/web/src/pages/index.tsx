@@ -354,13 +354,12 @@ function Verification() {
                 <li>
                   Mutation testing of the model. For each property there is a
                   model broken on purpose (a mutant), and the check has to
-                  report it. This tests the check itself: each property does
-                  fail when the protocol is wrong.
+                  report it as a violation, which shows that the check works.
                 </li>
                 <li>
                   A test explores the state machine of the implementation (
-                  <code className={CODE}>step</code>) against the same model, so
-                  the code follows the model.
+                  <code className={CODE}>step</code>) against the same model,
+                  within the bounds the test uses.
                 </li>
                 <li>
                   Playwright tests run the library in real browsers: Chromium,
@@ -373,11 +372,11 @@ function Verification() {
                   が、上限の範囲で到達可能な状態をすべて探索し、各性質を検査します。これをプルリクエストごとに実行しています。
                 </li>
                 <li>
-                  モデルのミューテーションテスト。性質ごとに、意図的に壊したモデル（ミュータント）を用意し、検査がそれを違反として報告することを要求します。これは検査そのものを確かめるためのもので、プロトコルが誤っていれば各性質が実際に破れることを確認しています。
+                  モデルのミューテーションテスト。性質ごとに、意図的に壊したモデル（ミュータント）を用意し、検査がそれを違反として報告することを要求します。検査が機能していることを確かめるためのものです。
                 </li>
                 <li>
                   実装の状態機械（<code className={CODE}>step</code>
-                  ）を、テストで同じモデルと突き合わせて探索し、コードがモデルどおりに動くことを確認しています。
+                  ）を、テストで同じモデルと突き合わせて探索しています。対象は、テストで設定した上限の範囲です。
                 </li>
                 <li>
                   実際のブラウザー（Chromium、Firefox、WebKit）で、Playwright
