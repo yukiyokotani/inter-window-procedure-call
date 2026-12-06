@@ -33,7 +33,8 @@ describe('a transport whose close() throws', () => {
   // close() rethrows 'close boom'; afterwards `peer.state === 'connected'`
   // (also after a second close()), no listener hears `closed`.
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/46
-  it.fails('peer.close() still reaches closed and does not throw', async () => {
+  // Fixed (#46): the error is rethrown asynchronously; the peer closes.
+  it('peer.close() still reaches closed and does not throw', async () => {
     const [inner, other] = createMemoryTransportPair();
     const throwing: Transport = {
       send: (m, t) => inner.send(m, t),
@@ -59,6 +60,17 @@ describe('a transport whose close() throws', () => {
     const peer = (await pp) as Peer<typeof api>;
     const states: string[] = [];
     peer.onStateChange((s) => states.push(s));
+    // The transport's error is rethrown asynchronously (like a listener's).
+    const rethrown: unknown[] = [];
+    const microtask = vi
+      .spyOn(globalThis, 'queueMicrotask')
+      .mockImplementation((task) => {
+        try {
+          task();
+        } catch (error) {
+          rethrown.push(error);
+        }
+      });
     let thrown: unknown;
     try {
       peer.close();
@@ -71,8 +83,13 @@ describe('a transport whose close() throws', () => {
       // second attempt
     }
     await vi.advanceTimersByTimeAsync(0);
+    microtask.mockRestore();
     expect(peer.state).toBe('closed');
     expect(states).toEqual(['closed']);
     expect(thrown).toBeUndefined();
+    expect(rethrown.length).toBeGreaterThan(0);
+    expect(rethrown.every((e) => (e as Error).message === 'close boom')).toBe(
+      true
+    );
   });
 });

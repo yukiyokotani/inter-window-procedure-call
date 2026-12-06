@@ -57,7 +57,8 @@ CONSTANTS
     MutantNoRequestMemory,  \* the callee drops a repeated request id only while its handler runs
     MutantFreezeKeepsSession, \* pagehide/pageshow with persisted do nothing (the session is kept)
     MutantNoPin,            \* a pinned parent accepts $/connect from any child page
-    MutantSharedIdSpace     \* $/connect ids and call ids are drawn from one space
+    MutantSharedIdSpace,    \* $/connect ids and call ids are drawn from one space
+    MutantTimeoutNoCancel   \* a call's timeout sends no $/cancel
 
 ASSUME
     /\ MaxEpoch \in Nat \ {0}
@@ -290,15 +291,20 @@ CallWhileDisconnected(r) ==
     /\ st[r] # "connected"
     /\ UNCHANGED vars
 
-\* callTimeout: the call's timer fires.
+\* callTimeout: the call's timer fires.  Rejects locally and, like an abort,
+\* sends $/cancel so the callee's handler stops (rule R17).
 CallTimeout(r, k) ==
     /\ ~MutantNoTimeout
     /\ Runs(r)
     /\ calls[r][k].st = "pending"
     /\ calls' = [calls EXCEPT ![r][k] = Settled(@, "timeout", 0)]
+    /\ IF MutantTimeoutNoCancel
+       THEN UNCHANGED <<chan, loud>>
+       ELSE /\ chan' = Post(chan, link[r], Other(r), Msg("cancel", calls[r][k].id, 0, link[r]))
+            /\ loud' = Loud(r)
     /\ UNCHANGED <<envVars, st, link, issued, handlers, seen, attempt, sends,
-                   accepted, pinned, open, nextLink, hs, hsBack, held, chan, nextUid,
-                   aborts, answers, runs, loud>>
+                   accepted, pinned, open, nextLink, hs, hsBack, held, nextUid,
+                   aborts, answers, runs>>
 
 \* abort: the call's AbortSignal fires.  Rejects locally, sends $/cancel.
 CallAbort(r, k) ==
@@ -870,6 +876,25 @@ SettleOnce ==
 NoStaleDelivery ==
     \A r \in Roles : \A k \in Slots(r) :
         calls[r][k].how = "ok" => calls[r][k].resp = calls[r][k].uid
+
+\* The caller gave up on call u (it timed out or was aborted).
+GaveUp(u) ==
+    \E r \in Roles : \E k \in Slots(r) :
+        /\ calls[r][k].uid = u
+        /\ calls[r][k].st = "settled"
+        /\ calls[r][k].how \in {"timeout", "abort"}
+
+\* A handler for call u runs and its signal has not been aborted.
+Unaborted(u) == \E r \in Roles : \E h \in handlers[r] : h.uid = u /\ ~h.aborted
+
+\* Once the caller gives up on a call, the callee's handler for it is
+\* eventually aborted (or ends, or its page goes away or into the cache),
+\* when no message is lost (rule R17).
+GiveUpReachesHandler ==
+    MaxFaults = 0 =>
+        \A u \in Uids :
+            (GaveUp(u) /\ Unaborted(u))
+                ~> (~Unaborted(u) \/ ~pageAlive \/ frozen["parent"] \/ frozen["child"])
 
 \* Every call that is pending eventually settles (or its page is gone).
 EventualSettle ==

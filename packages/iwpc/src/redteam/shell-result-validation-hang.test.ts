@@ -41,7 +41,8 @@ describe('result validation has no deadline', () => {
   // close). Observed: it never settles, even after its 100 ms timeout and
   // after peer.close().
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/50
-  it.fails('a call whose result schema never settles still ends', async () => {
+  // Fixed (#50): validation ends at the call's deadline and on close.
+  it('a call whose result schema never settles still ends', async () => {
     const [a, b] = createMemoryTransportPair();
     const childIwpc = createIwpc(window, {
       serve: implement(served, {

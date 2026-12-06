@@ -96,6 +96,39 @@ export class Graph {
   }
 
   /** Strongly connected components of the subgraph on `keep` (iterative Tarjan). */
+  /**
+   * States where `keep` holds that a path through `keep` states reaches from
+   * a state where `from` holds (`from` implies `keep`). For `P ~> Q`: with
+   * `from = P` and `keep = ~Q`, `P ~> Q` fails iff a fair cycle lies inside
+   * the result.
+   */
+  reachableWithin(
+    from: (state: number) => boolean,
+    keep: (state: number) => boolean
+  ): Uint8Array {
+    const n = this.states;
+    const mark = new Uint8Array(n);
+    const stack: number[] = [];
+    for (let s = 0; s < n; s++) {
+      if (from(s) && keep(s)) {
+        mark[s] = 1;
+        stack.push(s);
+      }
+    }
+    while (stack.length > 0) {
+      const s = stack.pop() as number;
+      const end = this.offsets[s + 1] ?? 0;
+      for (let e = this.offsets[s] ?? 0; e < end; e++) {
+        const t = this.targets[e] ?? -1;
+        if (t >= 0 && mark[t] === 0 && keep(t)) {
+          mark[t] = 1;
+          stack.push(t);
+        }
+      }
+    }
+    return mark;
+  }
+
   private components(keep: (state: number) => boolean): number[][] {
     const n = this.states;
     const index = new Int32Array(n).fill(-1);

@@ -67,13 +67,15 @@ describe('README: errors', () => {
   // array (reachable with a cast or from JS) is answered -32600 and the
   // caller's promise rejects with IwpcProtocolError ('remoteRejected').
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/49
-  it.fails('a call never rejects with IwpcProtocolError (README.md:238)', async () => {
+  // Decided (#49): the behaviour stays, the README now lists it: a call the
+  // other side answers -32600 rejects with IwpcProtocolError.
+  it('a call answered "invalid request" rejects with IwpcProtocolError, as documented', async () => {
     const { peer, dispose } = await pair();
     const error: unknown = await peer.call
       .add(5 as unknown as { a: number; b: number })
       .catch((e: unknown) => e);
     dispose();
-    expect(error).not.toBeInstanceOf(IwpcProtocolError);
+    expect(error).toBeInstanceOf(IwpcProtocolError);
   });
 
   it('a thrown handler error arrives as IwpcRemoteError without the remote stack', async () => {
@@ -107,7 +109,8 @@ describe('README: open / attach / parent', () => {
   // disposed instance with no opener rejects IwpcHandshakeError instead
   // (iwpc.ts:326-334 builds the handshake before start() checks `disposed`).
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/49
-  it.fails('parent() after dispose() rejects with IwpcDisposedError', async () => {
+  // Fixed (#49): parent() checks `disposed` first.
+  it('parent() after dispose() rejects with IwpcDisposedError', async () => {
     const iwpc = createIwpc(window);
     iwpc.dispose();
     await expect(iwpc.parent({ remote: noApi })).rejects.toBeInstanceOf(
@@ -119,7 +122,8 @@ describe('README: open / attach / parent', () => {
   // throws TypeError synchronously (not a rejected promise), leaving an
   // orphan popup (iwpc.ts:267-281: host.open before checkOrigin).
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/47
-  it.fails('open() with origin "*" refuses before opening a window', () => {
+  // Fixed (#47): options and the signal are checked before any window opens.
+  it('open() with origin "*" refuses before opening a window', () => {
     const fakeChild = { closed: false, postMessage() {} };
     const open = vi
       .spyOn(window, 'open')
@@ -140,7 +144,8 @@ describe('README: open / attach / parent', () => {
   // but still opens the popup (window mode: host.open before start();
   // noopener: start() rejects, then `if (!disposed) host.open(...)`).
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/47
-  it.fails.each([false, true])(
+  // Fixed (#47).
+  it.each([false, true])(
     'open() with an aborted signal does not open a window (noopener=%s)',
     async (noopener) => {
       const fakeChild = { closed: false, postMessage() {} };
@@ -212,7 +217,8 @@ describe('DESIGN: "ids come from crypto.randomUUID"', () => {
   // needs a secure context. Simulated by removing randomUUID, keeping
   // getRandomValues (which insecure contexts do have).
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/42
-  it.fails('connect() works where crypto.randomUUID is unavailable (non-secure context)', async () => {
+  // Fixed (#42): createEpoch falls back to crypto.getRandomValues.
+  it('connect() works where crypto.randomUUID is unavailable (non-secure context)', async () => {
     const real = globalThis.crypto;
     vi.stubGlobal('crypto', {
       getRandomValues: real.getRandomValues.bind(real)

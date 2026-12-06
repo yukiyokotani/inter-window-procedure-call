@@ -211,8 +211,10 @@ function onAbort(state: PeerState, ref: CallRef): StepResult {
 }
 
 /**
- * `CallTimeout(r, k)`; also `sendFailed`, a refinement with the same shape
- * (the call settles, nothing is sent) and another error kind.
+ * `CallTimeout(r, k)`: reject locally and, like an abort, send `$/cancel` so
+ * the callee's handler stops (R17). Also `sendFailed`, a refinement with the
+ * same shape and another error kind, which sends nothing (the transport just
+ * refused a message).
  */
 function onCallFailed(
   state: PeerState,
@@ -230,7 +232,13 @@ function onCallFailed(
       pending: session.pending.filter((c) => c !== call)
     }),
     kind === 'timeout'
-      ? [settleError(ref, kind)]
+      ? [
+          settleError(ref, kind),
+          send(
+            session.transport,
+            notification(ReservedMethod.Cancel, { id: call.id })
+          )
+        ]
       : [clear({ kind: 'call', ref }), settleError(ref, kind)]
   ];
 }

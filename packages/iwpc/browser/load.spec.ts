@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 
 import {
   call,
+  childLab,
   expect,
   labParent,
   measure,
@@ -109,6 +110,13 @@ for (const mode of modes) {
           { ms: 60_000 },
           { timeout: 5_000 }
         );
+        // Close only once the call is in flight (the child's handler runs):
+        // a call made after the parent saw the window close is made on a
+        // closed peer and rejects with IwpcDisposedError, which is right
+        // (#60) but not what this test measures.
+        await expect
+          .poll(() => childLab(kid, (lab) => lab.runs))
+          .toBeGreaterThan(0);
         await kid.close();
         const r = await pending;
         outcomes.push(r.ok ? 'ok' : r.error);
