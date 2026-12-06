@@ -1,26 +1,77 @@
 name: Release
 
-# Publishes @silurus/iwpc to npm whenever a tag matching `v*.*.*` is pushed.
-# The tag must match the `version` field in packages/iwpc/package.json.
+# Publishes @silurus/iwpc to npm, with a provenance attestation, after the
+# whole of ci.yml has passed on the commit of the release tag.
 #
-# Required secrets:
-#   NPM_TOKEN — an automation token from https://www.npmjs.com/settings/<account>/tokens
-#               with publish access to the @silurus scope.
+# Two ways to start it, which do the same thing:
+#   - push a tag `vX.Y.Z`;
+#   - run it by hand with `tag` set to a tag that already exists (to publish
+#     again after a failed run). The branch it is started from does not
+#     matter: every job checks out the tag.
+#
+# The tag must equal `v` + the `version` field of packages/iwpc/package.json
+# at that tag.
+#
+# Required secret:
+#   NPM_TOKEN: an automation token from https://www.npmjs.com/settings/<account>/tokens
+#              with publish access to the @silurus scope.
 on:
   push:
     tags:
       - 'v*.*.*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag to publish, for example v0.3.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
+  tag:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.check.outputs.ref }}
+    steps:
+      # Fails here when the tag does not exist.
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+
+      - name: Tag is vX.Y.Z and matches the package version
+        id: check
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: .github/scripts/check-release-tag.sh "$TAG" packages/iwpc/package.json >> "$GITHUB_OUTPUT"
+
+  ci:
+    # Lint, typecheck, unit tests, package checks, the protocol model, the
+    # Pages build and both browser suites: the same jobs a pull request runs.
+    name: CI
+    needs: tag
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.tag.outputs.ref }}
+
   publish:
     name: Publish to npm
+    needs: [tag, ci]
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # For the provenance attestation.
       id-token: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.ref }}
 
       - uses: pnpm/action-setup@v4
         with:
@@ -34,20 +85,10 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Verify tag matches package version
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          pkg_version=$(node -p "require('./packages/iwpc/package.json').version")
-          if [ "$tag" != "$pkg_version" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match package version $pkg_version" >&2
-            exit 1
-          fi
-
-      - name: Test
-        run: pnpm --filter @silurus/iwpc test
-
+      # `prepack` builds the library. --no-git-checks: the checkout is a
+      # detached tag, not a branch.
       - name: Publish
         working-directory: packages/iwpc
-        run: pnpm publish --access public --no-git-checks
+        run: pnpm publish --access public --no-git-checks --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
