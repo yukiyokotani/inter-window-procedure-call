@@ -8,13 +8,15 @@ Aborting does two things. The call rejects locally with `IwpcAbortError`, and a 
 
 The cancelled request is answered once, with error `-32001`, as soon as it is cancelled. The caller has already rejected and ignores that answer. Whatever the handler returns or throws afterwards is dropped.
 
-In 0.x, aborting only abandoned the local promise and the remote handler kept running.
+A call that times out does the same: it rejects with `IwpcTimeoutError` and sends `$/cancel`, so a handler the caller gave up on does not run on until the session ends.
+
+In 0.x, aborting or timing out only abandoned the local promise and the remote handler kept running.
 
 ## The handler's signal {#signal}
 
 `ctx.signal` aborts in two cases:
 
-- The caller cancelled the call.
+- The caller gave up on the call: it aborted it, or its `timeout` elapsed.
 - The session ended: the caller reloaded, closed, or the connection was lost. The handler can release what it holds.
 
 For a notification handler there is no caller waiting, so the signal aborts only when the session ends. A handler's signal aborts at most once.

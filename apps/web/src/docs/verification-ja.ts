@@ -80,6 +80,11 @@ export const PROPERTIES_JA: Record<
     mutant:
       '`MutantNoPin`: ピン留めされた親が、どの子ページからの `$/connect` も受理する。'
   },
+  GiveUpReachesHandler: {
+    says: '呼び出し側がタイムアウトか abort で呼び出しを打ち切ると、メッセージが失われない限り、相手側のそのハンドラーはいずれ abort されます。',
+    harm: 'タイムアウトのたびに再試行する呼び出し側がいると、相手側には確定しないハンドラーが積み上がり、セッションが終わるまでメモリ、タイマー、処理を抱え続けます（#43）。',
+    mutant: '`MutantTimeoutNoCancel`: タイムアウト時に `$/cancel` を送らない。'
+  },
   IdSpaces: {
     says: '子ページの呼び出しが、そのページの `$/connect` の試行と同じ id を持つことはありません。',
     harm: '`iwpc.connect`（トランスポートが 1 本）で、子が呼び出しへの応答を `$/connect` の結果として受け取る。呼び出しと ping が 1 回おきにタイムアウトします（#38）。',

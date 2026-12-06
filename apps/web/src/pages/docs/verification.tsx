@@ -196,8 +196,9 @@ function English() {
           </li>
           <li>
             <strong>Calls.</strong> Both sides call. A call is pending until its
-            response, its timeout, its abort (which sends <code>$/cancel</code>
-            ), dispose, or the end of the session settles it.
+            response, its timeout or its abort (either sends{' '}
+            <code>$/cancel</code>), dispose, or the end of the session settles
+            it.
           </li>
           <li>
             <strong>Handlers.</strong> A request starts a handler, and{' '}
@@ -532,8 +533,8 @@ function Japanese() {
           </li>
           <li>
             <strong>呼び出し。</strong>
-            両側が呼び出しを行います。呼び出しは、レスポンス、タイムアウト、abort（
-            <code>$/cancel</code>{' '}
+            両側が呼び出しを行います。呼び出しは、レスポンス、タイムアウトまたは
+            abort（どちらも <code>$/cancel</code>{' '}
             を送る）、dispose、セッションの終了のいずれかで確定するまで保留になります。
           </li>
           <li>
