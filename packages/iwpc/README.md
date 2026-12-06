@@ -771,7 +771,8 @@ What to know:
 - The instance is created in an effect, which the server builds of Solid do not run: the accessor returns `null` there and in the component body. In Solid 2 an effect runs at the next flush, so the instance appears a microtask after the component function returned.
 - Options are plain objects read once (`createWindowIwpc` when the instance is created, `createParent` when it connects). They are not reactive.
 - Solid 2 reads a function passed to a setter as an updater. Peers and buses are objects, but write `setChild(() => peer)` as above if you keep one in a signal and want to be independent of that.
-- After the owner is disposed the accessors are not reset: they keep returning the last instance or bus, which is disposed or closed.
+- After the owner is disposed the accessors return `null`.
+- When `name` or the instance changes, `createBus` closes the previous bus only once the accessor returns the new one (in Solid 2 that is after the flush), so no effect reads a closed bus.
 - `createParent` never closes the connection when its owner is disposed: the connection belongs to the `Iwpc`. Use one `createWindowIwpc` per window and share its accessor through context.
 - Not covered by the package's tests: rendering to the DOM (the tests run the primitives under `createRoot`, without JSX), hydration, and Solid 2's async features (`Loading` boundaries, transitions).
 

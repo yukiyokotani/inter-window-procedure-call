@@ -22,12 +22,14 @@ export function createBus<C extends BusContract>(
   contract: C
 ): Accessor<Bus<C> | null> {
   const [bus, setBus] = createValue<Bus<C> | null>(null);
-  let current: Bus<C> | null = null;
+  /** The bus last opened; the accessor returns it once the write is committed. */
+  let opened: Bus<C> | null = null;
+  /** Buses that were replaced and are closed once the accessor has moved on. */
+  const replaced: Bus<C>[] = [];
   const replace = (next: Bus<C> | null): void => {
-    const previous = current;
-    current = next;
+    if (opened !== null) replaced.push(opened);
+    opened = next;
     setBus(next);
-    previous?.close();
   };
   watch(
     () => [read(iwpc), read(name)] as const,
@@ -39,10 +41,21 @@ export function createBus<C extends BusContract>(
       );
     }
   );
-  // The accessor is not reset: a disposed owner has no readers left.
+  // A replaced bus is closed here, not in `replace`: in Solid 2 a write made
+  // in an effect is readable only after the flush, so until this effect
+  // sees the new bus, other effects still read (and may use) the old one.
+  watch(bus, (current) => {
+    for (const old of replaced.splice(0)) {
+      // Still what the accessor returns (a newer write is pending): later.
+      if (old === current) replaced.push(old);
+      else old.close();
+    }
+  });
   onCleanup(() => {
-    current?.close();
-    current = null;
+    for (const old of replaced.splice(0)) old.close();
+    opened?.close();
+    opened = null;
+    setBus(null);
   });
   return bus;
 }

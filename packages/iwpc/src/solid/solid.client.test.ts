@@ -20,6 +20,7 @@ import {
   isDisposed,
   openNoopenerParent,
   parentApi,
+  pendingParent,
   reloadablePeer,
   tick,
   trackChannels
@@ -248,6 +249,56 @@ describe('createParent', () => {
   });
 });
 
+describe('createParent while parent() is pending', () => {
+  it('disposing first leaves nothing on the peer that arrives later', async () => {
+    const pending = pendingParent();
+    const { result, unmount } = mount(() =>
+      createParent(pending.iwpc, { remote: parentApi })
+    );
+    expect(pending.calls).toHaveLength(1);
+    unmount();
+    flush();
+    const fake = fakePeer('connected');
+    pending.calls[0]?.resolve(fake.peer);
+    await tick();
+    flush();
+    expect(fake.listeners.size).toBe(0);
+    expect(result.state()).toBe('connecting');
+    expect(result.peer()).toBeNull();
+  });
+
+  it('swapping the instance ignores the answer of the previous one', async () => {
+    const a = pendingParent();
+    const b = pendingParent();
+    const [iwpc, setIwpc] = createSignal<Iwpc | null>(a.iwpc);
+    const { result, unmount } = mount(() =>
+      createParent(iwpc, { remote: parentApi })
+    );
+    setIwpc(() => b.iwpc);
+    flush();
+    const stale = fakePeer('connected');
+    a.calls[0]?.resolve(stale.peer);
+    await tick();
+    flush();
+    expect(stale.listeners.size).toBe(0);
+    expect(result.state()).toBe('connecting');
+    expect(result.peer()).toBeNull();
+
+    const live = fakePeer('connected');
+    b.calls[0]?.resolve(live.peer);
+    await tick();
+    flush();
+    expect(result.peer()).toBe(live.peer);
+    expect(result.state()).toBe('connected');
+    live.set('reconnecting');
+    flush();
+    expect(result.state()).toBe('reconnecting');
+    unmount();
+    flush();
+    expect(live.listeners.size).toBe(0);
+  });
+});
+
 describe('createBus and createBusListener', () => {
   it('delivers emits from another window while the owner lives', async () => {
     const received: number[] = [];
@@ -297,6 +348,74 @@ describe('createBus and createBusListener', () => {
     expect(seen.slice(-2)).toEqual(['a', 'b']);
     unmount();
     expect(log).toEqual(['open a', 'open b', 'close a', 'close b']);
+  });
+
+  // Review of #79. In Solid 2 a write made in an effect is not readable
+  // until the flush ends, so another effect of the same flush still reads
+  // the previous bus: it must not be closed yet.
+  it('no effect ever reads a closed bus when the name or the instance changes', () => {
+    const fakeIwpc = (tag: string) =>
+      ({
+        bus: (busName: string) => {
+          const bus = {
+            name: `${tag}:${busName}`,
+            closed: false,
+            close: () => (bus.closed = true)
+          };
+          return bus;
+        }
+      }) as unknown as Iwpc;
+    type FakeBus = { name: string; closed: boolean };
+    const [name, setName] = createSignal('a');
+    const [iwpc, setIwpc] = createSignal(fakeIwpc('one'));
+    const read: string[] = [];
+    const { result, unmount } = mount(() => {
+      const bus = createBus(iwpc, name, events);
+      // Runs after createBus's effect in the same flush.
+      watch(
+        () => [name(), iwpc()] as const,
+        () => {
+          const current = solid.untrack(bus) as unknown as FakeBus | null;
+          if (current !== null) {
+            read.push(`${current.name}:${current.closed ? 'closed' : 'open'}`);
+          }
+        }
+      );
+      return bus;
+    });
+    const first = result() as unknown as FakeBus;
+    setName('b');
+    flush();
+    const second = result() as unknown as FakeBus;
+    expect(second.name).toBe('one:b');
+    setIwpc(() => fakeIwpc('two'));
+    flush();
+    const third = result() as unknown as FakeBus;
+    expect(third.name).toBe('two:b');
+    expect(read.filter((entry) => entry.endsWith(':closed'))).toEqual([]);
+    // Once the new bus is what the accessor returns, the old one is closed.
+    expect([first.closed, second.closed, third.closed]).toEqual([
+      true,
+      true,
+      false
+    ]);
+    unmount();
+    flush();
+    expect(third.closed).toBe(true);
+  });
+
+  it('after the owner is disposed the accessors return null', () => {
+    const { result, unmount } = mount(() => {
+      const iwpc = createWindowIwpc();
+      return { iwpc, bus: createBus(iwpc, 'solid-null', events) };
+    });
+    flush();
+    expect(result.iwpc()).not.toBeNull();
+    expect(result.bus()).not.toBeNull();
+    unmount();
+    flush();
+    expect(result.iwpc()).toBeNull();
+    expect(result.bus()).toBeNull();
   });
 
   it('fast mount and unmount leaks no BroadcastChannel', () => {

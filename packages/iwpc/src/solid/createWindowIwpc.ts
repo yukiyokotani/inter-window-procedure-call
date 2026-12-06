@@ -37,8 +37,10 @@ export function createWindowIwpc<
     () => {
       const instance = createHostIwpc(options);
       setIwpc(instance);
-      // The accessor is not reset: a disposed owner has no readers left.
-      return () => instance.dispose();
+      return () => {
+        setIwpc(null);
+        instance.dispose();
+      };
     }
   );
   return iwpc;
