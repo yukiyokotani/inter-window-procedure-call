@@ -1,8 +1,8 @@
-import { implement } from '@silurus/iwpc';
-import { useIwpc, useParent } from '@silurus/iwpc/react';
+import type { PeerStatus } from '@silurus/iwpc';
 import { useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
+import { PlainTsNote } from '@/components/plain-ts-note';
 import {
   Card,
   CardContent,
@@ -13,7 +13,8 @@ import {
 import { WindowFrame, type Session } from '@/components/window-frame';
 import type { Highlighted } from '@/lib/highlight';
 import { tr } from '@/lib/i18n';
-import { childApi, parentApi } from '@/snippets/fanout/contract';
+import { useStarted } from '@/lib/use-started';
+import { startChild } from '@/snippets/fanout/child';
 
 type Props = {
   session: Session;
@@ -23,10 +24,11 @@ type Props = {
 
 export function FanoutChildBody({ session, contract, snippet }: Props) {
   const [count, setCount] = useState(0);
-  const iwpc = useIwpc({
-    serve: implement(childApi, { increment: () => setCount((c) => c + 1) })
-  });
-  const { state } = useParent(iwpc, { remote: parentApi });
+  const [state, setState] = useState<PeerStatus>('connecting');
+  // The iwpc part is the plain module in `snippets/fanout/child.ts`.
+  useStarted((guard) =>
+    startChild({ count: guard(setCount), parent: guard(setState) })
+  );
 
   return (
     <WindowFrame
@@ -73,12 +75,12 @@ export function FanoutChildBody({ session, contract, snippet }: Props) {
         <CardHeader>
           <CardTitle>{tr('Code', 'コード')}</CardTitle>
           <CardDescription>
-            {tr('The child side.', '子側のコードです。')}
+            {tr('The child side.', '子側のコードです。')} <PlainTsNote />
           </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-col gap-3'>
           <CodeBlock snippet={contract} filename='contract.ts' />
-          <CodeBlock snippet={snippet} filename='child.tsx' />
+          <CodeBlock snippet={snippet} filename='child.ts' />
         </CardContent>
       </Card>
     </WindowFrame>

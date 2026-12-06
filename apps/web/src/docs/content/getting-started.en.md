@@ -47,6 +47,12 @@ The child serves its side and connects to the window that opened it:
 
 Handlers are passed when the instance is created, so a peer can call as soon as it connects. There is no separate registration step that could run too late.
 
+## With a UI framework {#frameworks}
+
+The core entry point has no framework dependency. Create the instance once, when the page or the component that owns the connection starts, and call `dispose()` when it is torn down. The demos on this site are built that way: the iwpc part of each one is a plain TypeScript module, and the page's UI only calls it.
+
+Hooks are provided for React; see [React](doc:react). There are no bindings for other frameworks.
+
 ## Next {#next}
 
 - [Contracts and validation](doc:contracts): which side validates what.

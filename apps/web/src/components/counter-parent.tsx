@@ -1,9 +1,9 @@
-import { implement, type Peer } from '@silurus/iwpc';
-import { useIwpc, usePeerState } from '@silurus/iwpc/react';
+import type { PeerStatus } from '@silurus/iwpc';
 import { ExternalLink, Minus, Plus, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
+import { PlainTsNote } from '@/components/plain-ts-note';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -16,8 +16,8 @@ import { Input } from '@/components/ui/input';
 import { WindowFrame, type Session } from '@/components/window-frame';
 import type { Highlighted } from '@/lib/highlight';
 import { tr } from '@/lib/i18n';
-import { useCounter } from '@/lib/use-counter';
-import { childApi, parentApi } from '@/snippets/counter/contract';
+import { useStarted } from '@/lib/use-started';
+import { startParent } from '@/snippets/counter/parent';
 
 type Props = {
   /** `noopener`: the child runs over a BroadcastChannel session. */
@@ -35,12 +35,12 @@ export function CounterParentBody({
   contract,
   snippet
 }: Props) {
-  const counter = useCounter();
-  const iwpc = useIwpc({
-    serve: implement(parentApi, { increment: () => void counter.add(1) })
-  });
-  const [child, setChild] = useState<Peer<typeof childApi> | null>(null);
-  const state = usePeerState(child);
+  const [count, setCount] = useState(0);
+  const [state, setState] = useState<PeerStatus | null>(null);
+  // The iwpc part is the plain module in `snippets/counter/parent.ts`.
+  const parent = useStarted((guard) =>
+    startParent({ count: guard(setCount), child: guard(setState) }, noopener)
+  );
   const [by, setBy] = useState('5');
   const [outcome, setOutcome] = useState<{
     kind: 'ok' | 'error';
@@ -49,14 +49,7 @@ export function CounterParentBody({
 
   const openChild = async () => {
     try {
-      const peer = await iwpc?.open('./child/', {
-        remote: childApi,
-        noopener,
-        width: 520,
-        height: 540,
-        features: 'top=80,left=720'
-      });
-      if (peer !== undefined) setChild(peer);
+      await parent?.openChild();
     } catch (e) {
       console.error(e);
     }
@@ -64,9 +57,9 @@ export function CounterParentBody({
 
   // The number goes out as typed: the sender does not validate, the child does.
   const addToChild = async () => {
-    if (child === null) return;
     try {
-      const total = await child.call.add({ by: Number(by) });
+      const total = await parent?.addToChild(Number(by));
+      if (total === undefined) return;
       setOutcome({
         kind: 'ok',
         text: tr(
@@ -103,15 +96,15 @@ export function CounterParentBody({
               data-testid='count'
               className='font-mono text-5xl font-semibold tabular-nums'
             >
-              {counter.count}
+              {count}
             </span>
           </div>
           <div className='flex flex-wrap items-center gap-2'>
-            <Button variant='secondary' onClick={() => counter.add(-1)}>
+            <Button variant='secondary' onClick={() => parent?.add(-1)}>
               <Minus className='size-4' />
               {tr('Local −', 'ローカルで −')}
             </Button>
-            <Button onClick={() => counter.add(1)}>
+            <Button onClick={() => parent?.add(1)}>
               <Plus className='size-4' />
               {tr('Local +', 'ローカルで +')}
             </Button>
@@ -130,13 +123,13 @@ export function CounterParentBody({
           </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-wrap items-center gap-2'>
-          <Button onClick={openChild} disabled={iwpc === null}>
+          <Button onClick={openChild} disabled={parent === null}>
             <ExternalLink className='size-4' />
             {tr('Open child', '子を開く')}
           </Button>
           <Button
             variant='outline'
-            onClick={() => child?.notify.increment()}
+            onClick={() => parent?.incrementChild()}
             disabled={state !== 'connected'}
           >
             <Plus className='size-4' />
@@ -210,12 +203,13 @@ export function CounterParentBody({
             {tr(
               'The contract both windows share, and the parent side. The child side has the same shape.',
               '両方のウィンドウが共有するコントラクトと、親側のコードです。子側も同じ形をしています。'
-            )}
+            )}{' '}
+            <PlainTsNote />
           </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-col gap-3'>
           <CodeBlock snippet={contract} filename='contract.ts' />
-          <CodeBlock snippet={snippet} filename='parent.tsx' />
+          <CodeBlock snippet={snippet} filename='parent.ts' />
         </CardContent>
       </Card>
     </WindowFrame>

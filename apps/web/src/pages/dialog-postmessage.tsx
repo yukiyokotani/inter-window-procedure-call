@@ -1,9 +1,9 @@
 import { ReturnValueParentBody } from '@/components/return-value-parent';
 import { tr } from '@/lib/i18n';
 import { mount } from '@/mount';
-import CHILD_SNIPPET from '@/snippets/dialog/child.tsx?highlight';
+import CHILD_SNIPPET from '@/snippets/dialog/child.ts?highlight';
 import CONTRACT from '@/snippets/dialog/contract.ts?highlight';
-import PARENT_SNIPPET from '@/snippets/dialog/parent.port.tsx?highlight';
+import PARENT_SNIPPET from '@/snippets/dialog/parent.ts?highlight';
 
 function Page() {
   return (

@@ -1,9 +1,9 @@
-import { implement } from '@silurus/iwpc';
-import { useIwpc, useParent } from '@silurus/iwpc/react';
+import type { PeerStatus } from '@silurus/iwpc';
 import { AlertTriangle, Ban, Check, Send, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
+import { PlainTsNote } from '@/components/plain-ts-note';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -16,7 +16,8 @@ import { Input } from '@/components/ui/input';
 import { WindowFrame, type Session } from '@/components/window-frame';
 import type { Highlighted } from '@/lib/highlight';
 import { tr } from '@/lib/i18n';
-import { dialogApi, parentApi } from '@/snippets/dialog/contract';
+import { useStarted } from '@/lib/use-started';
+import { startDialog, type Request } from '@/snippets/dialog/child';
 
 type Kind = 'color' | 'confirm' | 'text';
 
@@ -43,11 +44,6 @@ type Props = {
   snippet: Highlighted;
 };
 
-type Pending =
-  | { kind: 'color'; resolve: (v: string | null) => void }
-  | { kind: 'confirm'; message: string; resolve: (v: boolean) => void }
-  | { kind: 'text'; prompt: string; resolve: (v: string | null) => void };
-
 function kindFromUrl(): Kind | null {
   const k = new URLSearchParams(window.location.search).get('kind');
   return k === 'color' || k === 'confirm' || k === 'text' ? k : null;
@@ -59,45 +55,22 @@ export function ReturnValueChildBody({
   snippet
 }: Props) {
   const [kind] = useState(kindFromUrl);
-  const [pending, setPending] = useState<Pending | null>(null);
+  const [pending, setPending] = useState<Request | null>(null);
   const [cancelled, setCancelled] = useState(false);
 
-  // Each handler waits for the user. The parent aborting its call fires
-  // `ctx.signal`: the dialog has nobody to answer any more.
-  const iwpc = useIwpc({
-    serve: implement(dialogApi, {
-      pickColor: (_, { signal }) =>
-        ask<string | null>(signal, (resolve) =>
-          setPending({ kind: 'color', resolve })
-        ),
-      confirm: ({ message }, { signal }) =>
-        ask<boolean>(signal, (resolve) =>
-          setPending({ kind: 'confirm', message, resolve })
-        ),
-      enterText: ({ prompt }, { signal }) =>
-        ask<string | null>(signal, (resolve) =>
-          setPending({ kind: 'text', prompt, resolve })
-        )
+  const [state, setState] = useState<PeerStatus>('connecting');
+  // The iwpc part is the plain module in `snippets/dialog/child.ts`: each
+  // handler there waits until `answer` is called here.
+  useStarted((guard) =>
+    startDialog({
+      show: guard(setPending),
+      cancelled: guard(() => {
+        setPending(null);
+        setCancelled(true);
+      }),
+      parent: guard(setState)
     })
-  });
-  const { state } = useParent(iwpc, { remote: parentApi });
-
-  function ask<T>(
-    signal: AbortSignal,
-    show: (resolve: (value: T) => void) => void
-  ): Promise<T> {
-    return new Promise<T>((resolve) => {
-      show(resolve);
-      signal.addEventListener(
-        'abort',
-        () => {
-          setPending(null);
-          setCancelled(true);
-        },
-        { once: true }
-      );
-    });
-  }
+  );
 
   const settle = <T,>(resolve: (v: T) => void, value: T) => {
     resolve(value);
@@ -124,21 +97,21 @@ export function ReturnValueChildBody({
             <ColorPickerCard
               pending={pending?.kind === 'color' ? pending : null}
               onPick={(v) => {
-                if (pending?.kind === 'color') settle(pending.resolve, v);
+                if (pending?.kind === 'color') settle(pending.answer, v);
               }}
             />
           ) : kind === 'confirm' ? (
             <ConfirmDialogCard
               pending={pending?.kind === 'confirm' ? pending : null}
               onSettle={(v) => {
-                if (pending?.kind === 'confirm') settle(pending.resolve, v);
+                if (pending?.kind === 'confirm') settle(pending.answer, v);
               }}
             />
           ) : (
             <TextPromptCard
               pending={pending?.kind === 'text' ? pending : null}
               onSettle={(v) => {
-                if (pending?.kind === 'text') settle(pending.resolve, v);
+                if (pending?.kind === 'text') settle(pending.answer, v);
               }}
             />
           )}
@@ -151,12 +124,13 @@ export function ReturnValueChildBody({
             {tr(
               'The dialog side: handlers that resolve when the user answers.',
               'ダイアログ側のコードです。ハンドラーは、利用者が答えた時点で resolve します。'
-            )}
+            )}{' '}
+            <PlainTsNote />
           </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-col gap-3'>
           <CodeBlock snippet={contractSnippet} filename='contract.ts' />
-          <CodeBlock snippet={snippet} filename='child.tsx' />
+          <CodeBlock snippet={snippet} filename='child.ts' />
         </CardContent>
       </Card>
     </WindowFrame>

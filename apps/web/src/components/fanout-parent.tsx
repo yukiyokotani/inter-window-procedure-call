@@ -1,9 +1,9 @@
-import type { Peer } from '@silurus/iwpc';
-import { useIwpc, usePeerState } from '@silurus/iwpc/react';
+import type { PeerStatus } from '@silurus/iwpc';
 import { ExternalLink, Megaphone } from 'lucide-react';
 import { useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
+import { PlainTsNote } from '@/components/plain-ts-note';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -15,9 +15,8 @@ import {
 import { WindowFrame, type Session } from '@/components/window-frame';
 import type { Highlighted } from '@/lib/highlight';
 import { tr } from '@/lib/i18n';
-import { childApi } from '@/snippets/fanout/contract';
-
-type Child = Peer<typeof childApi>;
+import { useStarted } from '@/lib/use-started';
+import { startParent } from '@/snippets/fanout/parent';
 
 type Props = {
   /** `noopener`: every child runs over its own BroadcastChannel session. */
@@ -28,8 +27,6 @@ type Props = {
   snippet: Highlighted;
 };
 
-const OPEN_OPTS = { width: 480, height: 460 };
-
 export function FanoutParentBody({
   noopener,
   session,
@@ -37,29 +34,23 @@ export function FanoutParentBody({
   contract,
   snippet
 }: Props) {
-  const iwpc = useIwpc();
-  const [children, setChildren] = useState<Child[]>([]);
+  const [children, setChildren] = useState<PeerStatus[]>([]);
+  // The iwpc part is the plain module in `snippets/fanout/parent.ts`.
+  const parent = useStarted((guard) =>
+    startParent({ children: guard(setChildren) }, noopener)
+  );
   const [broadcastCount, setBroadcastCount] = useState(0);
 
   const openChild = async () => {
-    const offset = children.length * 24;
     try {
-      const child = await iwpc?.open('./child/', {
-        ...OPEN_OPTS,
-        remote: childApi,
-        noopener,
-        features: `top=${80 + offset},left=${720 + offset}`
-      });
-      if (child !== undefined) setChildren((all) => [...all, child]);
+      await parent?.openChild();
     } catch (e) {
       console.error(e);
     }
   };
 
-  // One peer per child: fan out by notifying each of them. A notification
-  // to a child that is not connected right now is dropped.
   const broadcastIncrement = () => {
-    for (const child of children) child.notify.increment();
+    parent?.broadcast();
     setBroadcastCount((c) => c + 1);
   };
 
@@ -95,7 +86,7 @@ export function FanoutParentBody({
             </div>
           </div>
           <div className='flex flex-wrap items-center gap-2'>
-            <Button onClick={openChild} disabled={iwpc === null}>
+            <Button onClick={openChild} disabled={parent === null}>
               <ExternalLink className='size-4' />
               {tr('Open another child', '子をもう 1 つ開く')}
             </Button>
@@ -110,8 +101,8 @@ export function FanoutParentBody({
           </div>
           {children.length > 0 && (
             <ul className='flex flex-wrap gap-2'>
-              {children.map((child, i) => (
-                <ChildState key={i} child={child} index={i} />
+              {children.map((state, i) => (
+                <ChildState key={i} state={state} index={i} />
               ))}
             </ul>
           )}
@@ -135,20 +126,20 @@ export function FanoutParentBody({
             {tr(
               'One loop over the peers on the parent, the same handler on every child.',
               '親側ではピアに対するループを 1 つ、子側ではすべて同じハンドラーを使います。'
-            )}
+            )}{' '}
+            <PlainTsNote />
           </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-col gap-3'>
           <CodeBlock snippet={contract} filename='contract.ts' />
-          <CodeBlock snippet={snippet} filename='parent.tsx' />
+          <CodeBlock snippet={snippet} filename='parent.ts' />
         </CardContent>
       </Card>
     </WindowFrame>
   );
 }
 
-function ChildState({ child, index }: { child: Child; index: number }) {
-  const state = usePeerState(child);
+function ChildState({ state, index }: { state: PeerStatus; index: number }) {
   return (
     <li className='inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-muted-foreground'>
       {tr('child', '子')} {index + 1}

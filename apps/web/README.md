@@ -24,10 +24,12 @@ URL is a real file on static hosting and loads directly.
   `vite/spec.ts`, so the pages cannot drift from the repository. The Japanese
   wording per property lives in `src/docs/verification-ja.ts`; the build fails
   when an entry is missing or no longer matches a property in the spec.
-- **Demo code** shown on each demo page is real, type-checked source in
-  `src/snippets/<demo>/` (the `contract.ts` files are also what the demo runs
-  on), highlighted at build time by the `?highlight` import
-  (`vite/highlight.ts`).
+- **Demo code** shown on each demo page is the source the page runs:
+  `src/snippets/<demo>/{contract,parent,child}.ts` are plain TypeScript
+  modules on the core API, with no framework in them. The React components
+  in `src/components/` only call them (`src/lib/use-started.ts` starts a
+  module on mount and disposes it on unmount). The same files are highlighted
+  at build time by the `?highlight` import (`vite/highlight.ts`).
 
 ```sh
 pnpm dev:web                 # from the repository root

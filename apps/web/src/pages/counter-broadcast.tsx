@@ -2,7 +2,7 @@ import { CounterParentBody } from '@/components/counter-parent';
 import { tr } from '@/lib/i18n';
 import { mount } from '@/mount';
 import CONTRACT from '@/snippets/counter/contract.ts?highlight';
-import SNIPPET from '@/snippets/counter/parent.broadcast.tsx?highlight';
+import SNIPPET from '@/snippets/counter/parent.ts?highlight';
 
 function Page() {
   return (

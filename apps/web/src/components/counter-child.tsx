@@ -1,8 +1,9 @@
-import { implement } from '@silurus/iwpc';
-import { useIwpc, useParent } from '@silurus/iwpc/react';
+import type { PeerStatus } from '@silurus/iwpc';
 import { Plus, Power, X } from 'lucide-react';
+import { useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
+import { PlainTsNote } from '@/components/plain-ts-note';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -14,8 +15,8 @@ import {
 import { WindowFrame, type Session } from '@/components/window-frame';
 import type { Highlighted } from '@/lib/highlight';
 import { tr } from '@/lib/i18n';
-import { useCounter } from '@/lib/use-counter';
-import { childApi, parentApi } from '@/snippets/counter/contract';
+import { useStarted } from '@/lib/use-started';
+import { startChild } from '@/snippets/counter/child';
 
 type Props = {
   session: Session;
@@ -24,15 +25,12 @@ type Props = {
 };
 
 export function CounterChildBody({ session, contract, snippet }: Props) {
-  const counter = useCounter();
-  const iwpc = useIwpc({
-    serve: implement(childApi, {
-      increment: () => void counter.add(1),
-      // `by` is already validated here: a positive integer.
-      add: ({ by }) => counter.add(by)
-    })
-  });
-  const { peer: parent, state } = useParent(iwpc, { remote: parentApi });
+  const [count, setCount] = useState(0);
+  const [state, setState] = useState<PeerStatus>('connecting');
+  // The iwpc part is the plain module in `snippets/counter/child.ts`.
+  const child = useStarted((guard) =>
+    startChild({ count: guard(setCount), parent: guard(setState) })
+  );
 
   return (
     <WindowFrame
@@ -60,11 +58,11 @@ export function CounterChildBody({ session, contract, snippet }: Props) {
               data-testid='count'
               className='font-mono text-5xl font-semibold tabular-nums'
             >
-              {counter.count}
+              {count}
             </span>
           </div>
           <Button
-            onClick={() => parent?.notify.increment()}
+            onClick={() => child?.incrementParent()}
             disabled={state !== 'connected'}
           >
             <Plus className='size-4' />
@@ -93,8 +91,8 @@ export function CounterChildBody({ session, contract, snippet }: Props) {
         <CardContent className='flex flex-wrap items-center gap-2'>
           <Button
             variant='outline'
-            onClick={() => iwpc?.dispose()}
-            disabled={iwpc === null}
+            onClick={() => child?.dispose()}
+            disabled={child === null}
           >
             <Power className='size-4' />
             dispose()
@@ -110,12 +108,13 @@ export function CounterChildBody({ session, contract, snippet }: Props) {
         <CardHeader>
           <CardTitle>{tr('Code', 'コード')}</CardTitle>
           <CardDescription>
-            {tr('The child side, in full.', '子側のコード全体です。')}
+            {tr('The child side, in full.', '子側のコード全体です。')}{' '}
+            <PlainTsNote />
           </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-col gap-3'>
           <CodeBlock snippet={contract} filename='contract.ts' />
-          <CodeBlock snippet={snippet} filename='child.tsx' />
+          <CodeBlock snippet={snippet} filename='child.ts' />
         </CardContent>
       </Card>
     </WindowFrame>

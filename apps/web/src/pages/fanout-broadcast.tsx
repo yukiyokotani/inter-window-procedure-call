@@ -2,7 +2,7 @@ import { FanoutParentBody } from '@/components/fanout-parent';
 import { tr } from '@/lib/i18n';
 import { mount } from '@/mount';
 import CONTRACT from '@/snippets/fanout/contract.ts?highlight';
-import SNIPPET from '@/snippets/fanout/parent.broadcast.tsx?highlight';
+import SNIPPET from '@/snippets/fanout/parent.ts?highlight';
 
 function Page() {
   return (
