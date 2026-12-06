@@ -445,8 +445,8 @@ answer to a close request is fair (its handler or its timeout answers).
 | `TreeChildReload.cfg`                 | no  | a, g  | close         | a                | 1 on a        | both   | g        | 29,937          | 24    | 11 s     |
 | `TreeKeepChildReload.cfg`             | no  | a, g  | keep          | a                | 1 on a        | both   | g        | 49,251          | 25    | 16 s     |
 | `TreeTwoRequests.cfg`                 | no  | a, g  | close         | none             | 2, on a and g | asked  | none     | 69,016          | 29    | 36 s     |
-| `deep/TreeDeepReloads.cfg` (nightly)  | no  | a, g  | keep          | r, a (2 reloads) | 1 on a        | both   | a, g     | 1,439,231       | 31    | 464 s    |
-| `deep/TreeDeepRequests.cfg` (nightly) | no  | a, g  | keep          | r                | 2, on a and g | asked  | none     | 1,554,476       | 34    | 545 s    |
+| `deep/TreeDeepReloads.cfg` (nightly)  | no  | a, g  | keep          | r, a (2 reloads) | 1 on a        | both   | a, g     | 987,914         | 31    | 461 s    |
+| `deep/TreeDeepRequests.cfg` (nightly) | no  | a, g  | keep          | r                | 2, on a and g | asked  | none     | 1,017,089       | 34    | 514 s    |
 
 `Enders` is r, a, g except where a config's comment says otherwise; one
 reload at most (`MaxReloads = 1`).
