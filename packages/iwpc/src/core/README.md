@@ -186,7 +186,10 @@ reports `windowClosed` / `transportClosed`).
   fair iff no group is enabled). EventualSettle (`pending ~> ~pending`)
   fails iff a fair component exists among states where one call is pending;
   HandshakeConverges (`<>[]Q`) fails iff a fair component contains a `~Q`
-  state. Both are exact for the explored graph, not approximations.
+  state. GiveUpReachesHandler (`P ~> Q`, checked only without faults) fails
+  iff a fair component lies among the `~Q` states reachable through `~Q`
+  states from a `P` state. All three are exact for the explored graph, not
+  approximations.
 - **Counts.** `modelKey` maps a world onto the model's variables. For every
   config in `spec/` (the `deep/` ones included, under `IWPC_MODEL=deep`) its image has exactly TLC's distinct-state count and depth;
   the explorer's own worlds exceed it only by the handler-ref counter.

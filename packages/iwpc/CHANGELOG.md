@@ -18,7 +18,8 @@ windows); the API, the wire format and the guarantees are new, and there is
 - Two connection modes behind one API: a window handshake ending in a dedicated
   `MessageChannel` (default), and `noopener` windows over a per-session
   `BroadcastChannel`. Custom transports through `connect(transport, …)`.
-- Aborting a call cancels the remote handler (`$/cancel`, `ctx.signal`).
+- Aborting a call, or its timeout, cancels the remote handler (`$/cancel`,
+  `ctx.signal`).
 - Reload tolerance: the same `Peer` object reconnects to a reloaded window.
   Calls pending at the reload reject with `IwpcConnectionLostError`.
 - Optional `$/ping` heartbeat, `handshakeTimeout`, `onProtocolError`.
