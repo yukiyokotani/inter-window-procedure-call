@@ -9,6 +9,7 @@ export default defineConfig({
     vue: 'src/vue/index.ts',
     solid: 'src/solid/index.ts',
     svelte: 'src/svelte/index.ts',
+    angular: 'src/angular/index.ts',
     testing: 'src/testing.ts'
   },
   format: 'esm',
@@ -20,7 +21,9 @@ export default defineConfig({
   dts: true,
   sourcemap: true,
   clean: true,
-  deps: { neverBundle: ['react', 'vue', 'solid-js', /^svelte(\/|$)/] },
+  deps: {
+    neverBundle: ['react', 'vue', 'solid-js', /^svelte(\/|$)/, /^@angular\//]
+  },
   inputOptions: {
     onLog(level, log, defaultHandler) {
       // The hooks carry a 'use client' directive that bundling drops (it is

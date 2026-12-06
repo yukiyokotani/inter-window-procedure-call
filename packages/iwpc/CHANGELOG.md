@@ -40,6 +40,11 @@ windows); the API, the wire format and the guarantees are new, and there is
   `busStore` and `onBus`, as stores of `svelte/store` (Svelte 4 and 5; a
   resource lives while its store has a subscriber). `svelte` is an optional
   peer dependency.
+- `@silurus/iwpc/angular`: `injectIwpc`, `injectParent`, `injectPeerState`,
+  `injectBus`, `injectBusListener` as functions for an injection context
+  returning signals (Angular 20 and later; no decorators, so no Angular
+  compiler is needed to build the package). `@angular/core` is an optional
+  peer dependency.
 - `@silurus/iwpc/testing`: `createMemoryTransportPair`.
 - Contract types that work in generic code (`Peer<C>` for a constrained `C`,
   `Implementation<C>` widening to `Implementation<ContractDefinition>`), and

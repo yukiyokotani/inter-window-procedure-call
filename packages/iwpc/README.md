@@ -28,16 +28,17 @@ pnpm add @silurus/iwpc
 npm install @silurus/iwpc
 ```
 
-There are no runtime dependencies. You bring a schema library (`valibot`, `zod` and `arktype` are used below; anything that implements Standard Schema works). A framework is only needed for its own optional entry point (`@silurus/iwpc/react`, `@silurus/iwpc/vue`, `@silurus/iwpc/solid`, `@silurus/iwpc/svelte`); each is an optional peer dependency.
+There are no runtime dependencies. You bring a schema library (`valibot`, `zod` and `arktype` are used below; anything that implements Standard Schema works). A framework is only needed for its own optional entry point (`@silurus/iwpc/react`, `@silurus/iwpc/vue`, `@silurus/iwpc/solid`, `@silurus/iwpc/svelte`, `@silurus/iwpc/angular`); each is an optional peer dependency.
 
-| Entry point             | What it has                                                                                                           |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No framework.                          |
-| `@silurus/iwpc/react`   | Hooks: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. React 18 and 19.                           |
-| `@silurus/iwpc/vue`     | Composables: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. Vue 3.3+.                            |
-| `@silurus/iwpc/solid`   | Primitives: `createWindowIwpc`, `createParent`, `createPeerState`, `createBus`, `createBusListener`. Solid 1.9 and 2. |
-| `@silurus/iwpc/svelte`  | Stores: `iwpcStore`, `parentStore`, `peerStateStore`, `busStore`, and `onBus`. Svelte 4 and 5.                        |
-| `@silurus/iwpc/testing` | `createMemoryTransportPair`: an in-memory pipe for testing code that uses iwpc without windows.                       |
+| Entry point             | What it has                                                                                                                            |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No framework.                                           |
+| `@silurus/iwpc/react`   | Hooks: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. React 18 and 19.                                            |
+| `@silurus/iwpc/vue`     | Composables: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. Vue 3.3+.                                             |
+| `@silurus/iwpc/solid`   | Primitives: `createWindowIwpc`, `createParent`, `createPeerState`, `createBus`, `createBusListener`. Solid 1.9 and 2.                  |
+| `@silurus/iwpc/svelte`  | Stores: `iwpcStore`, `parentStore`, `peerStateStore`, `busStore`, and `onBus`. Svelte 4 and 5.                                         |
+| `@silurus/iwpc/angular` | Injection functions returning signals: `injectIwpc`, `injectParent`, `injectPeerState`, `injectBus`, `injectBusListener`. Angular 20+. |
+| `@silurus/iwpc/testing` | `createMemoryTransportPair`: an in-memory pipe for testing code that uses iwpc without windows.                                        |
 
 ## 30-second example
 
@@ -884,6 +885,131 @@ What to know:
 - Options are plain objects read once per instance. They are not reactive.
 - `parentStore` and `busStore` do not close the connection to the parent when they lose their subscribers: it belongs to the `Iwpc`. `busStore` closes its bus.
 - Tested with compiled components on Svelte 5 only. On Svelte 4 the stores are tested against its `svelte/store` (`get`, `derived`, `writable`), not in compiled components. Hydration is not tested.
+
+## Angular
+
+`@silurus/iwpc/angular` has the same five as functions for an injection context, for Angular 20 and later (tested on 22, zoneless). Inputs may be a value or a signal; outputs are signals. Call them where `inject()` works: a field initializer or constructor of a component, directive or service, or `runInInjectionContext`. Each ends with the `DestroyRef` of that context.
+
+| Function                                   | Returns                                                                                                                          |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `injectIwpc(options?)`                     | A signal of the window's `Iwpc`: `null` at injection and on the server, the instance after the next render, disposed on destroy. |
+| `injectParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each a signal. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed.   |
+| `injectPeerState(peer)`                    | A signal of the peer's state (`undefined` while there is no peer).                                                               |
+| `injectBus(iwpc, name, contract)`          | A signal of the `Bus` while there is an instance, else `null`. `name` may be a signal.                                           |
+| `injectBusListener(bus, method, listener)` | Subscribes to one bus notification while the context lives.                                                                      |
+
+<!-- example: angular.ts -->
+
+```ts
+import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
+import { implement } from '@silurus/iwpc';
+import { injectIwpc, injectParent } from '@silurus/iwpc/angular';
+
+import { childApi, parentApi } from './contract';
+
+@Component({
+  selector: 'app-child',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <button [disabled]="parent.state() !== 'connected'" (click)="log()">
+      {{ parent.state() }} {{ lastLine() }}
+    </button>
+  `
+})
+export class ChildComponent {
+  readonly lastLine = signal('');
+
+  // One per window: created after the first render, disposed with the
+  // component.
+  readonly iwpc = injectIwpc({
+    serve: implement(childApi, {
+      greet: ({ name }) => {
+        this.lastLine.set(`greeted ${name}`);
+        return `Hello, ${name}!`;
+      }
+    })
+  });
+
+  // Connects to the opener / parent frame once `iwpc()` is the instance.
+  // `peer`, `state` and `error` are signals.
+  readonly parent = injectParent(this.iwpc, { remote: parentApi });
+
+  log(): void {
+    this.parent.peer()?.notify.log({ line: 'clicked' });
+  }
+}
+```
+
+<!-- example: angular-parent.ts -->
+
+```ts
+import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
+import { defineContract } from '@silurus/iwpc';
+import type { Peer } from '@silurus/iwpc';
+import {
+  injectBus,
+  injectBusListener,
+  injectIwpc,
+  injectPeerState
+} from '@silurus/iwpc/angular';
+import * as v from 'valibot';
+
+import { childApi } from './contract';
+
+const events = defineContract({
+  themeChanged: { params: v.object({ theme: v.picklist(['light', 'dark']) }) }
+});
+
+@Component({
+  selector: 'app-parent',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <button (click)="open()">
+      {{ childState() === undefined ? 'Open child' : 'Child ' + childState() }}
+    </button>
+    <button (click)="goDark()">{{ theme() }}</button>
+  `
+})
+export class ParentComponent {
+  readonly iwpc = injectIwpc();
+
+  // The parent opens windows from event handlers, so it keeps the peer in
+  // a signal.
+  readonly child = signal<Peer<typeof childApi> | null>(null);
+  readonly childState = injectPeerState(this.child); // undefined until there is a peer
+
+  // A bus shared by every same-origin window that opens 'app-events'.
+  readonly theme = signal<'light' | 'dark'>('light');
+  readonly bus = injectBus(this.iwpc, 'app-events', events);
+
+  constructor() {
+    injectBusListener(this.bus, 'themeChanged', ({ theme }) =>
+      this.theme.set(theme)
+    );
+  }
+
+  async open(): Promise<void> {
+    const iwpc = this.iwpc();
+    if (iwpc !== null) {
+      this.child.set(await iwpc.open('/child/', { remote: childApi }));
+    }
+  }
+
+  goDark(): void {
+    this.bus()?.emit.themeChanged({ theme: 'dark' });
+  }
+}
+```
+
+What to know:
+
+- The entry has no decorators and no templates, so it is ordinary ESM and is not built with the Angular compiler or published in Angular Package Format. It imports `@angular/core` only.
+- The instance is created in `afterNextRender`, which does not run on the server. That holds with an explicit `host` too: no binding creates an instance on a server. Called in a root-provided service, `injectIwpc` gives one instance for the application that is disposed when the application is destroyed.
+- `injectBus` opens its bus in an effect, so its signal follows `iwpc` and `name` after the next change detection. `injectPeerState` and `injectParent` are computed and have no such delay.
+- Options are plain objects read once (`injectIwpc` when the instance is created, `injectParent` when it connects). They are not reactive.
+- `injectParent` never closes the connection when its context is destroyed: the connection belongs to the `Iwpc`.
+- A `serve` handler or a bus listener runs from a message event. It should write signals; with zone.js and without signals, change detection depends on zone.js having patched that event, which the package's tests do not cover (they run zoneless).
+- Not covered by the package's tests: Angular 20 and 21, zone.js applications, hydration (`provideClientHydration`), and ahead-of-time compiled applications (the tests use the JIT compiler).
 
 ## Testing
 
