@@ -50,7 +50,12 @@ windows); the API, the wire format and the guarantees are new, and there is
   `Implementation<C>` widening to `Implementation<ContractDefinition>`), and
   contracts that cannot work at run time are rejected up front: hand-written
   contracts (only `defineContract` makes one), `any` / function `params`, and
-  the method names `__proto__`, `then` and numbers. `implement` rejects extra
+  the method names `__proto__`, `then`, `toString`, `valueOf`, `toJSON`
+  (the language calls them without being asked, so `String(peer.call)` or
+  `JSON.stringify` would send a request) and numbers. `params` schemas for
+  `Date`, `Map`, `Set` and other non-plain objects do not compile, and
+  scalar params are refused with a `TypeError` before sending. `implement`
+  rejects extra
   handlers at compile time, and notification handlers may return a value.
 - The React hooks accept inline contracts, options and listeners (no
   `useMemo` needed): `useParent` reads its options once per `iwpc`, `useBus`

@@ -60,6 +60,22 @@ defineContract({
   ['__proto__']: { result: z.number() }
 });
 
+// --- #82 finding 25: names the language calls without being asked ---------
+defineContract({
+  // @ts-expect-error `String()` and templates call `toString`
+  toString: { result: z.string() }
+});
+defineContract({
+  // @ts-expect-error `+x` and comparisons call `valueOf`
+  valueOf: { result: z.number() }
+});
+defineContract({
+  // @ts-expect-error `JSON.stringify` calls `toJSON`
+  toJSON: { result: z.unknown() }
+});
+// `constructor` is read, never called, by plain-object checks: allowed.
+defineContract({ constructor: { result: z.number() } });
+
 // --- #45 `then`: peer.call / peer.notify / bus.emit must not be thenable ----
 defineContract({
   // @ts-expect-error `then` would make `peer.call` thenable

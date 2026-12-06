@@ -45,6 +45,19 @@ type ContractError<Message extends string> = {
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
 
+/**
+ * Names the language calls on an object without being asked: `String(x)`,
+ * a template literal, `+x` and `JSON.stringify` (#82, finding 25).
+ * `constructor` is only read (plain-object checks), never called, so it
+ * stays allowed.
+ */
+type ImplicitName = 'toString' | 'valueOf' | 'toJSON';
+const IMPLICIT_NAMES: ReadonlySet<string> = new Set<ImplicitName>([
+  'toString',
+  'valueOf',
+  'toJSON'
+]);
+
 type CheckName<M> = [M] extends [string]
   ? M extends `$/${string}`
     ? ContractError<`Method name '${M}' is invalid: the '$/' prefix is reserved`>
@@ -54,9 +67,11 @@ type CheckName<M> = [M] extends [string]
         ? ContractError<"Method name '__proto__' is invalid: it cannot be a property of a contract">
         : M extends 'then'
           ? ContractError<"Method name 'then' is invalid: it would make 'peer.call' (and 'peer.notify') thenable">
-          : M extends `${number}`
-            ? ContractError<`Method name '${M}' is invalid: names that read as numbers are not allowed`>
-            : unknown
+          : M extends ImplicitName
+            ? ContractError<`Method name '${M}' is invalid: JavaScript calls it without being asked (String(), templates, JSON.stringify), which would send a request`>
+            : M extends `${number}`
+              ? ContractError<`Method name '${M}' is invalid: names that read as numbers are not allowed`>
+              : unknown
   : ContractError<'Method names must be strings (numbers and symbols are not allowed)'>;
 
 /**
@@ -146,6 +161,11 @@ function checkMethodName(method: string): void {
       "Contract method 'then' is invalid: it would make 'peer.call' (and 'peer.notify') thenable, so awaiting one would send a request"
     );
   }
+  if (IMPLICIT_NAMES.has(method)) {
+    throw new TypeError(
+      `Contract method '${method}' is invalid: JavaScript calls it without being asked (String(), templates, JSON.stringify), which would send a request`
+    );
+  }
   if (method.trim() !== '' && !Number.isNaN(Number(method))) {
     throw new TypeError(
       `Contract method '${method}' is invalid: names that read as numbers are not allowed`
@@ -195,7 +215,8 @@ function assertDefinition(definition: unknown, who: string): readonly string[] {
 /**
  * Validates a contract and freezes it. Method names must be strings other
  * than `''`, `'$/…'` (reserved), `'__proto__'`, `'then'` (it would make
- * `peer.call` thenable) and names that read as numbers; `params` schemas
+ * `peer.call` thenable), `'toString'`, `'valueOf'`, `'toJSON'` (called
+ * without being asked) and names that read as numbers; `params` schemas
  * must accept an object or an array. Violations are compile errors where
  * the types can see them and a `TypeError` here otherwise.
  */
