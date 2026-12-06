@@ -1,10 +1,14 @@
 import type { Signal } from '@angular/core';
 
 import { childrenSource, closeGuardSource, windowTreeSource } from '../binding';
-import type { WindowTreeOptions } from '../binding';
-import type { Iwpc } from '../iwpc';
+import type {
+  ChildrenHost,
+  GuardHost,
+  TreeHost,
+  WindowTreeOptions
+} from '../binding';
 import type { ChildInfo, CloseGuard, WindowNode } from '../tree/types';
-import { injectSource } from './source';
+import { injectSource, read } from './source';
 import type { MaybeSignal } from './source';
 
 const NONE: readonly ChildInfo[] = Object.freeze([]);
@@ -15,23 +19,36 @@ const NONE: readonly ChildInfo[] = Object.freeze([]);
  * of one.
  */
 export function injectChildren(
-  iwpc: MaybeSignal<Iwpc | null | undefined>
+  iwpc: MaybeSignal<ChildrenHost | null | undefined>
 ): Signal<readonly ChildInfo[]> {
-  return injectSource<Iwpc, readonly ChildInfo[]>(iwpc, childrenSource, NONE);
+  return injectSource<ChildrenHost, readonly ChildInfo[]>(
+    iwpc,
+    childrenSource,
+    NONE
+  );
 }
 
 /**
  * The window tree below this window (`iwpc.tree()`): `undefined` until the
  * first answer, then asked again when this window's children change and
- * every `interval` ms if given.
+ * every `interval` ms if given. `options` may be a signal: a
+ * change starts asking anew.
  */
 export function injectWindowTree(
-  iwpc: MaybeSignal<Iwpc | null | undefined>,
-  options: WindowTreeOptions = {}
+  iwpc: MaybeSignal<TreeHost | null | undefined>,
+  options: MaybeSignal<WindowTreeOptions> = {}
 ): Signal<WindowNode | undefined> {
-  return injectSource<Iwpc, WindowNode | undefined>(
-    iwpc,
-    (instance) => windowTreeSource(instance, options),
+  return injectSource<
+    { readonly host: TreeHost; readonly options: WindowTreeOptions },
+    WindowNode | undefined
+  >(
+    () => {
+      const host = read(iwpc);
+      if (host === null || host === undefined) return host;
+      const { interval, timeout, onError } = read(options);
+      return { host, options: { interval, timeout, onError } };
+    },
+    ({ host, options: current }) => windowTreeSource(host, current),
     undefined
   );
 }
@@ -41,11 +58,11 @@ export function injectWindowTree(
  * injection context lives (`iwpc.addCloseGuard`).
  */
 export function injectCloseGuard(
-  iwpc: MaybeSignal<Iwpc | null | undefined>,
+  iwpc: MaybeSignal<GuardHost | null | undefined>,
   guard: CloseGuard
 ): void {
   // The returned signal is not read: its effect holds the guard.
-  injectSource<Iwpc, boolean>(
+  injectSource<GuardHost, boolean>(
     iwpc,
     (instance) => closeGuardSource(instance, guard),
     false

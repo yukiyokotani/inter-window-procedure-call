@@ -30,17 +30,17 @@ npm install @silurus/iwpc
 
 There are no runtime dependencies. You bring a schema library (`valibot`, `zod` and `arktype` are used below; anything that implements Standard Schema works). A framework is only needed for its own optional entry point (`@silurus/iwpc/react`, `@silurus/iwpc/vue`, `@silurus/iwpc/solid`, `@silurus/iwpc/svelte`, `@silurus/iwpc/angular`); each is an optional peer dependency.
 
-| Entry point             | What it has                                                                                                                            |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No framework.                                           |
-| `@silurus/iwpc/react`   | Hooks: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. React 18 and 19.                                            |
-| `@silurus/iwpc/vue`     | Composables: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. Vue 3.3+.                                             |
-| `@silurus/iwpc/solid`   | Primitives: `createWindowIwpc`, `createParent`, `createPeerState`, `createBus`, `createBusListener`. Solid 1.9 and 2.                  |
-| `@silurus/iwpc/svelte`  | Stores: `iwpcStore`, `parentStore`, `peerStateStore`, `busStore`, and `onBus`. Svelte 4 and 5.                                         |
-| `@silurus/iwpc/angular` | Injection functions returning signals: `injectIwpc`, `injectParent`, `injectPeerState`, `injectBus`, `injectBusListener`. Angular 20+. |
-| `@silurus/iwpc/testing` | `createMemoryTransportPair`: an in-memory pipe for testing code that uses iwpc without windows.                                        |
+| Entry point             | What it has                                                                                                                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No framework.                                                                                                     |
+| `@silurus/iwpc/react`   | Hooks: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`, `useChildren`, `useWindowTree`, `useCloseGuard`. React 18 and 19.                                                     |
+| `@silurus/iwpc/vue`     | Composables: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`, `useChildren`, `useWindowTree`, `useCloseGuard`. Vue 3.3+.                                                      |
+| `@silurus/iwpc/solid`   | Primitives: `createWindowIwpc`, `createParent`, `createPeerState`, `createBus`, `createBusListener`, `createChildren`, `createWindowTree`, `createCloseGuard`. Solid 1.9 and 2.                  |
+| `@silurus/iwpc/svelte`  | Stores: `iwpcStore`, `parentStore`, `peerStateStore`, `busStore`, `childrenStore`, `windowTreeStore`, `closeGuardStore`, and `onBus`. Svelte 4 and 5.                                            |
+| `@silurus/iwpc/angular` | Injection functions returning signals: `injectIwpc`, `injectParent`, `injectPeerState`, `injectBus`, `injectBusListener`, `injectChildren`, `injectWindowTree`, `injectCloseGuard`. Angular 20+. |
+| `@silurus/iwpc/testing` | `createMemoryTransportPair`: an in-memory pipe for testing code that uses iwpc without windows.                                                                                                  |
 
-Size, minified and gzipped (measured on the built files in CI, which fails above measured + 10%): the core entry is 30.1 kB. On top of it a binding adds 1.6 to 1.7 kB (React 1.7, Vue 1.6, Solid 1.6, Svelte 1.6, Angular 1.7) and `@silurus/iwpc/testing` 0.8 kB. The published files are not minified and keep their comments; your bundler does that.
+Size, minified and gzipped (measured on the built files in CI, which fails above measured + 10%): the core entry is 30.1 kB. On top of it a binding adds 1.7 to 1.8 kB (React 1.8, Vue 1.8, Solid 1.8, Svelte 1.7, Angular 1.8) and `@silurus/iwpc/testing` 0.8 kB. The published files are not minified and keep their comments; your bundler does that.
 
 ## 30-second example
 
@@ -493,7 +493,9 @@ declare function hasUnsavedWork(): boolean;
 
 **How a child notices that its parent ended.** A parent says goodbye from `pagehide`, but that message is not always delivered (WebKit loses it about one time in six to twelve). A child also watches its parent's window (when it has a reference), and on the same origin each page holds a Web Lock that the other side waits for: the browser releases it when the page closes, reloads or navigates, and in Chromium when it crashes. Between two origins, in a frame whose storage is partitioned, or without Web Locks (an insecure context), a `noopener` child relies on the goodbye and on the heartbeat (`heartbeat` option) to notice.
 
-**Limits.** A duplicated tab copies `sessionStorage`, so it starts with the same window id and parent; it has no opener, so a bound duplicate closes after its adopt timeout. A child whose page never calls `parent()` counts as gone at the adopt timeout. A frame cannot be kept across its parent's reload. Re-adoption needs the child to find the new page: a popup whose opener reference the browser cut (WebKit, after navigating to another site) cannot be adopted.
+**Window identity.** A page takes its window's id and parent back only when it is that window's next page (a reload, a navigation in the same tab, the back/forward cache, a reload after a crash). Where Web Locks exist, a page whose window another live page still shows is a copy: a duplicated tab, a popup that copied its opener's `sessionStorage` or a cloned `iframe` element gets a new id and no parent, and the original keeps both. Without Web Locks, a tab duplicated while the original shows a page without iwpc may share its id. The cases and their limits are listed in `docs/DESIGN.md` ("Window identity").
+
+**Limits.** A child whose page never calls `parent()` counts as gone at the adopt timeout. A frame cannot be kept across its parent's reload. Re-adoption needs the child to find the new page: a popup whose opener reference the browser cut (WebKit, after navigating to another site) cannot be adopted.
 
 ## The bus
 
@@ -532,16 +534,16 @@ A bus does not receive its own emits, nor do other buses of the same name from t
 
 `@silurus/iwpc/react` has the hooks the demo needs, designed for React 19 and 18: StrictMode double mounting is safe (the instance for the discarded mount is disposed before the next is created), nothing updates state after unmount, and every hook renders on the server. The built entry starts with `'use client'`: under React Server Components the hooks are client code, and a component that calls them is a client component.
 
-| Hook                                           | Returns                                                                                                                                                                                                      |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `useIwpc(options?)`                            | The window's `Iwpc`, created after mount and disposed on unmount; `null` on the server and during the first render. Options are read once.                                                                   |
-| `useParent(iwpc, { remote, … })`               | `{ peer, state, error }`: connects to the opener / parent frame / noopener channel. `state` follows the peer (`'connecting'` before, `'closed'` if it failed). Connects anew when the parent page goes away. |
-| `usePeerState(peer)`                           | The peer's state (`undefined` while there is no peer), re-rendering on every change.                                                                                                                         |
-| `useBus(iwpc, name, contract)`                 | A `Bus` while mounted, else `null`.                                                                                                                                                                          |
-| `useBusListener(bus, method, listener)`        | Subscribes to one bus notification; the latest `listener` is always called.                                                                                                                                  |
-| `useChildren(iwpc)`                            | This window's connected children, re-rendering when one joins or leaves; `[]` without an instance.                                                                                                           |
-| `useWindowTree(iwpc, { interval?, timeout? })` | `iwpc.tree()`: `undefined` until the first answer, asked again when the children change and every `interval` ms if given.                                                                                    |
-| `useCloseGuard(iwpc, guard)`                   | Adds a close guard while mounted; the latest `guard` is the one asked.                                                                                                                                       |
+| Hook                                                     | Returns                                                                                                                                                                                                      |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `useIwpc(options?)`                                      | The window's `Iwpc`, created after mount and disposed on unmount; `null` on the server and during the first render. Options are read once.                                                                   |
+| `useParent(iwpc, { remote, … })`                         | `{ peer, state, error }`: connects to the opener / parent frame / noopener channel. `state` follows the peer (`'connecting'` before, `'closed'` if it failed). Connects anew when the parent page goes away. |
+| `usePeerState(peer)`                                     | The peer's state (`undefined` while there is no peer), re-rendering on every change.                                                                                                                         |
+| `useBus(iwpc, name, contract)`                           | A `Bus` while mounted, else `null`.                                                                                                                                                                          |
+| `useBusListener(bus, method, listener)`                  | Subscribes to one bus notification; the latest `listener` is always called.                                                                                                                                  |
+| `useChildren(iwpc)`                                      | This window's connected children, re-rendering when one joins or leaves; `[]` without an instance.                                                                                                           |
+| `useWindowTree(iwpc, { interval?, timeout?, onError? })` | `iwpc.tree()`: `undefined` until the first answer, asked again when the children change and every `interval` ms if given. A change of `interval` or `timeout` starts anew; the latest `onError` is called.   |
+| `useCloseGuard(iwpc, guard)`                             | Adds a close guard while mounted; the latest `guard` is the one asked.                                                                                                                                       |
 
 <!-- example: react.tsx -->
 
@@ -668,18 +670,18 @@ Hooks are robust to arguments that are new objects on every render, so you do no
 
 ## Vue
 
-`@silurus/iwpc/vue` has the same five as composables, for Vue 3.3 and later (tested on 3.5). Inputs may be a value, a ref or a getter; outputs are read-only refs. Call them synchronously in `setup` (or inside `effectScope().run`): each ends with the scope it was called in.
+`@silurus/iwpc/vue` has the same eight as composables, for Vue 3.3 and later (tested on 3.5). Inputs may be a value, a ref or a getter; outputs are read-only refs. Call them synchronously in `setup` (or inside `effectScope().run`): each ends with the scope it was called in.
 
-| Composable                                     | Returns                                                                                                                                                                            |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `useIwpc(options?)`                            | A shallow ref of the window's `Iwpc`: `null` in `setup` and on the server, the instance once the component is mounted, disposed on unmount. Options are read once.                 |
-| `useParent(iwpc, { remote, … })`               | `{ peer, state, error }`, each a computed ref. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. |
-| `usePeerState(peer)`                           | A ref of the peer's state (`undefined` while there is no peer).                                                                                                                    |
-| `useBus(iwpc, name, contract)`                 | A shallow ref of the `Bus` while there is an instance, else `null`. `name` may be a ref.                                                                                           |
-| `useBusListener(bus, method, listener)`        | Subscribes to one bus notification while the scope lives.                                                                                                                          |
-| `useChildren(iwpc)`                            | A ref of this window's connected children; `[]` without an instance.                                                                                                               |
-| `useWindowTree(iwpc, { interval?, timeout? })` | A ref of `iwpc.tree()`: `undefined` until the first answer, asked again when the children change and every `interval` ms if given.                                                 |
-| `useCloseGuard(iwpc, guard)`                   | Adds a close guard while the scope lives.                                                                                                                                          |
+| Composable                                               | Returns                                                                                                                                                                                        |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useIwpc(options?)`                                      | A shallow ref of the window's `Iwpc`: `null` in `setup` and on the server, the instance once the component is mounted, disposed on unmount. Options are read once.                             |
+| `useParent(iwpc, { remote, … })`                         | `{ peer, state, error }`, each a computed ref. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away.             |
+| `usePeerState(peer)`                                     | A ref of the peer's state (`undefined` while there is no peer).                                                                                                                                |
+| `useBus(iwpc, name, contract)`                           | A shallow ref of the `Bus` while there is an instance, else `null`. `name` may be a ref.                                                                                                       |
+| `useBusListener(bus, method, listener)`                  | Subscribes to one bus notification while the scope lives.                                                                                                                                      |
+| `useChildren(iwpc)`                                      | A ref of this window's connected children; `[]` without an instance.                                                                                                                           |
+| `useWindowTree(iwpc, { interval?, timeout?, onError? })` | A ref of `iwpc.tree()`: `undefined` until the first answer, asked again when the children change and every `interval` ms if given. The options may be a ref or a getter: a change starts anew. |
+| `useCloseGuard(iwpc, guard)`                             | Adds a close guard while the scope lives. `guard` is taken once and called at each request, so it reads the refs' current values.                                                              |
 
 <!-- example: vue.ts -->
 
@@ -770,18 +772,18 @@ What to know:
 
 ## Solid
 
-`@silurus/iwpc/solid` has the same five as primitives, for Solid 1.9 and Solid 2 (tested against both). Inputs may be a value or an accessor; outputs are accessors. Call them in a component body or under `createRoot`: each ends with the owner it was created under.
+`@silurus/iwpc/solid` has the same eight as primitives, for Solid 1.9 and Solid 2 (tested against both). Inputs may be a value or an accessor; outputs are accessors. Call them in a component body or under `createRoot`: each ends with the owner it was created under.
 
-| Primitive                                         | Returns                                                                                                                                                                         |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `createWindowIwpc(options?)`                      | An accessor of the window's `Iwpc`: `null` in the component body and on the server, the instance after mount, disposed with the owner.                                          |
-| `createParent(iwpc, { remote, … })`               | `{ peer, state, error }`, each an accessor. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. |
-| `createPeerState(peer)`                           | An accessor of the peer's state (`undefined` while there is no peer).                                                                                                           |
-| `createBus(iwpc, name, contract)`                 | An accessor of the `Bus` while there is an instance, else `null`. `name` may be an accessor.                                                                                    |
-| `createBusListener(bus, method, listener)`        | Subscribes to one bus notification while the owner lives.                                                                                                                       |
-| `createChildren(iwpc)`                            | An accessor of this window's connected children; `[]` without an instance.                                                                                                      |
-| `createWindowTree(iwpc, { interval?, timeout? })` | An accessor of `iwpc.tree()`: `undefined` until the first answer, asked again when the children change and every `interval` ms if given.                                        |
-| `createCloseGuard(iwpc, guard)`                   | Adds a close guard while the owner lives.                                                                                                                                       |
+| Primitive                                                   | Returns                                                                                                                                                                                        |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createWindowIwpc(options?)`                                | An accessor of the window's `Iwpc`: `null` in the component body and on the server, the instance after mount, disposed with the owner.                                                         |
+| `createParent(iwpc, { remote, … })`                         | `{ peer, state, error }`, each an accessor. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away.                |
+| `createPeerState(peer)`                                     | An accessor of the peer's state (`undefined` while there is no peer).                                                                                                                          |
+| `createBus(iwpc, name, contract)`                           | An accessor of the `Bus` while there is an instance, else `null`. `name` may be an accessor.                                                                                                   |
+| `createBusListener(bus, method, listener)`                  | Subscribes to one bus notification while the owner lives.                                                                                                                                      |
+| `createChildren(iwpc)`                                      | An accessor of this window's connected children; `[]` without an instance.                                                                                                                     |
+| `createWindowTree(iwpc, { interval?, timeout?, onError? })` | An accessor of `iwpc.tree()`: `undefined` until the first answer, asked again when the children change and every `interval` ms if given. The options may be an accessor: a change starts anew. |
+| `createCloseGuard(iwpc, guard)`                             | Adds a close guard while the owner lives. `guard` is taken once and called at each request, so it reads the signals' current values.                                                           |
 
 <!-- example: solid.ts -->
 
@@ -871,20 +873,20 @@ What to know:
 
 ## Svelte
 
-`@silurus/iwpc/svelte` has the same five as stores (the store contract of `svelte/store`), for Svelte 4 and 5. `$store` works in components of both, runes mode included. Inputs may be a value or a store.
+`@silurus/iwpc/svelte` has the same eight as stores (the store contract of `svelte/store`), for Svelte 4 and 5. `$store` works in components of both, runes mode included. Inputs may be a value or a store.
 
 A store holds its resource while it has a subscriber: the first subscriber makes it, the last one leaving releases it. `$store` in a component subscribes for the life of the component, so stores can be created in a module and shared by the whole app.
 
-| Function                                         | Returns                                                                                                                                                                                                  |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `iwpcStore(options?)`                            | A store of the window's `Iwpc`: created a microtask after the first subscriber arrives, disposed when the last one leaves; `null` otherwise and on the server.                                           |
-| `parentStore(iwpc, { remote, … })`               | A store of `{ peer, state, error }`. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. Subscribing keeps `iwpc` alive. |
-| `peerStateStore(peer)`                           | A store of the peer's state (`undefined` while there is no peer). `peer` may be a store.                                                                                                                 |
-| `busStore(iwpc, name, contract)`                 | A store of the `Bus` while subscribed and there is an instance, else `null`. `name` may be a store. Subscribing keeps `iwpc` alive.                                                                      |
-| `onBus(bus, method, listener)`                   | Subscribes to one bus notification; returns the function that stops it. For `onMount(() => onBus(…))`.                                                                                                   |
-| `childrenStore(iwpc)`                            | A store of this window's connected children; `[]` without an instance.                                                                                                                                   |
-| `windowTreeStore(iwpc, { interval?, timeout? })` | A store of `iwpc.tree()` while subscribed: `undefined` until the first answer, asked again when the children change and every `interval` ms if given.                                                    |
-| `closeGuardStore(iwpc, guard)`                   | Adds a close guard while subscribed (`$guard` keeps it for the component's life); its value says whether it is added.                                                                                    |
+| Function                                                   | Returns                                                                                                                                                                                                           |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `iwpcStore(options?)`                                      | A store of the window's `Iwpc`: created a microtask after the first subscriber arrives, disposed when the last one leaves; `null` otherwise and on the server.                                                    |
+| `parentStore(iwpc, { remote, … })`                         | A store of `{ peer, state, error }`. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. Subscribing keeps `iwpc` alive.          |
+| `peerStateStore(peer)`                                     | A store of the peer's state (`undefined` while there is no peer). `peer` may be a store.                                                                                                                          |
+| `busStore(iwpc, name, contract)`                           | A store of the `Bus` while subscribed and there is an instance, else `null`. `name` may be a store. Subscribing keeps `iwpc` alive.                                                                               |
+| `onBus(bus, method, listener)`                             | Subscribes to one bus notification; returns the function that stops it. For `onMount(() => onBus(…))`.                                                                                                            |
+| `childrenStore(iwpc)`                                      | A store of this window's connected children; `[]` without an instance.                                                                                                                                            |
+| `windowTreeStore(iwpc, { interval?, timeout?, onError? })` | A store of `iwpc.tree()` while subscribed: `undefined` until the first answer, asked again when the children change and every `interval` ms if given. The options are read once: make a new store to change them. |
+| `closeGuardStore(iwpc, guard)`                             | Adds a close guard while subscribed (`$guard` keeps it for the component's life); its value says whether it is added. `guard` is taken once and called at each request (read stores with `get()`).                |
 
 <!-- example: svelte.ts -->
 
@@ -982,18 +984,18 @@ What to know:
 
 ## Angular
 
-`@silurus/iwpc/angular` has the same five as functions for an injection context, for Angular 20 and later (tested on 22, zoneless). Inputs may be a value or a signal; outputs are signals. Call them where `inject()` works: a field initializer or constructor of a component, directive or service, or `runInInjectionContext`. Each ends with the `DestroyRef` of that context.
+`@silurus/iwpc/angular` has the same eight as functions for an injection context, for Angular 20 and later (tested on 22, zoneless). Inputs may be a value or a signal; outputs are signals. Call them where `inject()` works: a field initializer or constructor of a component, directive or service, or `runInInjectionContext`. Each ends with the `DestroyRef` of that context.
 
-| Function                                          | Returns                                                                                                                                                                      |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `injectIwpc(options?)`                            | A signal of the window's `Iwpc`: `null` at injection and on the server, the instance after the next render, disposed on destroy.                                             |
-| `injectParent(iwpc, { remote, … })`               | `{ peer, state, error }`, each a signal. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. |
-| `injectPeerState(peer)`                           | A signal of the peer's state (`undefined` while there is no peer).                                                                                                           |
-| `injectBus(iwpc, name, contract)`                 | A signal of the `Bus` while there is an instance, else `null`. `name` may be a signal.                                                                                       |
-| `injectBusListener(bus, method, listener)`        | Subscribes to one bus notification while the context lives.                                                                                                                  |
-| `injectChildren(iwpc)`                            | A signal of this window's connected children; `[]` without an instance.                                                                                                      |
-| `injectWindowTree(iwpc, { interval?, timeout? })` | A signal of `iwpc.tree()`: `undefined` until the first answer, asked again when the children change and every `interval` ms if given.                                        |
-| `injectCloseGuard(iwpc, guard)`                   | Adds a close guard while the context lives.                                                                                                                                  |
+| Function                                                    | Returns                                                                                                                                                                                  |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `injectIwpc(options?)`                                      | A signal of the window's `Iwpc`: `null` at injection and on the server, the instance after the next render, disposed on destroy.                                                         |
+| `injectParent(iwpc, { remote, … })`                         | `{ peer, state, error }`, each a signal. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away.             |
+| `injectPeerState(peer)`                                     | A signal of the peer's state (`undefined` while there is no peer).                                                                                                                       |
+| `injectBus(iwpc, name, contract)`                           | A signal of the `Bus` while there is an instance, else `null`. `name` may be a signal.                                                                                                   |
+| `injectBusListener(bus, method, listener)`                  | Subscribes to one bus notification while the context lives.                                                                                                                              |
+| `injectChildren(iwpc)`                                      | A signal of this window's connected children; `[]` without an instance.                                                                                                                  |
+| `injectWindowTree(iwpc, { interval?, timeout?, onError? })` | A signal of `iwpc.tree()`: `undefined` until the first answer, asked again when the children change and every `interval` ms if given. The options may be a signal: a change starts anew. |
+| `injectCloseGuard(iwpc, guard)`                             | Adds a close guard while the context lives. `guard` is taken once and called at each request, so it reads the signals' current values.                                                   |
 
 <!-- example: angular.ts -->
 

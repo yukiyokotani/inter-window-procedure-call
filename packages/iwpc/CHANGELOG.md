@@ -63,7 +63,15 @@ windows); the API, the wire format and the guarantees are new, and there is
   `useCloseGuard` (React, Vue), `createChildren`, `createWindowTree`,
   `createCloseGuard` (Solid), `childrenStore`, `windowTreeStore`,
   `closeGuardStore` (Svelte), `injectChildren`, `injectWindowTree`,
-  `injectCloseGuard` (Angular).
+  `injectCloseGuard` (Angular). Each takes any object with the methods it
+  uses. The window tree is asked one question at a time, is `undefined`
+  again once nothing subscribes, and reports a rejected `tree()` to
+  `onError`. `interval` and `timeout` must be positive (`RangeError`).
+  Its options may be a ref, accessor or signal (Vue, Solid, Angular).
+- A page takes its window's id and parent back only when it is that
+  window's next page; where Web Locks exist, a duplicated tab, a popup with
+  a copy of its opener's storage or a cloned frame is a new window
+  (`docs/DESIGN.md`, "Window identity").
 - Contract types that work in generic code (`Peer<C>` for a constrained `C`,
   `Implementation<C>` widening to `Implementation<ContractDefinition>`), and
   contracts that cannot work at run time are rejected up front: hand-written

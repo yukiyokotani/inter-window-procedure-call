@@ -1,8 +1,13 @@
+import { toValue } from 'vue';
 import type { MaybeRefOrGetter, ShallowRef } from 'vue';
 
 import { childrenSource, closeGuardSource, windowTreeSource } from '../binding';
-import type { WindowTreeOptions } from '../binding';
-import type { Iwpc } from '../iwpc';
+import type {
+  ChildrenHost,
+  GuardHost,
+  TreeHost,
+  WindowTreeOptions
+} from '../binding';
 import type { ChildInfo, CloseGuard, WindowNode } from '../tree/types';
 import { useSource } from './source';
 
@@ -14,23 +19,36 @@ const NONE: readonly ChildInfo[] = Object.freeze([]);
  * getter.
  */
 export function useChildren(
-  iwpc: MaybeRefOrGetter<Iwpc | null | undefined>
+  iwpc: MaybeRefOrGetter<ChildrenHost | null | undefined>
 ): Readonly<ShallowRef<readonly ChildInfo[]>> {
-  return useSource<Iwpc, readonly ChildInfo[]>(iwpc, childrenSource, NONE);
+  return useSource<ChildrenHost, readonly ChildInfo[]>(
+    iwpc,
+    childrenSource,
+    NONE
+  );
 }
 
 /**
  * The window tree below this window (`iwpc.tree()`): `undefined` until the
  * first answer, then asked again when this window's children change and
- * every `interval` ms if given.
+ * every `interval` ms if given. `options` may be a ref or a getter: a
+ * change starts asking anew.
  */
 export function useWindowTree(
-  iwpc: MaybeRefOrGetter<Iwpc | null | undefined>,
-  options: WindowTreeOptions = {}
+  iwpc: MaybeRefOrGetter<TreeHost | null | undefined>,
+  options: MaybeRefOrGetter<WindowTreeOptions> = {}
 ): Readonly<ShallowRef<WindowNode | undefined>> {
-  return useSource<Iwpc, WindowNode | undefined>(
-    iwpc,
-    (instance) => windowTreeSource(instance, options),
+  return useSource<
+    { readonly host: TreeHost; readonly options: WindowTreeOptions },
+    WindowNode | undefined
+  >(
+    () => {
+      const host = toValue(iwpc);
+      if (host === null || host === undefined) return host;
+      const { interval, timeout, onError } = toValue(options);
+      return { host, options: { interval, timeout, onError } };
+    },
+    ({ host, options: current }) => windowTreeSource(host, current),
     undefined
   );
 }
@@ -40,10 +58,10 @@ export function useWindowTree(
  * lives (`iwpc.addCloseGuard`).
  */
 export function useCloseGuard(
-  iwpc: MaybeRefOrGetter<Iwpc | null | undefined>,
+  iwpc: MaybeRefOrGetter<GuardHost | null | undefined>,
   guard: CloseGuard
 ): void {
-  useSource<Iwpc, boolean>(
+  useSource<GuardHost, boolean>(
     iwpc,
     (instance) => closeGuardSource(instance, guard),
     false

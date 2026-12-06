@@ -532,6 +532,20 @@ describe('the window tree (#73)', () => {
     expect(fake.childListeners.size).toBe(0);
   });
 
+  it('useWindowTree follows options given as a ref: a change asks anew (#95 review, B5)', async () => {
+    const fake = fakeTree();
+    const options = ref<{ timeout?: number }>({ timeout: 1_000 });
+    const { result, unmount } = mount(() => useWindowTree(fake.iwpc, options));
+    await tick();
+    expect(result.value?.windowId).toBe('root');
+    const asked = fake.asked();
+    options.value = { timeout: 2_000 };
+    await tick();
+    expect(fake.asked()).toBe(asked + 1);
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
   it('useCloseGuard holds the guard for the life of the scope', async () => {
     const fake = fakeTree();
     const { unmount } = mount(() => useCloseGuard(fake.iwpc, () => false));

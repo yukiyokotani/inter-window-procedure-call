@@ -1,10 +1,21 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react';
 
 import { childrenSource, windowTreeSource } from '../binding';
-import type { Source, WindowTreeOptions } from '../binding';
-import type { Iwpc } from '../iwpc';
+import type {
+  ChildrenHost,
+  GuardHost,
+  Source,
+  TreeHost,
+  WindowTreeOptions
+} from '../binding';
 import type { ChildInfo, CloseGuard, WindowNode } from '../tree/types';
 
 const NONE: readonly ChildInfo[] = Object.freeze([]);
@@ -23,7 +34,7 @@ function useSource<T>(source: Source<T> | null, fallback: T): T {
  * joins or leaves. `[]` while `iwpc` is `null` and on the server.
  */
 export function useChildren(
-  iwpc: Pick<Iwpc, 'children' | 'onChildrenChange'> | null | undefined
+  iwpc: ChildrenHost | null | undefined
 ): readonly ChildInfo[] {
   const source = useMemo(
     () => (iwpc === null || iwpc === undefined ? null : childrenSource(iwpc)),
@@ -38,16 +49,26 @@ export function useChildren(
  * every `interval` ms if given.
  */
 export function useWindowTree(
-  iwpc: Pick<Iwpc, 'tree' | 'onChildrenChange'> | null | undefined,
+  iwpc: TreeHost | null | undefined,
   options: WindowTreeOptions = {}
 ): WindowNode | undefined {
   const { interval, timeout } = options;
+  // The latest `onError` is called, as with `useCloseGuard`'s guard.
+  const latest = useRef(options.onError);
+  useEffect(() => {
+    latest.current = options.onError;
+  });
+  const [report] = useState(
+    () =>
+      (error: unknown): void =>
+        latest.current?.(error)
+  );
   const source = useMemo(
     () =>
       iwpc === null || iwpc === undefined
         ? null
-        : windowTreeSource(iwpc, { interval, timeout }),
-    [iwpc, interval, timeout]
+        : windowTreeSource(iwpc, { interval, timeout, onError: report }),
+    [iwpc, interval, timeout, report]
   );
   return useSource(source, undefined);
 }
@@ -62,7 +83,7 @@ export function useWindowTree(
  * ```
  */
 export function useCloseGuard(
-  iwpc: Pick<Iwpc, 'addCloseGuard'> | null | undefined,
+  iwpc: GuardHost | null | undefined,
   guard: CloseGuard
 ): void {
   const latest = useRef(guard);

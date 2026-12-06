@@ -1166,8 +1166,8 @@ Rules they share:
 - Size is checked on the built files, minified and gzipped in the check (the
   published files are not minified): the core entry with its chunks, and
   what each other entry adds on top of it. Measured 2026-12: core 30.1 kB;
-  on top of it, React 1.7 kB, Vue 1.6 kB, Solid 1.6 kB, Svelte 1.6 kB,
-  Angular 1.7 kB, testing 0.8 kB. Each limit is the measurement plus about
+  on top of it, React 1.8 kB, Vue 1.8 kB, Solid 1.8 kB, Svelte 1.7 kB,
+  Angular 1.8 kB, testing 0.8 kB. Each limit is the measurement plus about
   10%.
 
 ## Public entry points

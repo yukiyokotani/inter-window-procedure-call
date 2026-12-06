@@ -393,6 +393,33 @@ describe('the window tree (#73)', () => {
     expect(fake.childListeners.size).toBe(0);
   });
 
+  it('useWindowTree reports a rejected tree() to the latest onError (#95 review, B4, B5)', async () => {
+    const listeners = new Set<() => void>();
+    const failing = {
+      tree: () => Promise.reject(new Error('disposed')),
+      onChildrenChange: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      }
+    } as unknown as Pick<Iwpc, 'tree' | 'onChildrenChange'>;
+    const first = vi.fn();
+    const second = vi.fn();
+    const { rerender, unmount } = renderHook(
+      ({ onError }: { onError: (error: unknown) => void }) =>
+        useWindowTree(failing, { onError }),
+      { initialProps: { onError: first } }
+    );
+    await waitFor(() => expect(first).toHaveBeenCalledTimes(1));
+    rerender({ onError: second });
+    // The same source asks again: the new onError hears it, not the old.
+    act(() => {
+      for (const listener of [...listeners]) listener();
+    });
+    await waitFor(() => expect(second).toHaveBeenCalledTimes(1));
+    expect(first).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
   it('useWindowTree shows the latest answer', async () => {
     const fake = fakeTree();
     const { result, unmount } = renderHook(() => useWindowTree(fake.iwpc), {
