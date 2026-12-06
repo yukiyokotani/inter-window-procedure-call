@@ -65,6 +65,9 @@ windows); the API, the wire format and the guarantees are new, and there is
   every failure through its promise.
 - A custom transport whose `close()` throws no longer leaves its peer
   `connected`: the peer closes and the error is rethrown asynchronously.
+- A `remote`, bus contract or `serve` that did not come from
+  `defineContract` / `implement` (JavaScript, or a cast) is checked at run
+  time: the entry point fails with a `TypeError` before anything starts.
 - A heartbeat timeout tells the other side (`$/bye` with `suspended: true`),
   so a heartbeat on one side only no longer leaves the other side
   `connected` to a peer that waits for it (#35).

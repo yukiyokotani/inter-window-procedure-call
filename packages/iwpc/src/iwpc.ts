@@ -15,6 +15,7 @@ import {
   childWindowHandshake,
   parentWindowHandshake
 } from './connect/window';
+import { defineContract, implement } from './contract';
 import type { ContractDefinition, Implementation } from './contract';
 import {
   IwpcAbortError,
@@ -26,6 +27,28 @@ import { createPeer } from './peer';
 import type { HeartbeatOptions, Peer, PeerHandle } from './peer';
 import type { Transport } from './transport';
 import { createEpoch } from './wire';
+
+/**
+ * Contracts and implementations are typed as checked, but JavaScript callers
+ * (or a cast) can pass any object. Run the checks of `defineContract` /
+ * `implement` again before anything starts, so a malformed one fails here
+ * and not on the first call or result (#60).
+ */
+function recheck(what: string, check: () => unknown): void {
+  try {
+    check();
+  } catch (error) {
+    throw new TypeError(`${what}: ${(error as Error).message}`, {
+      cause: error
+    });
+  }
+}
+
+function checkRemote(remote: unknown, entry: string): void {
+  recheck(`${entry}(): 'remote' is not a valid contract`, () =>
+    defineContract(remote as never)
+  );
+}
 
 export interface IwpcOptions<
   S extends ContractDefinition = ContractDefinition
@@ -192,8 +215,25 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
   host: Window,
   options: IwpcOptions<S> = {}
 ): Iwpc {
-  // `implement()` checked the handlers against their contract; from here on
-  // the peer only looks them up by name.
+  // `implement()` checked the handlers against their contract (checked
+  // again here for a hand-made object); from here on the peer only looks
+  // them up by name.
+  if (options.serve !== undefined) {
+    const given: unknown = options.serve;
+    recheck("createIwpc(): 'serve' is not a valid implementation", () => {
+      if (typeof given !== 'object' || given === null) {
+        throw new TypeError('expected the result of implement()');
+      }
+      const { contract, handlers } = given as {
+        contract?: unknown;
+        handlers?: unknown;
+      };
+      if (typeof handlers !== 'object' || handlers === null) {
+        throw new TypeError('expected the result of implement()');
+      }
+      implement(contract as never, handlers as never);
+    });
+  }
   const serve = options.serve as Implementation<ContractDefinition> | undefined;
   const live = new Set<Live>();
   let disposed = false;
@@ -369,6 +409,7 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       }
       let href: URL;
       try {
+        checkRemote(openOptions.remote, 'open');
         href = new URL(url, host.location.href);
         if (openOptions.noopener !== true) {
           checkOrigin(openOptions.origin ?? href.origin);
@@ -409,6 +450,11 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
     },
 
     attach(target, attachOptions) {
+      try {
+        checkRemote(attachOptions.remote, 'attach');
+      } catch (error) {
+        return Promise.reject(error);
+      }
       if (attachOptions.sandboxed === true) {
         if (attachOptions.origin !== undefined) {
           return Promise.reject(
@@ -427,6 +473,11 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
     },
 
     connect(transport, connectOptions) {
+      try {
+        checkRemote(connectOptions.remote, 'connect');
+      } catch (error) {
+        return Promise.reject(error);
+      }
       return start(
         connectOptions.role,
         transportHandshake(transport, connectOptions.role),
@@ -452,6 +503,11 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
         return Promise.reject(
           new IwpcDisposedError('This iwpc instance was disposed')
         );
+      }
+      try {
+        checkRemote(parentOptions.remote, 'parent');
+      } catch (error) {
+        return Promise.reject(error);
       }
       if (parentEntry !== undefined && !parentEntry.over.value) {
         return parentEntry.promise as unknown as Promise<Peer<R>>;
@@ -516,6 +572,9 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
     bus(name, contract) {
       if (disposed)
         throw new IwpcDisposedError('This iwpc instance was disposed');
+      recheck("bus(): 'contract' is not a valid contract", () =>
+        defineContract(contract as never)
+      );
       const bus = createBus(name, contract, options.onProtocolError);
       const item: Live = {
         close: () => bus.close(),
