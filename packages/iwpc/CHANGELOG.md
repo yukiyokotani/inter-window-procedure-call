@@ -62,6 +62,9 @@ windows); the API, the wire format and the guarantees are new, and there is
   every failure through its promise.
 - A custom transport whose `close()` throws no longer leaves its peer
   `connected`: the peer closes and the error is rethrown asynchronously.
+- A `remote`, bus contract or `serve` that did not come from
+  `defineContract` / `implement` (JavaScript, or a cast) is checked at run
+  time: the entry point fails with a `TypeError` before anything starts.
 - The model covers parent reloads, the back/forward cache, duplicated
   requests and pinned (sandboxed) parents; the bus and several children per
   parent are checked by exhaustive and differential tests.
