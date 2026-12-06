@@ -422,11 +422,9 @@ describe('injectBus and injectBusListener', () => {
     late.unmount();
   });
 
-  // #82 finding 20(5): `iwpc.bus()` opens a channel of its own per call, so
-  // two buses of one name in one window hear each other, against "a window
-  // does not receive its own emits". The fix belongs in the core (one
-  // channel per name per instance); when it lands this test passes and
-  // `.fails` must go.
+  // #82 finding 20(5): the `bus()` calls of one `Iwpc` with one name share
+  // one channel, so two components of one window that each open the bus do
+  // not hear each other: a window does not receive its own emits.
   it('an emit does not reach a listener of another context in the same window', async () => {
     const iwpc = createIwpc(window);
     const received: number[] = [];

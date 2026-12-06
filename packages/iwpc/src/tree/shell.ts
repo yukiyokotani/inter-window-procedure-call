@@ -24,7 +24,8 @@ import type {
   TreeState,
   TreeTimer
 } from '../core/tree/types';
-import { IwpcHandshakeError } from '../errors';
+import { IwpcDisposedError, IwpcHandshakeError } from '../errors';
+import { checkDuration } from '../peer';
 import type { Peer, PeerHandle, PeerTreeApi, TreeLink } from '../peer';
 import { createEpoch } from '../wire';
 import type { JsonRpcParams } from '../wire';
@@ -93,6 +94,16 @@ interface ChildEdge {
   readonly hello: () => void;
   /** Stops waiting for the child page's Web Lock (layer 2). */
   stopLock: () => void;
+  /** The child's page, as its `hello` named it (E4: the same page or not). */
+  page: string | undefined;
+  /** Its session dropped while its page may live (E4); `hello` decides. */
+  hung: boolean;
+  /** The goodbye the child's page left on its session. */
+  note: 'none' | 'gone' | 'ending';
+  /** The edge was released: no longer a tree edge. */
+  released: boolean;
+  /** `closeMe` ids handled on this edge (a re-sent one is not run twice). */
+  readonly closeMes: Map<string, Promise<CloseResult>>;
 }
 
 interface ParentEdge {
@@ -101,10 +112,23 @@ interface ParentEdge {
   note: 'none' | 'gone' | 'ending';
   /** Its current session carried a `link` (model: the edge is up). */
   up: boolean;
+  /** The session dropped while the parent's page may live (E4). */
+  hung: boolean;
+  /** The parent's page, as its `link` named it. */
+  page: string | undefined;
   readonly linked: () => void;
   /** Stops waiting for the parent page's Web Lock (layer 2). */
   stopLock: () => void;
 }
+
+/** At most this many `closeMe` ids are remembered per edge. */
+/** A promise this shell owes its caller. */
+interface Pending<T> {
+  readonly resolve: (value: T) => void;
+  readonly reject: (error: unknown) => void;
+}
+
+const CLOSE_ME_MEMORY = 64;
 
 /** What a `ParentLink` persisted for the next page carries besides the link. */
 interface StoredParent {
@@ -117,12 +141,19 @@ interface StoredParent {
 interface RequestExtras {
   readonly from: readonly WindowId[];
   readonly timeout?: number | undefined;
+  /**
+   * When the asking window issued it (`Date.now()`): each window's answer
+   * time runs from then, so a request held up by a dropped session does
+   * not get its full time again.
+   */
+  readonly issued?: number | undefined;
 }
 
 type Wire =
   | (TreeMessage & {
       readonly from?: readonly WindowId[];
       readonly timeout?: number;
+      readonly issued?: number;
       readonly by?: readonly WindowId[];
     })
   | {
@@ -133,12 +164,14 @@ type Wire =
       readonly path: readonly WindowId[];
       /** The parent page's Web Lock, when it holds one. */
       readonly lock?: string | undefined;
+      readonly page?: string;
     }
   | {
       readonly op: 'hello';
       readonly windowId: WindowId;
       /** The child page's Web Lock, when it holds one. */
       readonly lock?: string | undefined;
+      readonly page?: string;
     }
   | { readonly op: 'bye'; readonly gone: boolean }
   | { readonly op: 'path'; readonly path: readonly WindowId[] }
@@ -158,7 +191,15 @@ type Wire =
 
 export class TreeShell {
   readonly #config: TreeShellConfig;
+  /** This window's own area of the tab's `sessionStorage` (finding 1). */
+  readonly #store: Store;
   #windowId: WindowId;
+  /**
+   * This page, for the tree (E4): a session that comes back to the same
+   * page is a reconnect, to another page a reload. A page restored from
+   * the back/forward cache is the next page of its tab.
+   */
+  #page = createEpoch();
   #state: TreeState;
   /** Parent's path when linked (root first, without this window). */
   #parentPath: readonly WindowId[] = [];
@@ -167,7 +208,7 @@ export class TreeShell {
   readonly #children = new Map<ChildKey, ChildEdge>();
   #nextChild = 1;
   #nextRequest = 1;
-  readonly #own = new Map<RequestId, (result: CloseResult) => void>();
+  readonly #own = new Map<RequestId, Pending<CloseResult>>();
   readonly #extras = new Map<RequestId, RequestExtras>();
   /** Who refused a request this window is in (the path a `no` carried). */
   readonly #refusedBy = new Map<RequestId, readonly WindowId[]>();
@@ -178,15 +219,18 @@ export class TreeShell {
     (children: readonly ChildInfo[]) => void
   >();
   #childrenSnapshot: readonly ChildInfo[] = [];
-  readonly #queries = new Map<string, (node: WindowNode) => void>();
-  readonly #closeMe = new Map<string, (result: CloseResult) => void>();
+  readonly #queries = new Map<string, Pending<WindowNode>>();
+  /** This window's own `closeWindow()` asks of its parent, by id, re-sent after a drop. */
+  readonly #closeMe = new Map<
+    string,
+    Pending<CloseResult> & { readonly wire: Wire }
+  >();
   /** `Iwpc.closeWindow()` on a root: this window stands in for its own parent. */
   #virtual:
-    | {
+    | ({
         readonly req: RequestId;
         readonly prev: ParentLink | null;
-        readonly resolve: (result: CloseResult) => void;
-      }
+      } & Pending<CloseResult>)
     | undefined;
   readonly #queue: TreeEvent[] = [];
   #running = false;
@@ -201,11 +245,16 @@ export class TreeShell {
 
   constructor(config: TreeShellConfig) {
     this.#config = config;
-    this.#windowId = readWindowId(config.host);
+    this.#store = {
+      host: config.host,
+      prefix: STORAGE + frameKey(config.host)
+    };
+    const identity = takeIdentity(this.#store);
+    this.#windowId = identity.windowId;
     this.#lock = new PageLock(config.host);
     // Obligation 4: a page that was a child resumes the edge as its last
     // page left it (a reload); a new tab has nothing stored.
-    const stored = readParent(config.host);
+    const stored = identity.inherited ? readParent(this.#store) : undefined;
     if (stored === undefined) {
       this.#state = initialTreeState();
     } else {
@@ -270,6 +319,7 @@ export class TreeShell {
   async tree(
     options: { timeout?: number | undefined } = {}
   ): Promise<WindowNode> {
+    checkDuration(options.timeout, 'timeout');
     const timeout = options.timeout ?? DEFAULT_TREE_TIMEOUT;
     const children = await Promise.all(
       [...this.#children.values()].map((edge) =>
@@ -296,17 +346,23 @@ export class TreeShell {
    * parent asks its own closing set, standing in for its parent.
    */
   closeWindow(options: CloseWindowOptions = {}): Promise<CloseResult> {
+    try {
+      checkDuration(options.timeout, 'timeout');
+    } catch (error) {
+      return Promise.reject(error);
+    }
     const parent = this.#state.parent;
     if (parent?.status === 'up' && this.#parent !== undefined) {
       const id = createEpoch();
-      return new Promise((resolve) => {
-        this.#closeMe.set(id, resolve);
-        this.#send(this.#parent?.handle.tree, {
-          op: 'closeMe',
-          id,
-          force: options.force === true,
-          ...(options.timeout === undefined ? {} : { timeout: options.timeout })
-        });
+      const wire: Wire = {
+        op: 'closeMe',
+        id,
+        force: options.force === true,
+        ...(options.timeout === undefined ? {} : { timeout: options.timeout })
+      };
+      return new Promise((resolve, reject) => {
+        this.#closeMe.set(id, { resolve, reject, wire });
+        this.#send(this.#parent?.handle.tree, wire);
       });
     }
     if (parent !== null && parent.status !== 'none') {
@@ -317,14 +373,15 @@ export class TreeShell {
       return Promise.resolve({ closed: false, reason: 'gone' });
     }
     const req = this.#requestId();
-    return new Promise((resolve) => {
-      this.#virtual = { req, prev: parent, resolve };
+    return new Promise((resolve, reject) => {
+      this.#virtual = { req, prev: parent, resolve, reject };
       this.#state = {
         ...this.#state,
         parent: { status: 'up', bound: false, policy: 'close' }
       };
       this.#extras.set(req, {
         from: this.path,
+        issued: Date.now(),
         ...(options.timeout === undefined ? {} : { timeout: options.timeout })
       });
       this.#fire({
@@ -355,7 +412,12 @@ export class TreeShell {
       windowId: undefined,
       ready: false,
       hello: hello.resolve,
-      stopLock: () => {}
+      stopLock: () => {},
+      page: undefined,
+      hung: false,
+      note: 'none',
+      released: false,
+      closeMes: new Map()
     };
     this.#children.set(key, edge);
     // Obligations 1 and 2: the edge follows the peer's sessions, and the
@@ -371,26 +433,32 @@ export class TreeShell {
             policy: options.policy,
             adoptTimeout: options.adoptTimeout,
             path: this.path,
-            lock: this.#lock.name
+            lock: this.#lock.name,
+            page: this.#page
           } as unknown as JsonRpcParams);
-          this.#fire({
-            type: 'childLinked',
-            child: key,
-            bound: options.lifetime === 'bound'
-          });
+          edge.note = 'none';
+          // After a drop, the child's `hello` tells whether it is the
+          // same page (Reconnect) or the next one.
+          if (!edge.hung) {
+            this.#fire({
+              type: 'childLinked',
+              child: key,
+              bound: options.lifetime === 'bound'
+            });
+          }
+        } else if (
+          edge.note === 'none' &&
+          this.#state.children[key]?.linked === true
+        ) {
+          // E4: a session that drops is not the end of the child's page.
+          edge.hung = true;
+          this.#fire({ type: 'childSession', child: key, up: false });
         } else {
-          edge.ready = false;
-          edge.stopLock();
-          this.#fire({ type: 'childEnded', child: key });
-          this.#forcedTargetEnded(edge);
+          this.#childPageEnded(edge);
         }
         this.#childrenChanged();
       },
-      message: (params) => {
-        if (parseWire(params) === undefined) return false;
-        this.#fromChild(edge, params);
-        return true;
-      }
+      message: (params) => this.#fromChild(edge, params)
     });
     handle.peer.onStateChange((state, reason) => {
       if (state !== 'closed') return;
@@ -400,20 +468,39 @@ export class TreeShell {
           'The window closed before it joined the window tree'
         )
       );
+      if (edge.hung) {
+        if (reason === 'windowClosed') {
+          this.#childPageEnded(edge);
+        } else {
+          // One-sided verdict: the connection is over for good while the
+          // child's page may live; as if the give-up timer ran out.
+          edge.hung = false;
+          this.#clearTimer({ kind: 'childGiveUp', child: key });
+          this.#fire({
+            type: 'timer',
+            timer: { kind: 'childGiveUp', child: key }
+          });
+        }
+      }
       if (reason === 'windowClosed') {
         this.#forget(edge);
         // The window is gone for good: a forced close of it is done.
         this.#forcedGiveUpNow(edge);
       }
       this.#children.delete(key);
+      this.#prune(key);
       this.#childrenChanged();
     });
     return {
       api: {
-        windowId: () => edge.windowId,
-        lifetime: () => options.lifetime,
+        windowId: () => (edge.released ? undefined : edge.windowId),
+        lifetime: () => (edge.released ? undefined : options.lifetime),
         closeWindow: (closeOptions) =>
-          this.#closeChild(edge, closeOptions ?? {})
+          this.#closeChild(edge, closeOptions ?? {}),
+        release: () => {
+          if (this.#state.children[key]?.linked !== true) return;
+          this.#fire({ type: 'releaseChild', child: key });
+        }
       },
       hello: hello.promise
     };
@@ -431,42 +518,47 @@ export class TreeShell {
       handle,
       note: 'none',
       up: false,
+      hung: false,
+      page: undefined,
       linked: linked.resolve,
       stopLock: () => {}
     };
     this.#parent = edge;
     // Obligation 1: once per linked session, whether the session ends or
-    // the peer closes first.
+    // the peer closes first. A session that drops with no word that the
+    // parent's page ends is not its end (E4): the edge waits, a give-up
+    // timer runs.
     const ended = (): void => {
-      edge.stopLock();
-      if (this.#parent !== edge || !edge.up) return;
+      if (this.#parent !== edge || !edge.up) {
+        edge.stopLock();
+        return;
+      }
       edge.up = false;
       if (this.#frozen) {
         // This page froze, its parent did not end: `resume()` decides.
+        edge.stopLock();
         edge.note = 'none';
         this.#frozeLinked = true;
         return;
       }
-      const goodbye = edge.note;
-      edge.note = 'none';
-      for (const [id, resolve] of this.#closeMe) {
-        this.#closeMe.delete(id);
-        resolve({ closed: false, reason: 'gone' });
+      if (edge.note === 'none' && this.#state.parent?.status === 'up') {
+        edge.hung = true;
+        this.#fire({ type: 'parentSession', up: false });
+        return;
       }
-      this.#fire({ type: 'parentEnded', goodbye });
+      this.#parentPageEnded(edge, edge.note);
     };
     handle.tree.listen({
       session: (up) => {
         // Linked when the parent's `link` arrives.
         if (!up) ended();
       },
-      message: (params) => {
-        if (parseWire(params) === undefined) return false;
-        if (this.#parent === edge) this.#fromParent(edge, params);
-        return true;
-      }
+      message: (params) =>
+        this.#parent === edge
+          ? this.#fromParent(edge, params)
+          : parseWire(params) !== undefined
     });
-    handle.peer.onStateChange((state) => {
+    handle.peer.onStateChange((state, reason) => {
       if (state !== 'closed') return;
       linked.reject(
         new IwpcHandshakeError(
@@ -474,6 +566,21 @@ export class TreeShell {
         )
       );
       ended();
+      if (this.#parent === edge && edge.hung) {
+        if (reason === 'bye' || reason === 'windowClosed') {
+          // The parent's page said its last word, or its window closed.
+          this.#parentPageEnded(
+            edge,
+            reason === 'windowClosed' ? 'gone' : edge.note
+          );
+        } else {
+          // One-sided verdict: the connection is over for good while the
+          // parent's page may live; as if the give-up timer ran out.
+          edge.hung = false;
+          this.#clearTimer({ kind: 'parentGiveUp' });
+          this.#fire({ type: 'timer', timer: { kind: 'parentGiveUp' } });
+        }
+      }
       if (this.#parent !== edge) return;
       this.#parent = undefined;
       // Policy `keep`: connect to the parent's next page while waiting.
@@ -483,17 +590,31 @@ export class TreeShell {
     });
     return {
       api: {
-        windowId: () => this.#parentPath[this.#parentPath.length - 1],
+        windowId: () =>
+          this.#parent === edge && this.#state.parent?.status !== 'none'
+            ? this.#parentPath[this.#parentPath.length - 1]
+            : undefined,
         lifetime: () => {
           const link = this.#state.parent;
-          return link === null ? undefined : link.bound ? 'bound' : 'detached';
+          return link === null ||
+            link.status === 'none' ||
+            this.#parent !== edge
+            ? undefined
+            : link.bound
+              ? 'bound'
+              : 'detached';
         },
         closeWindow: () =>
           Promise.reject(
             new TypeError(
               'closeWindow(): only the parent of a window can close it'
             )
-          )
+          ),
+        release: () => {
+          if (this.#parent !== edge || this.#state.parent?.status !== 'up')
+            return;
+          this.#fire({ type: 'releaseParent' });
+        }
       },
       linked: linked.promise,
       windowClosed: () => {
@@ -512,7 +633,7 @@ export class TreeShell {
     const adopted = new Set(
       [...this.#children.values()].map((edge) => edge.windowId)
     );
-    return readKept(this.#config.host).filter((k) => !adopted.has(k.windowId));
+    return readKept(this.#store).filter((k) => !adopted.has(k.windowId));
   }
 
   /**
@@ -528,8 +649,8 @@ export class TreeShell {
   /** A kept child did not come back: forget it. */
   forgetKept(windowId: WindowId): void {
     writeKept(
-      this.#config.host,
-      readKept(this.#config.host).filter((k) => k.windowId !== windowId)
+      this.#store,
+      readKept(this.#store).filter((k) => k.windowId !== windowId)
     );
   }
 
@@ -547,6 +668,40 @@ export class TreeShell {
     for (const edge of this.#children.values()) {
       edge.handle.tree.send({ op: 'bye', gone } as unknown as JsonRpcParams);
     }
+    // The parent learns that this page ends (not a dropped session, E4).
+    this.#parent?.handle.tree.send({
+      op: 'bye',
+      gone
+    } as unknown as JsonRpcParams);
+  }
+
+  /**
+   * `pagehide`: the next page of this window (a reload, a navigation, the
+   * same page back from the cache) takes this window's id and edge over.
+   * A copy of the storage made while this page lives (a popup opened
+   * without `noopener`, a duplicated tab) has no hand-off: a new window.
+   */
+  handOff(): void {
+    write(this.#store, 'handoff', this.#windowId);
+  }
+
+  /** `pageshow` with `persisted`: this page is back; nothing is handed off. */
+  takeBack(): void {
+    write(this.#store, 'handoff', undefined);
+  }
+
+  /**
+   * An explicit `dispose()` with the page alive releases every edge (T13):
+   * children become roots, this window leaves its parent; nothing closes.
+   * A page that ends (`pagehide`) does not release: T1 holds.
+   */
+  release(): void {
+    for (const [key, link] of Object.entries(this.#state.children)) {
+      if (link.linked) this.#fire({ type: 'releaseChild', child: key });
+    }
+    if (this.#state.parent?.status === 'up') {
+      this.#fire({ type: 'releaseParent' });
+    }
   }
 
   /**
@@ -555,6 +710,9 @@ export class TreeShell {
    * parent: a frozen page runs none.
    */
   suspend(): void {
+    // Before the peers suspend: both sides read this page's end, not a
+    // dropped session (a restored page is the next page of its tab).
+    this.goodbye(false);
     this.#frozen = true;
     // A held or awaited Web Lock keeps a page out of the cache; the other
     // ends notice this page's sessions end, as they do anyway.
@@ -574,13 +732,19 @@ export class TreeShell {
     if (!this.#frozen) return;
     this.#frozen = false;
     this.#lock.take();
+    this.#page = createEpoch();
     const link = this.#state.parent;
     if (!this.#frozeLinked || link === null || this.#disposed) return;
     this.#frozeLinked = false;
-    for (const [id, resolve] of this.#closeMe) {
-      this.#closeMe.delete(id);
-      resolve({ closed: false, reason: 'gone' });
+    this.#settleCloseMe({ closed: false, reason: 'gone' });
+    // The next page starts with no requests of its own: the frozen page's
+    // are over (their windows heard this page end).
+    for (const [req, pending] of this.#own) {
+      this.#own.delete(req);
+      pending.resolve({ closed: false, reason: 'gone' });
     }
+    this.#extras.clear();
+    this.#refusedBy.clear();
     const [state, effects] = resumedTreeState(link);
     this.#state = state;
     this.#run(effects);
@@ -589,12 +753,28 @@ export class TreeShell {
   }
 
   dispose(): void {
+    if (this.#disposed) return;
     this.#disposed = true;
     this.#lock.release();
     for (const edge of this.#children.values()) edge.stopLock();
     this.#parent?.stopLock();
     for (const timer of this.#timers.values()) clearTimeout(timer);
     this.#timers.clear();
+    // Nothing settles them once this instance is gone.
+    const error = new IwpcDisposedError(
+      'The iwpc instance of this page was disposed'
+    );
+    const pending: Pending<never>[] = [
+      ...this.#own.values(),
+      ...this.#closeMe.values(),
+      ...this.#queries.values(),
+      ...(this.#virtual === undefined ? [] : [this.#virtual])
+    ];
+    this.#own.clear();
+    this.#closeMe.clear();
+    this.#queries.clear();
+    this.#virtual = undefined;
+    for (const entry of pending) entry.reject(error);
     for (const controller of this.#asks.values()) controller.abort();
     this.#asks.clear();
     for (const edge of this.#children.values())
@@ -606,11 +786,21 @@ export class TreeShell {
    * Waits for the other page's Web Lock on the current session: when it is
    * granted, that page ended, and the session ends as noticed lost.
    */
-  #watchLock(link: TreeLink, name: string | undefined): () => void {
+  #watchLock(
+    link: TreeLink,
+    name: string | undefined,
+    pageEnded: () => boolean
+  ): () => void {
     if (name === undefined) return () => {};
     const noticeEnd = link.noticeEnd();
     if (noticeEnd === undefined) return () => {};
-    return watchPageLock(this.#config.host, name, noticeEnd);
+    // A granted lock is the page's end, not a drop (T14): the edge is
+    // marked ending before its session ends, or ends at once if its
+    // session had already dropped. `pageEnded` says whether the session
+    // is still to be ended.
+    return watchPageLock(this.#config.host, name, () => {
+      if (pageEnded()) noticeEnd();
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -661,7 +851,10 @@ export class TreeShell {
           this.#closeSelf(effect.report);
           break;
         case 'dropChild':
-          this.#dropChild(effect.child);
+          this.#dropChild(effect.child, effect.closed);
+          break;
+        case 'dropParent':
+          this.#dropParent();
           break;
         case 'settle':
           this.#settle(effect.req, effect.result);
@@ -679,12 +872,11 @@ export class TreeShell {
   /** After each step: persist the edge, forget what is over, report the path. */
   #afterStep(): void {
     this.#pathChanged();
-    if (this.#virtual === undefined)
-      writeParent(this.#config.host, this.#stored());
+    if (this.#virtual === undefined) writeParent(this.#store, this.#stored());
     for (const req of [...this.#extras.keys()]) {
       if (
-        this.#state.parts[req] === undefined &&
-        this.#state.own[req] === undefined &&
+        !Object.hasOwn(this.#state.parts, req) &&
+        !Object.hasOwn(this.#state.own, req) &&
         this.#virtual?.req !== req
       ) {
         this.#extras.delete(req);
@@ -718,7 +910,11 @@ export class TreeShell {
 
   #sendUp(message: TreeMessage): void {
     const virtual = this.#virtual;
-    if (virtual !== undefined && message.req === virtual.req) {
+    if (
+      virtual !== undefined &&
+      'req' in message &&
+      message.req === virtual.req
+    ) {
       // This window stands in for its own parent (the model's origin).
       queueMicrotask(() => this.#virtualOrigin(message));
       return;
@@ -730,11 +926,12 @@ export class TreeShell {
   }
 
   #sendDown(child: ChildKey, message: TreeMessage): void {
-    const extras = this.#extras.get(message.req);
     const wire: Record<string, unknown> = { ...message };
     if (message.op === 'ask' || message.op === 'close') {
+      const extras = this.#extras.get(message.req);
       wire['from'] = extras?.from ?? this.path;
       if (extras?.timeout !== undefined) wire['timeout'] = extras.timeout;
+      if (extras?.issued !== undefined) wire['issued'] = extras.issued;
     }
     this.#send(this.#children.get(child)?.handle.tree, wire as unknown as Wire);
   }
@@ -773,10 +970,16 @@ export class TreeShell {
     const controller = new AbortController();
     this.#asks.set(req, controller);
     const extras = this.#extras.get(req);
-    const timeout =
+    const full =
       extras?.timeout ??
       this.#config.closeRequestTimeout ??
       DEFAULT_CLOSE_REQUEST_TIMEOUT;
+    // The time runs from when the request was issued (one clock for the
+    // windows of a browser): a request held up by a dropped session does
+    // not get its full time again.
+    const now = Date.now();
+    const issued = Math.min(extras?.issued ?? now, now);
+    const timeout = Math.max(0, issued + full - now);
     const request = Object.freeze({
       from: extras?.from ?? [],
       signal: controller.signal
@@ -790,7 +993,10 @@ export class TreeShell {
     );
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(false), timeout);
+      timer = setTimeout(() => resolve(false), clampDelay(timeout));
+    });
+    controller.signal.addEventListener('abort', () => clearTimeout(timer), {
+      once: true
     });
     void Promise.race([answer, timedOut]).then((yes) => {
       clearTimeout(timer);
@@ -807,18 +1013,36 @@ export class TreeShell {
     // The page ends once this step's effects ran (`#fire`); nothing after
     // them is read or sent.
     this.#ending = true;
-    // This window is closing: its own `closeWindow()` is done.
-    for (const [id, resolve] of this.#closeMe) {
+    // This window is closing: its own `closeWindow()` is done (asked of
+    // its parent, or standing in for one).
+    this.#settleCloseMe({ closed: true });
+    const virtual = this.#virtual;
+    this.#virtual = undefined;
+    virtual?.resolve({ closed: true });
+  }
+
+  #settleCloseMe(result: CloseResult): void {
+    for (const [id, entry] of this.#closeMe) {
       this.#closeMe.delete(id);
-      resolve({ closed: true });
+      entry.resolve(result);
     }
   }
 
-  /** Obligation 9: a child that reported `closed` is dropped, its calls rejected. */
-  #dropChild(key: ChildKey): void {
+  /**
+   * Obligation 9: a child that reported `closed` is dropped, its calls
+   * rejected. A child let go of while its page may live (released,
+   * unreachable) is not closed: its peer ends (`unlink` went first).
+   */
+  #dropChild(key: ChildKey, closed: boolean): void {
     const edge = this.#children.get(key);
     if (edge === undefined) return;
     this.#forget(edge);
+    if (!closed) {
+      edge.released = true;
+      edge.hung = false;
+      edge.handle.close();
+      return;
+    }
     // A child that could not close itself (an iframe, a window not opened
     // by script) is closed or removed by its parent.
     try {
@@ -829,8 +1053,52 @@ export class TreeShell {
     edge.handle.gone('windowClosed');
   }
 
+  /** This window is a root now: the peer to its former parent ends. */
+  #dropParent(): void {
+    const edge = this.#parent;
+    if (edge === undefined) return;
+    edge.hung = false;
+    this.#parentPath = [];
+    this.#settleCloseMe({ closed: false, reason: 'released' });
+    edge.handle.close();
+  }
+
+  /** The child's page ended (its goodbye, or its window closed): ParentDetect. */
+  #childPageEnded(edge: ChildEdge): void {
+    edge.ready = false;
+    edge.stopLock();
+    edge.hung = false;
+    edge.note = 'none';
+    this.#fire({ type: 'childEnded', child: edge.key });
+    this.#forcedTargetEnded(edge);
+  }
+
+  /** The parent's page ended: ChildDetect. */
+  #parentPageEnded(
+    edge: ParentEdge,
+    goodbye: 'none' | 'gone' | 'ending'
+  ): void {
+    edge.hung = false;
+    edge.note = 'none';
+    edge.stopLock();
+    this.#settleCloseMe({ closed: false, reason: 'gone' });
+    this.#fire({ type: 'parentEnded', goodbye });
+  }
+
+  /** A child whose peer closed: nothing of it is left in the tree state. */
+  #prune(key: ChildKey): void {
+    if (this.#state.children[key]?.linked === true) return;
+    const children = { ...this.#state.children };
+    delete children[key];
+    const own = { ...this.#state.own };
+    for (const [req, r] of Object.entries(own)) {
+      if (r.target === key && r.phase === 'done') delete own[req];
+    }
+    this.#state = { ...this.#state, children, own };
+  }
+
   #settle(req: RequestId, result: CoreResult): void {
-    const resolve = this.#own.get(req);
+    const resolve = this.#own.get(req)?.resolve;
     if (resolve === undefined) return;
     this.#own.delete(req);
     if (result.closed) {
@@ -850,17 +1118,23 @@ export class TreeShell {
   #armTimer(timer: TreeTimer): void {
     const key = timerKey(timer);
     this.#clearTimer(timer);
+    // Obligation 6. The give-up times of a dropped session are the edge's
+    // adopt timeout: how long a page may be away before its parent or
+    // child concludes it is not coming back.
     const ms =
-      timer.kind === 'adopt'
+      timer.kind === 'adopt' || timer.kind === 'parentGiveUp'
         ? this.#adoptTimeout
-        : (this.#edgeOf(timer.req)?.options.adoptTimeout ??
-          DEFAULT_ADOPT_TIMEOUT);
+        : timer.kind === 'childGiveUp'
+          ? (this.#children.get(timer.child)?.options.adoptTimeout ??
+            DEFAULT_ADOPT_TIMEOUT)
+          : (this.#edgeOf(timer.req)?.options.adoptTimeout ??
+            DEFAULT_ADOPT_TIMEOUT);
     this.#timers.set(
       key,
       setTimeout(() => {
         this.#timers.delete(key);
         this.#fire({ type: 'timer', timer });
-      }, ms)
+      }, clampDelay(ms))
     );
   }
 
@@ -872,45 +1146,74 @@ export class TreeShell {
   }
 
   #edgeOf(req: RequestId): ChildEdge | undefined {
-    const target = this.#state.own[req]?.target;
+    const target = Object.hasOwn(this.#state.own, req)
+      ? this.#state.own[req]?.target
+      : undefined;
     return target === undefined ? undefined : this.#children.get(target);
   }
 
   // -------------------------------------------------------------------------
   // Messages
 
-  #fromParent(edge: ParentEdge, params: JsonRpcParams | undefined): void {
+  /** `false`: malformed or misplaced (reported as `invalidTree`). */
+  #fromParent(edge: ParentEdge, params: JsonRpcParams | undefined): boolean {
     const wire = parseWire(params);
-    if (wire === undefined) return;
+    if (wire === undefined) return false;
     switch (wire.op) {
       case 'link': {
+        const hello = {
+          op: 'hello',
+          windowId: this.#windowId,
+          page: this.#page,
+          lock: this.#lock.name
+        } as unknown as JsonRpcParams;
+        if (edge.hung) {
+          if (wire.page !== undefined && wire.page === edge.page) {
+            // Reconnect (E4): the same page; it re-sends its state, this
+            // window its answers and its own unanswered `closeMe`s.
+            edge.hung = false;
+            edge.up = true;
+            edge.handle.tree.send(hello);
+            this.#fire({ type: 'parentSession', up: true });
+            for (const entry of this.#closeMe.values())
+              this.#send(edge.handle.tree, entry.wire);
+            return true;
+          }
+          // Another page of the parent's tab: the old one ended.
+          this.#parentPageEnded(edge, 'ending');
+        }
         this.#parentPath = wire.path;
         this.#adoptTimeout = wire.adoptTimeout;
         edge.up = true;
+        edge.page = wire.page;
         this.#fire({
           type: 'parentLinked',
           bound: wire.bound,
           policy: wire.policy
         });
         edge.linked();
-        edge.handle.tree.send({
-          op: 'hello',
-          windowId: this.#windowId,
-          lock: this.#lock.name
-        } as unknown as JsonRpcParams);
+        edge.handle.tree.send(hello);
         // Obligation 1: noticing the parent page's end (layer 2).
         edge.stopLock();
-        edge.stopLock = this.#watchLock(edge.handle.tree, wire.lock);
-        return;
+        edge.stopLock = this.#watchLock(edge.handle.tree, wire.lock, () => {
+          if (this.#parent !== edge) return false;
+          if (edge.hung) {
+            this.#parentPageEnded(edge, 'ending');
+            return false;
+          }
+          edge.note = 'ending';
+          return true;
+        });
+        return true;
       }
       case 'bye':
         edge.note = wire.gone ? 'gone' : 'ending';
-        return;
+        return true;
       case 'path':
-        if (!edge.up) return;
+        if (!edge.up) return true;
         this.#parentPath = wire.path;
         this.#pathChanged();
-        return;
+        return true;
       case 'query':
         void this.tree({ timeout: wire.timeout * 0.8 }).then((node) =>
           edge.handle.tree.send({
@@ -919,59 +1222,74 @@ export class TreeShell {
             node
           } as unknown as JsonRpcParams)
         );
-        return;
+        return true;
       case 'closeMeResult':
-        this.#closeMe.get(wire.id)?.(wire.result);
+        this.#closeMe.get(wire.id)?.resolve(wire.result);
         this.#closeMe.delete(wire.id);
-        return;
+        return true;
       case 'ask':
       case 'close':
         if (!this.#extras.has(wire.req)) {
           this.#extras.set(wire.req, {
             from: wire.from ?? [],
-            ...(wire.timeout === undefined ? {} : { timeout: wire.timeout })
+            ...(wire.timeout === undefined ? {} : { timeout: wire.timeout }),
+            ...(wire.issued === undefined ? {} : { issued: wire.issued })
           });
         }
         this.#fire({ type: 'received', from: 'parent', message: model(wire) });
-        return;
+        return true;
       case 'release':
+      case 'sync':
+      case 'unlink':
         this.#fire({ type: 'received', from: 'parent', message: model(wire) });
-        return;
+        return true;
       default:
-        return;
+        // A message for a parent, sent by one.
+        return false;
     }
   }
 
-  #fromChild(edge: ChildEdge, params: JsonRpcParams | undefined): void {
+  /** `false`: malformed, misplaced or hostile (reported as `invalidTree`). */
+  #fromChild(edge: ChildEdge, params: JsonRpcParams | undefined): boolean {
     const wire = parseWire(params);
-    if (wire === undefined) return;
+    if (wire === undefined) return false;
     switch (wire.op) {
       case 'hello':
-        edge.windowId = wire.windowId;
-        edge.ready = true;
-        // Obligation 1: noticing the child page's end (layer 2).
-        edge.stopLock();
-        edge.stopLock = this.#watchLock(edge.handle.tree, wire.lock);
-        edge.hello();
-        if (edge.options.keep !== undefined) this.#remember(edge);
-        this.#childrenChanged();
-        return;
+        return this.#hello(edge, wire.windowId, wire.page, wire.lock);
+      case 'bye':
+        edge.note = wire.gone ? 'gone' : 'ending';
+        return true;
       case 'reply':
-        this.#queries.get(wire.id)?.(wire.node);
-        return;
-      case 'closeMe':
-        void this.#closeChild(edge, {
-          force: wire.force,
-          ...(wire.timeout === undefined ? {} : { timeout: wire.timeout })
-        }).then((result) =>
+        this.#queries.get(wire.id)?.resolve(wire.node);
+        return true;
+      case 'closeMe': {
+        // A `closeMe` re-sent after a dropped session is answered, not run
+        // twice: the answer of the first goes out again.
+        let result = edge.closeMes.get(wire.id);
+        if (result === undefined) {
+          result = this.#closeChild(edge, {
+            force: wire.force,
+            ...(wire.timeout === undefined ? {} : { timeout: wire.timeout })
+          });
+          edge.closeMes.set(wire.id, result);
+          if (edge.closeMes.size > CLOSE_ME_MEMORY) {
+            const oldest = edge.closeMes.keys().next().value;
+            if (oldest !== undefined) edge.closeMes.delete(oldest);
+          }
+        }
+        void result.then((answer) =>
           edge.handle.tree.send({
             op: 'closeMeResult',
             id: wire.id,
-            result
+            result: answer
           } as unknown as JsonRpcParams)
         );
-        return;
+        return true;
+      }
       case 'no':
+        // Only for a request outstanding on this edge: a child cannot
+        // name the refuser of a request it was not asked about.
+        if (!this.#outstanding(wire.req, edge.key)) return true;
         if (wire.by !== undefined && !this.#refusedBy.has(wire.req)) {
           this.#refusedBy.set(wire.req, wire.by);
         }
@@ -981,25 +1299,99 @@ export class TreeShell {
           child: edge.key,
           message: model(wire)
         });
-        return;
+        return true;
       case 'yes':
       case 'closed':
+      case 'unlink':
         this.#fire({
           type: 'received',
           from: 'child',
           child: edge.key,
           message: model(wire)
         });
-        return;
+        return true;
       default:
-        return;
+        // A message for a child, sent by one.
+        return false;
     }
+  }
+
+  /** The request is one this window asked `child` about, and waits on. */
+  #outstanding(req: RequestId, child: ChildKey): boolean {
+    const own = Object.hasOwn(this.#state.own, req)
+      ? this.#state.own[req]
+      : undefined;
+    if (own !== undefined) return own.target === child;
+    const part = Object.hasOwn(this.#state.parts, req)
+      ? this.#state.parts[req]
+      : undefined;
+    return (
+      part !== undefined &&
+      (part.state === 'asked' || part.state === 'accepted') &&
+      part.asked.includes(child)
+    );
+  }
+
+  /**
+   * A child's `hello`: its window id (fixed for the edge, and not one a
+   * sibling already has) and its page (E4: after a drop, the same page is
+   * a reconnect, another one a reload).
+   */
+  #hello(
+    edge: ChildEdge,
+    windowId: WindowId,
+    page: string | undefined,
+    lock: string | undefined
+  ): boolean {
+    if (edge.windowId !== undefined && edge.windowId !== windowId) return false;
+    for (const other of this.#children.values()) {
+      if (other !== edge && other.windowId === windowId) return false;
+    }
+    edge.windowId = windowId;
+    edge.ready = true;
+    if (edge.hung) {
+      edge.hung = false;
+      if (page !== undefined && page === edge.page) {
+        this.#fire({ type: 'childSession', child: edge.key, up: true });
+      } else {
+        // The next page of the child's tab: the old one ended.
+        this.#childPageEnded(edge);
+        edge.ready = true;
+        this.#fire({
+          type: 'childLinked',
+          child: edge.key,
+          bound: edge.options.lifetime === 'bound'
+        });
+      }
+    }
+    edge.page = page;
+    // Obligation 1: noticing the child page's end (layer 2).
+    edge.stopLock();
+    edge.stopLock = this.#watchLock(edge.handle.tree, lock, () => {
+      if (this.#children.get(edge.key) !== edge) return false;
+      if (edge.hung) {
+        this.#childPageEnded(edge);
+        this.#childrenChanged();
+        return false;
+      }
+      edge.note = 'ending';
+      return true;
+    });
+    edge.hello();
+    if (edge.options.keep !== undefined) this.#remember(edge);
+    this.#childrenChanged();
+    return true;
   }
 
   #closeChild(
     edge: ChildEdge,
     options: CloseWindowOptions
   ): Promise<CloseResult> {
+    try {
+      checkDuration(options.timeout, 'timeout');
+    } catch (error) {
+      return Promise.reject(error);
+    }
     if (!this.#children.has(edge.key)) {
       return Promise.resolve({ closed: false, reason: 'gone' });
     }
@@ -1019,10 +1411,11 @@ export class TreeShell {
     }
     const req = this.#requestId();
     const forced = options.force === true;
-    return new Promise((resolve) => {
-      this.#own.set(req, resolve);
+    return new Promise((resolve, reject) => {
+      this.#own.set(req, { resolve, reject });
       this.#extras.set(req, {
         from: this.path,
+        issued: Date.now(),
         ...(options.timeout === undefined ? {} : { timeout: options.timeout })
       });
       this.#fire({ type: 'request', req, child: edge.key, forced });
@@ -1067,7 +1460,7 @@ export class TreeShell {
       });
     }
     const id = createEpoch();
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#queries.delete(id);
         resolve({
@@ -1076,11 +1469,17 @@ export class TreeShell {
           state: 'unresponsive',
           children: []
         });
-      }, timeout);
-      this.#queries.set(id, (node) => {
-        clearTimeout(timer);
-        this.#queries.delete(id);
-        resolve({ ...node, lifetime });
+      }, clampDelay(timeout));
+      this.#queries.set(id, {
+        resolve: (node) => {
+          clearTimeout(timer);
+          this.#queries.delete(id);
+          resolve({ ...node, lifetime });
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        }
       });
       edge.handle.tree.send({
         op: 'query',
@@ -1124,24 +1523,22 @@ export class TreeShell {
     const keep = edge.options.keep;
     if (keep === undefined || edge.windowId === undefined) return;
     const windowId = edge.windowId;
-    const kept = readKept(this.#config.host).filter(
-      (k) => k.windowId !== windowId
-    );
+    const kept = readKept(this.#store).filter((k) => k.windowId !== windowId);
     kept.push({
       ...keep,
       windowId,
       lifetime: edge.options.lifetime,
       adoptTimeout: edge.options.adoptTimeout
     });
-    writeKept(this.#config.host, kept);
+    writeKept(this.#store, kept);
   }
 
   #forget(edge: ChildEdge): void {
     if (edge.windowId === undefined || edge.options.keep === undefined) return;
     const windowId = edge.windowId;
     writeKept(
-      this.#config.host,
-      readKept(this.#config.host).filter((k) => k.windowId !== windowId)
+      this.#store,
+      readKept(this.#store).filter((k) => k.windowId !== windowId)
     );
   }
 }
@@ -1152,7 +1549,9 @@ export class TreeShell {
  * `own` and `parts` keep the order requests arrived in.
  */
 export function requestId(windowId: WindowId, n: number): RequestId {
-  return `${windowId}:${n}`;
+  // Not guessable (#92, finding 4): another window cannot name a request
+  // it was not told about.
+  return `${windowId}:${n}.${createEpoch()}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1201,6 +1600,10 @@ function model(wire: Wire): TreeMessage {
   switch (wire.op) {
     case 'close':
       return { op: 'close', req: wire.req, forced: wire.forced };
+    case 'unlink':
+      return { op: 'unlink' };
+    case 'sync':
+      return { op: 'sync', reqs: wire.reqs };
     case 'ask':
     case 'release':
     case 'yes':
@@ -1212,9 +1615,31 @@ function model(wire: Wire): TreeMessage {
   }
 }
 
+/** Ids on the wire: window ids, pages, request ids (#82: bounded). */
+const MAX_ID = 128;
+/** Paths, refusers and request lists on the wire. */
+const MAX_LIST = 256;
+/** The longest delay `setTimeout` honours. */
+const MAX_DELAY = 2_147_483_647;
+
+/** `ms` as `setTimeout` honours it: `Infinity` waits as long as a timer can. */
+export function clampDelay(ms: number): number {
+  return Math.min(ms, MAX_DELAY);
+}
+
 const isString = (x: unknown): x is string => typeof x === 'string';
+const isId = (x: unknown): x is string =>
+  typeof x === 'string' && x !== '' && x.length <= MAX_ID;
 const isPath = (x: unknown): x is readonly string[] =>
-  Array.isArray(x) && x.every(isString);
+  Array.isArray(x) && x.length <= MAX_LIST && x.every(isId);
+
+/**
+ * A duration from another window: a positive number of milliseconds,
+ * at most what a timer honours; anything else is not one (#92, finding 7).
+ */
+function wireDuration(x: unknown): number | undefined {
+  return typeof x === 'number' && x > 0 ? Math.min(x, MAX_DELAY) : undefined;
+}
 
 /** A `$/tree` message, or undefined for anything malformed (reported as `invalidTree`). */
 export function parseWire(params: JsonRpcParams | undefined): Wire | undefined {
@@ -1229,27 +1654,39 @@ export function parseWire(params: JsonRpcParams | undefined): Wire | undefined {
     case 'no':
     case 'closed':
     case 'close': {
-      if (!isString(p['req'])) return undefined;
+      if (!isId(p['req'])) return undefined;
       if (op === 'close' && typeof p['forced'] !== 'boolean') return undefined;
       const from = p['from'];
       const by = p['by'];
-      const timeout = p['timeout'];
+      const timeout = wireDuration(p['timeout']);
+      const issued = p['issued'];
       return {
         op,
         req: p['req'],
         ...(op === 'close' ? { forced: p['forced'] as boolean } : {}),
         ...(isPath(from) ? { from } : {}),
         ...(isPath(by) ? { by } : {}),
-        ...(typeof timeout === 'number' && timeout >= 0 ? { timeout } : {})
+        ...(timeout === undefined ? {} : { timeout }),
+        ...(typeof issued === 'number' && Number.isFinite(issued)
+          ? { issued }
+          : {})
       } as Wire;
     }
+    case 'unlink':
+      return { op };
+    case 'sync': {
+      const reqs = p['reqs'];
+      return isPath(reqs) ? { op, reqs } : undefined;
+    }
     case 'link': {
-      const { bound, policy, adoptTimeout, path } = p;
+      const { bound, policy, path, page } = p;
+      const adoptTimeout = wireDuration(p['adoptTimeout']);
       if (
         typeof bound !== 'boolean' ||
         (policy !== 'close' && policy !== 'keep') ||
-        typeof adoptTimeout !== 'number' ||
-        !isPath(path)
+        adoptTimeout === undefined ||
+        !isPath(path) ||
+        (page !== undefined && !isId(page))
       ) {
         return undefined;
       }
@@ -1260,15 +1697,19 @@ export function parseWire(params: JsonRpcParams | undefined): Wire | undefined {
         policy,
         adoptTimeout,
         path,
+        ...(page === undefined ? {} : { page }),
         ...(lock === undefined ? {} : { lock })
       };
     }
     case 'hello': {
-      if (!isString(p['windowId'])) return undefined;
+      const page = p['page'];
+      if (!isId(p['windowId']) || (page !== undefined && !isId(page)))
+        return undefined;
       const lock = pageLockName(p['lock']);
       return {
         op,
         windowId: p['windowId'],
+        ...(page === undefined ? {} : { page }),
         ...(lock === undefined ? {} : { lock })
       };
     }
@@ -1276,25 +1717,27 @@ export function parseWire(params: JsonRpcParams | undefined): Wire | undefined {
       return { op, gone: p['gone'] === true };
     case 'path':
       return isPath(p['path']) ? { op, path: p['path'] } : undefined;
-    case 'query':
-      return isString(p['id']) && typeof p['timeout'] === 'number'
-        ? { op, id: p['id'], timeout: p['timeout'] }
+    case 'query': {
+      const timeout = wireDuration(p['timeout']);
+      return isId(p['id']) && timeout !== undefined
+        ? { op, id: p['id'], timeout }
         : undefined;
+    }
     case 'reply':
       return isString(p['id']) && isNode(p['node'])
         ? { op, id: p['id'], node: p['node'] }
         : undefined;
-    case 'closeMe':
-      return isString(p['id'])
+    case 'closeMe': {
+      const timeout = wireDuration(p['timeout']);
+      return isId(p['id'])
         ? {
             op,
             id: p['id'],
             force: p['force'] === true,
-            ...(typeof p['timeout'] === 'number'
-              ? { timeout: p['timeout'] }
-              : {})
+            ...(timeout === undefined ? {} : { timeout })
           }
         : undefined;
+    }
     case 'closeMeResult':
       return isString(p['id']) && isResult(p['result'])
         ? { op, id: p['id'], result: p['result'] }
@@ -1324,16 +1767,32 @@ function isResult(x: unknown): x is CloseResult {
   if (r['closed'] === true) return true;
   if (r['closed'] !== false) return false;
   if (r['reason'] === 'refused') return isPath(r['by']);
-  return r['reason'] === 'reloaded' || r['reason'] === 'gone';
+  return ['reloaded', 'gone', 'released', 'unreachable'].includes(
+    r['reason'] as string
+  );
 }
 
 function timerKey(timer: TreeTimer): string {
-  return timer.kind === 'adopt' ? 'adopt' : `giveUp:${timer.req}`;
+  switch (timer.kind) {
+    case 'adopt':
+    case 'parentGiveUp':
+      return timer.kind;
+    case 'forcedGiveUp':
+      return `giveUp:${timer.req}`;
+    case 'childGiveUp':
+      return `childGiveUp:${timer.child}`;
+  }
 }
 
 // ---------------------------------------------------------------------------
 // sessionStorage (obligation 4). Every access may throw (opaque origins,
 // storage disabled): the tree then works for this page only.
+
+/** One window's area: `iwpc:tree:` and, in a frame, its place among frames. */
+interface Store {
+  readonly host: Window;
+  readonly prefix: string;
+}
 
 function storage(host: Window): Storage | undefined {
   try {
@@ -1343,9 +1802,9 @@ function storage(host: Window): Storage | undefined {
   }
 }
 
-function read(host: Window, key: string): unknown {
+function read(store: Store, key: string): unknown {
   try {
-    const raw = storage(host)?.getItem(STORAGE + key);
+    const raw = storage(store.host)?.getItem(store.prefix + key);
     return raw === null || raw === undefined
       ? undefined
       : (JSON.parse(raw) as unknown);
@@ -1354,67 +1813,114 @@ function read(host: Window, key: string): unknown {
   }
 }
 
-function write(host: Window, key: string, value: unknown): void {
+function write(store: Store, key: string, value: unknown): void {
   try {
-    const store = storage(host);
-    if (value === undefined) store?.removeItem(STORAGE + key);
-    else store?.setItem(STORAGE + key, JSON.stringify(value));
+    const area = storage(store.host);
+    if (value === undefined) area?.removeItem(store.prefix + key);
+    else area?.setItem(store.prefix + key, JSON.stringify(value));
   } catch {
     // Not persisted: a reload starts this window as a new one.
   }
 }
 
-function readWindowId(host: Window): WindowId {
-  const stored = read(host, 'windowId');
-  if (isString(stored) && stored !== '') return stored;
-  const id = createEpoch();
-  write(host, 'windowId', id);
-  return id;
+/**
+ * A tab's `sessionStorage` is shared by its same-origin frames: each frame
+ * keeps its tree state under its place among its parent's frames (index
+ * path from the top), so an `iframe` never reads its embedder's state. A
+ * page whose frames move between reloads may take a sibling's place: it
+ * is then a new window to the tree.
+ */
+function frameKey(host: Window): string {
+  const path: number[] = [];
+  try {
+    let w: Window = host;
+    for (let depth = 0; depth < 64; depth++) {
+      const parent = w.parent;
+      if (parent === w) break;
+      let index = -1;
+      for (let i = 0; i < parent.frames.length; i++) {
+        if (parent.frames[i] === w) {
+          index = i;
+          break;
+        }
+      }
+      if (index < 0) return `frame:${createEpoch()}:`;
+      path.unshift(index);
+      w = parent;
+    }
+  } catch {
+    // Not reachable: a window of its own, not persisted across reloads.
+    return `frame:${createEpoch()}:`;
+  }
+  return path.length === 0 ? '' : `frame:${path.join('.')}:`;
 }
 
-/** A duplicated tab copied this tab's storage: start it as a new window. */
-export function forgetWindow(host: Window): void {
-  write(host, 'windowId', undefined);
-  write(host, 'parent', undefined);
-  write(host, 'kept', undefined);
+/**
+ * Finding 1: this window's id. The previous page of this window handed it
+ * over at `pagehide` (a reload or navigation): it is taken, with the edge
+ * it left. Anything else stored here is a copy (a popup opened without
+ * `noopener`, a duplicated tab) or nothing: a new window, nothing taken.
+ */
+function takeIdentity(store: Store): {
+  readonly windowId: WindowId;
+  readonly inherited: boolean;
+} {
+  const stored = read(store, 'windowId');
+  const handoff = read(store, 'handoff');
+  write(store, 'handoff', undefined);
+  if (isId(stored) && handoff === stored) {
+    return { windowId: stored, inherited: true };
+  }
+  const windowId = createEpoch();
+  write(store, 'windowId', windowId);
+  write(store, 'parent', undefined);
+  write(store, 'kept', undefined);
+  return { windowId, inherited: false };
 }
 
-function readParent(host: Window): StoredParent | undefined {
-  const value = read(host, 'parent') as Partial<StoredParent> | undefined;
+function readParent(store: Store): StoredParent | undefined {
+  const value = read(store, 'parent') as Partial<StoredParent> | undefined;
   const link = value?.link;
   if (
     link === undefined ||
     !['none', 'up', 'waiting', 'lost'].includes(link.status) ||
     typeof link.bound !== 'boolean' ||
     (link.policy !== 'close' && link.policy !== 'keep') ||
-    typeof value?.adoptTimeout !== 'number' ||
-    !isPath(value.path)
+    wireDuration(value?.adoptTimeout) === undefined ||
+    !isPath(value?.path)
   ) {
     return undefined;
   }
-  return { link, adoptTimeout: value.adoptTimeout, path: value.path };
+  return {
+    link,
+    adoptTimeout: wireDuration(value?.adoptTimeout) ?? DEFAULT_ADOPT_TIMEOUT,
+    path: value?.path ?? []
+  };
 }
 
-function writeParent(host: Window, value: StoredParent | undefined): void {
-  write(host, 'parent', value);
+function writeParent(store: Store, value: StoredParent | undefined): void {
+  write(store, 'parent', value);
 }
 
-function readKept(host: Window): KeptChild[] {
-  const value = read(host, 'kept');
+/** At most this many kept children per window (finding 3). */
+const MAX_KEPT = 64;
+
+function readKept(store: Store): KeptChild[] {
+  const value = read(store, 'kept');
   if (!Array.isArray(value)) return [];
   return value.filter(
     (k): k is KeptChild =>
       typeof k === 'object' &&
       k !== null &&
-      isString((k as KeptChild).windowId) &&
+      isId((k as KeptChild).windowId) &&
       isString((k as KeptChild).origin) &&
       isString((k as KeptChild).url) &&
       ((k as KeptChild).lifetime === 'bound' ||
         (k as KeptChild).lifetime === 'detached') &&
-      typeof (k as KeptChild).adoptTimeout === 'number'
+      wireDuration((k as KeptChild).adoptTimeout) !== undefined
   );
 }
 
-function writeKept(host: Window, kept: readonly KeptChild[]): void {
-  write(host, 'kept', kept.length === 0 ? undefined : kept);
+function writeKept(store: Store, kept: readonly KeptChild[]): void {
+  write(store, 'kept', kept.length === 0 ? undefined : kept.slice(-MAX_KEPT));
 }

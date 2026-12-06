@@ -56,9 +56,12 @@ export type CloseResult =
       readonly closed: false;
       /**
        * `reloaded`: the window loaded a new page before the request was
-       * decided (not forced only); `gone`: it ended, or was not connected.
+       * decided (not forced only); `gone`: it ended, or was not connected;
+       * `released`: the edge to it was released (`peer.close()`) before the
+       * request was decided; `unreachable`: its connection stayed down for
+       * the give-up time (its page may still live).
        */
-      readonly reason: 'reloaded' | 'gone';
+      readonly reason: 'reloaded' | 'gone' | 'released' | 'unreachable';
     };
 
 /** A connected child of this window. */

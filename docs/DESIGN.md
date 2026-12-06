@@ -466,10 +466,14 @@ session arrive in order and nothing is read from a page after its end was
 noticed; (E2) each side eventually notices that the other side's page
 ended (Web Lock, closed-window watch, heartbeat, handshake timeout) but
 cannot tell a reload from an end for good by that alone; (E3) a call
-settles when it is answered or its session's end is noticed. One edge in
+settles when it is answered or its session's end is noticed; (E4) a
+session between two live pages may also drop (a hang past the heartbeat
+timeout): nothing sent on it is delivered after the drop, and the session
+then comes back to the same pages or each side gives up on it. One edge in
 `Iwpc.tla` is 10^5 to 5·10^5 states; a three-edge tree in the same
-module would be their product. The companion configs are 6,000 to 55,000
-states each and check in 30 seconds or less.
+module would be their product. The companion configs are 6,000 to 166,000
+states each and check in two minutes or less; larger bounds are in
+`spec/tree/deep/`.
 
 **Browser facts it rests on** (`browser/platform.spec.ts`, Chromium,
 Firefox, WebKit): a window opened by script, `noopener` included, can
@@ -491,6 +495,10 @@ opened on another site from the start keeps both (#82 finding 11).
   `reload`. Best effort (WebKit loses it).
 - **Close request.** `closeWindow()` on a parent's peer for a child: phase 1
   asks the child's closing set, phase 2 closes it. Forced: no phase 1.
+- **Release.** `peer.close()` on either side of an edge: the edge ends and
+  the child becomes a root. Its window stays open.
+- **Drop.** The session of an edge ends while both pages live (one hung
+  past the heartbeat timeout, a transport that failed). Not a page end.
 
 ### Rules
 
@@ -573,6 +581,41 @@ opened on another site from the start keeps both (#82 finding 11).
   with it. _Model:_ `MutantDropCalls` (forget a child that reported
   `closed` without rejecting the call to it) leaves the call pending for
   ever (CallsSettle).
+- **T13. Release.** `peer.close()` on a child's peer, on a parent's peer
+  (`iwpc.parent()`), or `iwpc.dispose()` with the page alive (it releases
+  every edge) ends the edge and closes no window, and asks no one's
+  consent. The releasing side sends `unlink` before `$/bye`; a `$/bye` or a
+  transport end without `unlink` is a page end (T1), as before. The child
+  becomes a root with its subtree: nothing its former parent does closes it
+  from then on. On the parent's side its requests on the child end
+  (`released`; a forced one is over too, since the window is no longer in
+  its tree); where a window waits for the child's answer, the release counts
+  as a refusal (its no may be in flight). On the child's side its own
+  `closeWindow()` asks of the parent end `released`, and a refusal it sent
+  is withdrawn. `children`, `onChildrenChange`, `tree()` and `path` show the
+  release on both sides; the peer's `windowId` and `lifetime` read
+  `undefined` from then on. A `pagehide` is never a release: a page that
+  ends says `ending` (T1). _Model:_ `ParentRelease`, `ChildRelease`;
+  `MutantReleaseIgnored` (the child reads `unlink` and stays bound) lets a
+  released child be closed by its former parent (ReleaseRespected).
+- **T14. Edges follow the page, not the session.** A drop (E4) is not a
+  page end. Each page has a page id, sent in `link` and `hello`; when the
+  session comes back to the same page, the edge resumes: the parent sends
+  `sync` (the requests it still has on the child) and re-sends what the
+  child has not answered; the child re-sends its answers and drops what the
+  parent no longer has. Nothing queued is replayed: every message is
+  re-derived from state, so a duplicate is harmless (a repeated `ask` or
+  `close` is ignored, `closeMe` carries an id). A `link` from another page
+  of the parent's tab is a page end of the old one (T1 then T2). If the
+  session stays down for the adopt timeout, each side gives up on its own:
+  the parent drops the child (its requests on it end `unreachable`; a
+  forced one keeps waiting for the window as in T11), a bound child closes
+  as if its parent ended, an unbound one becomes a root. A close request
+  issued meanwhile waits for the session, and its timeout runs from when it
+  was issued. _Model:_ `Drop`, `Reconnect`, `ParentGiveUp`, `ChildGiveUp`;
+  `MutantDropIsEnd` (a drop read as a page end) closes a bound child whose
+  parent page lives and is reachable (NoCloseWhileReachable);
+  `MutantNoGiveUp` leaves an edge down for ever (EdgeConverges).
 
 ### Shell (`src/tree/`)
 
@@ -581,23 +624,54 @@ to its parent and one edge per child peer (`open()` or `attach()`; a
 `connect()` peer is not part of the tree). It turns sessions and `$/tree`
 messages into `treeStep` events and runs the effects.
 
-- **Ids.** A window's id is a random id kept in `sessionStorage`, so it
-  survives a reload of the tab. A request id is the asking window's id and
-  a counter (`<windowId>:<n>`).
+- **Ids.** A window's id is a random id kept in `sessionStorage` under a
+  key for its frame (the index path from the top window), so an iframe,
+  which shares its parent's storage, has its own. A popup gets a copy of
+  its opener's storage, and a duplicated tab a copy of the tab's: neither
+  takes an id over. A page takes the stored id only if the page before it
+  in the same frame handed it over at `pagehide` (a reload, a navigation,
+  the back/forward cache); otherwise it starts with a new id and forgets
+  the stored parent edge and kept children. So a page reloaded after a
+  crash (no `pagehide`) has a new id. A request id is the asking window's
+  id, a counter and a random part (`<windowId>:<n>.<random>`): a child
+  cannot guess the id of a request it was not asked about. A `hello` with
+  another child's id, or with an id that changed on a live edge, is
+  refused.
 - **Wire.** Besides the model's messages (`ask`, `close`, `release`,
   `yes`, `no`, `closed`), `$/tree` carries: `link` (parent to child at each
   session start: binding, policy, adopt timeout, the parent's path, the
   parent page's lock), `hello` (the child's id and page lock), `bye` (`gone` or not, sent before the peers
-  close), `path` (a parent's path changed, e.g. it became a root), `query`
-  / `reply` (`tree()`), `closeMe` / `closeMeResult` (`iwpc.closeWindow()`
-  asks the parent to close this window). An `ask` or `close` carries the
-  asking window's path and the request's timeout; a `no` carries the path
-  of the window that refused. A malformed `$/tree` message, or one to a
-  peer outside the tree (`connect()`), is dropped and reported to
-  `onProtocolError` (`invalidTree`).
+  close, both ways), `path` (a parent's path changed, e.g. it became a
+  root), `query` / `reply` (`tree()`), `closeMe` / `closeMeResult`
+  (`iwpc.closeWindow()` asks the parent to close this window), `unlink`
+  (T13) and `sync` (T14). `link` and `hello` carry the sender's page id. An
+  `ask` or `close` carries the asking window's path, the request's timeout
+  and when it was issued; a `no` carries the path of the window that
+  refused. Durations on the wire must be positive and are capped at the
+  longest `setTimeout` delay; ids are at most 128 characters, paths at most
+  256 ids. A malformed `$/tree` message, one that only the other side of
+  the edge may send, or one to a peer outside the tree (`connect()`), is
+  dropped and reported to `onProtocolError` (`invalidTree`). A `no` for a
+  request not outstanding on that edge is dropped without a report: after a
+  give-up or a release it is an ordinary late answer.
 - **Joining.** `open()` and `attach()` resolve once the child said `hello`;
-  `parent()` once the parent's `link` arrived. A page that gets no answer
-  from an older library version on the other side does not resolve.
+  `parent()` once the parent's `link` arrived. If that does not come within
+  the handshake timeout after the session is up (another library version,
+  or a page that never joins), the peer is closed and the call rejects with
+  `IwpcHandshakeError`.
+- **Dispose.** `dispose()` rejects what the tree still owes the caller
+  (`tree()`, `closeWindow()` of a root, close requests not settled by the
+  release) with `IwpcDisposedError`, and clears its timers.
+- **A hung page.** With a heartbeat (off by default; for example
+  `interval: 1000, timeout: 3000`), a page that hangs for longer than the
+  heartbeat timeout drops its sessions (T14). If it runs again within the
+  adopt timeout after that (default 10 s, the `adoptTimeout` of the edge),
+  both sides resume: the child is still bound, still in `children`, and a
+  request issued during the hang is answered. If not, at about heartbeat
+  timeout + adopt timeout (13 s with these numbers) each side gives up: a
+  bound child closes, an unbound child becomes a root, and the parent
+  drops it from `children`. Without a heartbeat a hang ends no session:
+  messages wait for the page, and calls for their own timeout.
 - **Answers.** `onCloseRequest` and every guard from `addCloseGuard` run
   for an `ask`; any `false`, error, or no answer within
   `closeRequestTimeout` (or the request's own `timeout`) is a refusal.
@@ -648,22 +722,28 @@ messages into `treeStep` events and runs the effects.
   the beacon (with the kept origin) and connects to it as `attach()` would;
   a `noopener` child is found on its channel again. A frame cannot be kept:
   it ends with its parent's page.
-- **Limits.** A duplicated tab copies `sessionStorage`, so it starts with
-  the same window id and parent edge; it has no opener, so a bound
-  duplicate closes after its adopt timeout. A child whose next page never
-  calls `parent()` is treated as gone at the adopt timeout (a bound one
-  closes).
+- **Limits.** A child whose next page never calls `parent()` is treated
+  as gone at the adopt timeout (a bound one closes). A page reloaded after
+  a crash has a new window id (no hand-over at `pagehide`); its parent sees
+  the old window end. A frame cannot be kept: `attach()` of an iframe with
+  `onParentReload: 'keep'` rejects with `TypeError`.
 
 ### Properties (`spec/tree/`)
 
 Safety: **RefusalClosesNothing**, **NoUnaskedClose** (a request that is
 not forced closes, directly or through the binding, only windows that
-consented or could not be asked), **ClosingSetOnly**, **LeavesFirst**.
-Liveness under weak fairness of the protocol's steps (never of the user's):
+consented or could not be asked), **ClosingSetOnly**, **LeavesFirst**,
+**ReleaseRespected** (a released child is never closed by its former
+parent's tree), **NoCloseWhileReachable** (a bound child whose parent page
+is alive and reachable is never closed by T1).
+Liveness under weak fairness of the protocol's steps (never of the user's,
+nor of drops and releases):
 **CascadeCloses** (every bound descendant of a window that ended for good
-closes), **CallsSettle**, **RequestCompletes**, **HeldReleased**,
-**OrphanResolves**, **ForcedCloseCloses** (a forced close ends with the
-window closed unless the page that forced it ends first). Each has a mutant
+closes, unless it was released), **CallsSettle**, **RequestCompletes**,
+**HeldReleased**, **OrphanResolves**, **ForcedCloseCloses** (a forced
+close ends with the window closed unless the page that forced it ends
+first, or the window was released or given up on), **EdgeConverges** (a
+dropped edge comes back, or both sides let it go). Each has a mutant
 in `spec/tree/mutants/`, caught by `check.sh --mutants` and, on the code,
 by `src/core/tree/model/` (`pnpm test`).
 
@@ -688,7 +768,7 @@ await child.call.add({ a: 1, b: 2 }, { timeout: 1_000, signal });
 child.notify.reset();
 child.state; // 'connecting' | 'connected' | 'reconnecting' | 'closed'
 child.onStateChange((state, reason) => render(state, reason));
-child.close();
+child.close(); // ends the connection; a tree child is released (T13), its window stays
 
 // noopener popup (BroadcastChannel, same origin)
 await iwpc.open('/child/', { remote: childApi, noopener: true });
@@ -706,7 +786,7 @@ const bus = iwpc.bus('app-events', eventsContract);
 bus.emit.counterChanged({ value: 3 });
 const off = bus.on.counterChanged(({ value }) => { … });
 
-iwpc.dispose(); // also on pagehide: $/bye to every peer
+iwpc.dispose(); // $/bye to every peer; releases tree edges (T13). On pagehide: the page ends (T1)
 
 // window tree
 const iwpc = createIwpc(window, {
@@ -961,10 +1041,19 @@ Rules they share:
 - No binding creates an `Iwpc` on a server or subscribes to anything there.
 - A connection belongs to the `Iwpc`, not to the function that reads it:
   only disposing the instance closes a peer.
-- A bus is opened per call and closed with its owner; on a name change the
-  new bus is open before the previous one closes.
+- Each bus function holds a bus of its own (its contract, its listeners),
+  closed with its owner; on a name change the new bus is open before the
+  previous one closes. The buses of one `Iwpc` with one name share one
+  channel (see the bus above), so two components of a window that open the
+  same bus do not hear each other.
 - An entry imports its framework and nothing else (`scripts/check-entries.mjs`
   checks the built files).
+- Size is checked on the built files, minified and gzipped in the check (the
+  published files are not minified): the core entry with its chunks, and
+  what each other entry adds on top of it. Measured 2026-12: core 26.8 kB;
+  on top of it, React 1.3 kB, Vue 1.3 kB, Solid 1.3 kB, Svelte 1.2 kB,
+  Angular 1.3 kB, testing 0.8 kB. Each limit is the measurement plus about
+  10%.
 
 ## Public entry points
 
