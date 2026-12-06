@@ -5,9 +5,14 @@
 //    packages listed for it. So `@silurus/iwpc/vue` cannot pull in React,
 //    and the core entry pulls in no framework at all. The same holds for
 //    the type declarations.
-// 2. Size: what a binding adds on top of the core entry (its own file and
-//    the chunks the core entry does not load), gzipped as built (not minified),
-//    must stay under its limit.
+// 2. Size: the core entry with every chunk it loads, and what each other
+//    entry adds on top of it (its own file and the chunks the core entry
+//    does not load), minified and gzipped, must stay under its limit. The
+//    files are minified here, in memory, with the minifier of the build
+//    toolchain (oxc, through vite); what is published is not minified and
+//    not changed. This is about what an application's bundler ships: the
+//    published files carry their comments, so their own gzip size (printed
+//    for information) follows how much is commented.
 // 3. Directive: `dist/react.js` starts with `'use client'`, so a React
 //    Server Components bundler treats the hooks as client code. No other
 //    entry carries it: Vue, Solid, Svelte and Angular have no such
@@ -19,18 +24,24 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
-/** entry → the packages it may import, and its gzip limit in bytes. */
+import { minifySync } from 'vite';
+
+/**
+ * entry → the packages it may import, and its limit in bytes (minified and
+ * gzipped). A limit is the size measured when it was last set, plus about
+ * 10%: raise it on purpose, with the new measurement, not to make a build
+ * pass.
+ */
 const ENTRIES = {
-  // The #82 hardening (per-caller parent() facades, one bus channel per
-  // name, option checks, the handler cap) took it from about 29 kB to
-  // 30.7 kB in 2026-12. Measured unminified, comments included.
-  index: { allowed: [], limit: 32_000 },
-  testing: { allowed: [], limit: 1_500 },
-  react: { allowed: ['react'], limit: 5_000 },
-  vue: { allowed: ['vue'], limit: 5_000 },
-  solid: { allowed: ['solid-js'], limit: 5_000 },
-  svelte: { allowed: ['svelte'], limit: 5_000 },
-  angular: { allowed: ['@angular/core'], limit: 5_000 }
+  // Measured 2026-12 (B, minified and gzipped): index 16165, testing 821,
+  // react 1286, vue 1251, solid 1286, svelte 1231, angular 1298.
+  index: { allowed: [], limit: 17_800 },
+  testing: { allowed: [], limit: 900 },
+  react: { allowed: ['react'], limit: 1_420 },
+  vue: { allowed: ['vue'], limit: 1_380 },
+  solid: { allowed: ['solid-js'], limit: 1_420 },
+  svelte: { allowed: ['svelte'], limit: 1_360 },
+  angular: { allowed: ['@angular/core'], limit: 1_430 }
 };
 
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '../dist');
@@ -62,11 +73,31 @@ const allowedBy = (specifier, allowed) =>
     (name) => specifier === name || specifier.startsWith(`${name}/`)
   );
 
+/** The gzip size of `files` as built, summed. */
 const gzipped = (files) =>
   [...files].reduce(
     (sum, file) => sum + gzipSync(readFileSync(file)).length,
     0
   );
+
+const minifiedSizes = new Map();
+/** The gzip size of one built file after minifying it as an ES module. */
+function minifiedGzip(file) {
+  let size = minifiedSizes.get(file);
+  if (size === undefined) {
+    const result = minifySync(file, readFileSync(file, 'utf8'), {
+      module: true
+    });
+    if (result.errors.length > 0) {
+      throw new Error(`cannot minify ${file}: ${result.errors[0].message}`);
+    }
+    size = gzipSync(result.code).length;
+    minifiedSizes.set(file, size);
+  }
+  return size;
+}
+const minifiedGzipped = (files) =>
+  [...files].reduce((sum, file) => sum + minifiedGzip(file), 0);
 
 /**
  * Whether the first statement of `source` is the `'use client'` directive.
@@ -110,11 +141,16 @@ for (const [entry, { allowed, limit }] of Object.entries(ENTRIES)) {
       entry === 'index'
         ? files
         : [...files].filter((path) => !core.files.has(path));
-    const size = gzipped(own);
-    const line = `${entry.padEnd(8)} ${String(size).padStart(6)} B gzip (limit ${limit})  imports: ${[...packages].join(', ') || '-'}`;
-    console.log(line);
-    if (size > limit)
-      failures.push(`${entry}: ${size} B gzip is over ${limit}`);
+    const size = minifiedGzipped(own);
+    const what = entry === 'index' ? 'core' : 'on top of core';
+    console.log(
+      `${entry.padEnd(8)} ${String(size).padStart(6)} B min+gzip (limit ${limit}, ${what})  ${String(gzipped(own)).padStart(6)} B gzip as published  imports: ${[...packages].join(', ') || '-'}`
+    );
+    if (size > limit) {
+      failures.push(
+        `${entry}: ${size} B minified and gzipped is over ${limit}`
+      );
+    }
   }
 }
 
