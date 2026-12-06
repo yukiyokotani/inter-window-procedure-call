@@ -596,8 +596,23 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
   };
 }
 
-/** The `noopener` connection id in this page's URL, if any. */
+/**
+ * The `noopener` connection id in this page's URL, if any. Only a window
+ * with neither an opener nor a parent frame is a `noopener` child: anyone
+ * can put the parameter in a URL, and in a popup with an opener or in a
+ * frame it would otherwise replace the window handshake (and its origin
+ * check) with a same-origin `BroadcastChannel` (#82, finding 1).
+ */
 function noopenerConnectionId(host: Window): string | null {
+  if (host.opener !== null && host.opener !== undefined) return null;
+  const frameParent = host.parent as Window | null | undefined;
+  if (
+    frameParent !== undefined &&
+    frameParent !== null &&
+    frameParent !== host
+  ) {
+    return null;
+  }
   const id = new URL(host.location.href).searchParams.get(CONNECTION_PARAM);
   return id === null || id === '' ? null : id;
 }
@@ -608,6 +623,16 @@ function parentHandshake(
 ): Handshake | null {
   const connectionId = noopenerConnectionId(host);
   if (connectionId !== null) {
+    // A `BroadcastChannel` reaches only this origin: a parent pinned to
+    // another origin cannot be on it.
+    if (
+      options.origin !== undefined &&
+      checkOrigin(options.origin) !== host.location.origin
+    ) {
+      throw new TypeError(
+        `parent(): this is a noopener window, which reaches only its own origin (${host.location.origin}) and cannot connect to '${options.origin}'`
+      );
+    }
     return childBroadcastHandshake(
       options.channel ?? DEFAULT_CHANNEL,
       connectionId

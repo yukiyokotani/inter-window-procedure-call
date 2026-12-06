@@ -8,10 +8,12 @@ import { createPeer } from '../peer';
 import type { PeerHandle } from '../peer';
 import { flush } from '../test-helpers/scripted';
 import {
+  CONNECT_KEY,
   OPAQUE_ORIGIN,
   checkOrigin,
   childWindowHandshake,
-  parentWindowHandshake
+  parentWindowHandshake,
+  wrapConnect
 } from './window';
 import type { HandshakeWindow, TargetWindow } from './window';
 
@@ -150,6 +152,10 @@ function connectPair(w = windows()) {
   return { w, parent, child };
 }
 
+/** The `$/connect` inside a child's post (finding 7 wraps it). */
+const connectOf = (data: unknown): unknown =>
+  (data as Record<string, unknown> | undefined)?.[CONNECT_KEY];
+
 describe('window handshake', () => {
   it('connects over a new MessageChannel and calls both ways', async () => {
     const { w, parent, child } = connectPair();
@@ -158,7 +164,7 @@ describe('window handshake', () => {
     expect(child.peer.state).toBe('connected');
     // The child posted $/connect with an explicit targetOrigin; the parent
     // answered with one port.
-    expect(w.toParent[0]?.data).toMatchObject({
+    expect(connectOf(w.toParent[0]?.data)).toMatchObject({
       method: '$/connect',
       id: expect.stringMatching(/:c1$/)
     });
@@ -272,7 +278,9 @@ describe('window handshake', () => {
     });
     await vi.advanceTimersByTimeAsync(350);
     expect(w.toParent.length).toBe(4); // 0, 100, 200, 300 ms
-    const ids = new Set(w.toParent.map((p) => (p.data as { id: string }).id));
+    const ids = new Set(
+      w.toParent.map((p) => (connectOf(p.data) as { id: string }).id)
+    );
     expect(ids.size).toBe(1);
     // The parent attaches late (an iframe that loaded first).
     peer({
@@ -307,7 +315,7 @@ describe('window handshake', () => {
     };
     for (let i = 0; i < 3; i++) {
       w.parentHost.dispatch({
-        data: connect,
+        data: wrapConnect(connect, 'secret'),
         origin: 'https://child.test',
         source: w.childRef as unknown as MessageEventSource,
         ports: []
@@ -348,7 +356,7 @@ describe('window handshake', () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(page2.peer.state).toBe('connected');
     w.parentHost.dispatch({
-      data: late,
+      data: wrapConnect(late, 'page1-secret'),
       origin: 'https://child.test',
       source: w.childRef as unknown as MessageEventSource,
       ports: []
@@ -361,7 +369,7 @@ describe('window handshake', () => {
     expect(parent.peer.state).toBe('connected');
     const attempts = new Set(
       w.toParent
-        .map((p) => (p.data as { id: string }).id)
+        .map((p) => (connectOf(p.data) as { id: string }).id)
         .filter((id) => !id.startsWith('page1'))
     );
     expect(attempts.size).toBe(2); // a second attempt with a new id
@@ -405,7 +413,9 @@ describe('window handshake', () => {
       'hello',
       { type: 'other-lib' },
       null,
-      { jsonrpc: '2.0', id: 1, method: 'x' }
+      // Not wrapped: not from an iwpc child page.
+      { jsonrpc: '2.0', id: 2, method: '$/connect' },
+      wrapConnect({ jsonrpc: '2.0', id: 1, method: 'x' }, 'secret')
     ]) {
       w.parentHost.dispatch({
         data,
@@ -466,5 +476,99 @@ describe('checkOrigin', () => {
     for (const bad of ['*', 'null', '', 'not a url', 'data:text/plain,x']) {
       expect(() => checkOrigin(bad)).toThrow(TypeError);
     }
+  });
+});
+
+describe('#82 finding 7: the session belongs to the page that asked for it', () => {
+  /** A parent handshake fed by hand; returns the port posted with each result. */
+  function parentSide(origin: string) {
+    const host = new Host('https://parent.test');
+    const ports: MessagePort[] = [];
+    const delivered: unknown[] = [];
+    const childWindow: TargetWindow = {
+      postMessage(_data, options) {
+        for (const p of (options.transfer ?? []) as MessagePort[])
+          ports.push(p);
+      }
+    };
+    const handshake = parentWindowHandshake(host, childWindow, origin);
+    handshake.start((data) => delivered.push(data));
+    const send = (data: unknown) =>
+      host.dispatch({
+        data,
+        origin: origin === OPAQUE_ORIGIN ? 'null' : origin,
+        source: childWindow as unknown as MessageEventSource,
+        ports: []
+      });
+    const accept = (id: string) => {
+      const session = handshake.createSession?.(id);
+      if (session === undefined) throw new Error('no session');
+      handshake.post({ jsonrpc: '2.0', id, result: {} } as never, session);
+      const port = ports.at(-1);
+      if (port === undefined) throw new Error('no port');
+      return { session, port };
+    };
+    return { send, accept, delivered, handshake };
+  }
+  const connect = (id: string) => ({
+    jsonrpc: '2.0',
+    id,
+    method: '$/connect',
+    params: { protocol: 1, epoch: id.split(':')[0] }
+  });
+  const tick = () => new Promise((r) => setTimeout(r, 20));
+
+  beforeEach(() => vi.useRealTimers());
+
+  it('a page holding the port without the secret gets nothing and the session closes', async () => {
+    const p = parentSide('https://child.test');
+    p.send(wrapConnect(connect('e1:c1'), 'page-1-secret'));
+    expect(p.delivered).toHaveLength(1);
+    const { session, port } = p.accept('e1:c1');
+    // The window now shows page 2, which got the port with the result.
+    const got: unknown[] = [];
+    port.onmessage = (event) => got.push(event.data);
+    session.send({ jsonrpc: '2.0', method: 'secretData' });
+    await tick();
+    expect(got).toEqual([]);
+    port.postMessage({ 'iwpc:proof': 'a guess' });
+    await tick();
+    expect(session.closed).toBe(true);
+    expect(got).toEqual([]);
+    port.close();
+  });
+
+  it('the page that asked proves its secret, then the queued messages flow', async () => {
+    const p = parentSide('https://child.test');
+    p.send(wrapConnect(connect('e1:c1'), 'page-1-secret'));
+    const { session, port } = p.accept('e1:c1');
+    const got: unknown[] = [];
+    const received: unknown[] = [];
+    port.onmessage = (event) => got.push(event.data);
+    session.onMessage((data) => received.push(data));
+    session.send({ jsonrpc: '2.0', method: 'first' });
+    port.postMessage({ 'iwpc:proof': 'page-1-secret' });
+    port.postMessage({ jsonrpc: '2.0', method: 'fromChild' });
+    await tick();
+    expect(got).toEqual([{ jsonrpc: '2.0', method: 'first' }]);
+    expect(received).toEqual([{ jsonrpc: '2.0', method: 'fromChild' }]);
+    expect(session.closed).toBe(false);
+    session.close();
+    port.close();
+  });
+
+  it('a pinned (sandboxed) parent ignores another page that reuses the first epoch', () => {
+    const p = parentSide(OPAQUE_ORIGIN);
+    p.send(wrapConnect(connect('e1:c1'), 'page-1-secret'));
+    const { session, port } = p.accept('e1:c1');
+    // Page 2 learned `e1` from the result's id and forges a $/connect.
+    p.send(wrapConnect(connect('e1:c2'), 'page-2-secret'));
+    expect(p.delivered).toHaveLength(1);
+    // Page 1 itself may reconnect.
+    p.send(wrapConnect(connect('e1:c3'), 'page-1-secret'));
+    expect(p.delivered).toHaveLength(2);
+    session.close();
+    port.close();
+    p.handshake.close();
   });
 });
