@@ -435,6 +435,16 @@ iwpc.dispose(); // also on pagehide: $/bye to every peer
 - **One peer per window.** `open()` / `attach()` reject with
   `IwpcHandshakeError` for a window that already has a live peer of the
   instance.
+- **One live page per `noopener` connection** (#39). The model has one live
+  child page per connection; in window mode the window reference makes that
+  so. A `noopener` connection id is in the child's URL, so a duplicated tab
+  (or the URL opened twice) is a second live page on the same handshake
+  channel, and each would heal the other away (R7) for as long as both are
+  open. `parent()` holds a Web Lock named after the handshake channel for as
+  long as its peer is live, released while the page is in the back/forward
+  cache and taken again on `pageshow` (the peer closes if another page took
+  it meanwhile). A page that cannot take it gets `IwpcHandshakeError` and
+  sends nothing. Without Web Locks (an insecure context) nothing is enforced.
 - **`attach(frame.contentWindow, { sandboxed: true })`** (opaque-origin frames): accepts
   `$/connect` from `event.source === frame.contentWindow` with `event.origin === 'null'`,
   posts with `targetOrigin` `'*'`, and pins the peer to the first child

@@ -90,6 +90,12 @@ while the action it fires is enabled.
 
 ## Assumptions
 
+- One live child page per connection. Window mode makes it so (the parent
+  talks to one window); in `noopener` mode, where a duplicated tab shares the
+  connection id, the shell enforces it with a Web Lock (#39). Two live pages
+  on one connection would each take the other's `$/connect` result for "the
+  parent moved" (R7) and heal the other away, forever: modelling that needs a
+  second child role, and the rule is to forbid it rather than survive it.
 - The handshake and the session travel on separate channels (`hs`,
   `hsBack` and the links). `iwpc.connect` carries both on one transport and
   tells them apart by id, so the model checks that no call id of a child

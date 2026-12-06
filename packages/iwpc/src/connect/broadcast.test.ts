@@ -8,6 +8,7 @@ import { createPeer } from '../peer';
 import type { Peer, PeerHandle } from '../peer';
 import {
   childBroadcastHandshake,
+  connectionClaim,
   handshakeChannelName,
   parentBroadcastHandshake,
   sessionChannelName
@@ -139,5 +140,59 @@ describe('broadcast handshake', () => {
       handshake: parentBroadcastHandshake('test', id)
     });
     await expect(parent.ready).rejects.toThrow();
+  });
+});
+
+describe('connectionClaim: one live page per noopener connection (#39)', () => {
+  /** A LockManager with `ifAvailable` only, shared by the "tabs" given it. */
+  function fakeLocks() {
+    const held = new Set<string>();
+    const locks = {
+      request(
+        name: string,
+        _options: { ifAvailable: boolean },
+        callback: (lock: unknown) => Promise<void> | undefined
+      ): Promise<unknown> {
+        if (held.has(name)) return Promise.resolve(callback(null));
+        held.add(name);
+        const done = callback({ name });
+        return Promise.resolve(done).finally(() => held.delete(name));
+      }
+    };
+    const tab = () => ({ navigator: { locks } }) as unknown as Window;
+    return { tab, held };
+  }
+
+  it('lets one page hold a connection, and the next once it lets go', async () => {
+    const { tab, held } = fakeLocks();
+    const a = connectionClaim(tab(), 'iwpc', 'X');
+    const b = connectionClaim(tab(), 'iwpc', 'X');
+    expect(await a.take()).toBe(true);
+    expect(await b.take()).toBe(false);
+    // Another connection id is another lock.
+    expect(await connectionClaim(tab(), 'iwpc', 'Y').take()).toBe(true);
+    a.release();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(held.has('iwpc-connection:iwpc:X')).toBe(false);
+    expect(await b.take()).toBe(true);
+  });
+
+  it('is taken again after a release (back/forward cache), unless another page took it', async () => {
+    const { tab } = fakeLocks();
+    const a = connectionClaim(tab(), 'iwpc', 'X');
+    const b = connectionClaim(tab(), 'iwpc', 'X');
+    expect(await a.take()).toBe(true);
+    expect(await a.take()).toBe(true); // already held: no second lock
+    a.release();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(await b.take()).toBe(true);
+    expect(await a.take()).toBe(false);
+  });
+
+  it('enforces nothing where there are no Web Locks', async () => {
+    const bare = {} as Window;
+    expect(await connectionClaim(bare, 'iwpc', 'X').take()).toBe(true);
+    expect(await connectionClaim(bare, 'iwpc', 'X').take()).toBe(true);
   });
 });

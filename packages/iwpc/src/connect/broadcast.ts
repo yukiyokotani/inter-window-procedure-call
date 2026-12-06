@@ -32,6 +32,72 @@ export function sessionChannelName(
   return `${channel}:${connectionId}:${String(connectId)}`;
 }
 
+/**
+ * One live child page per `noopener` connection (#39). A duplicated tab, or
+ * the child's URL pasted into another tab, has the same connection id: both
+ * pages would take the session from each other for as long as both are open
+ * (each sees the other's `$/connect` result on the shared handshake channel
+ * and heals, R7). The model assumes one live child page per connection; this
+ * discharges it with a Web Lock named after the handshake channel, which
+ * reaches exactly the pages that channel reaches (same origin, same browser
+ * profile).
+ */
+export interface ConnectionClaim {
+  /**
+   * Takes the lock if no other page holds it. `false`: another page does.
+   * Without Web Locks (an insecure context, an old browser) it is always
+   * `true`, and nothing is enforced.
+   */
+  take(): Promise<boolean>;
+  /** Lets it go (closed, or into the back/forward cache). */
+  release(): void;
+}
+
+type Locks = {
+  request(
+    name: string,
+    options: { ifAvailable: boolean },
+    callback: (lock: unknown) => Promise<void> | undefined
+  ): Promise<unknown>;
+};
+
+export function connectionClaim(
+  host: Window,
+  channel: string,
+  connectionId: string
+): ConnectionClaim {
+  const locks = (host.navigator as { locks?: Locks } | undefined)?.locks;
+  const name = `iwpc-connection:${handshakeChannelName(channel, connectionId)}`;
+  let release: (() => void) | undefined;
+  return {
+    take() {
+      if (locks === undefined) return Promise.resolve(true);
+      if (release !== undefined) return Promise.resolve(true);
+      return new Promise<boolean>((resolve, reject) => {
+        locks
+          .request(name, { ifAvailable: true }, (lock) => {
+            if (lock === null) {
+              resolve(false);
+              return undefined;
+            }
+            // Held until release() settles this promise.
+            const held = new Promise<void>((done) => {
+              release = done;
+            });
+            resolve(true);
+            return held;
+          })
+          .catch(reject);
+      });
+    },
+    release() {
+      const done = release;
+      release = undefined;
+      done?.();
+    }
+  };
+}
+
 export function parentBroadcastHandshake(
   channel: string,
   connectionId: string
