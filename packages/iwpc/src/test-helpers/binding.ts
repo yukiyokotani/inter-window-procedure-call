@@ -1,0 +1,148 @@
+import * as v from 'valibot';
+import { vi } from 'vitest';
+
+import { defineContract, implement } from '../contract';
+import type { ContractDefinition, Implementation } from '../contract';
+import { createIwpc } from '../iwpc';
+import type { Iwpc } from '../iwpc';
+import type { Peer, PeerStatus, StateListener } from '../peer';
+import { windowPair } from './windows';
+import type { WindowPair } from './windows';
+
+/**
+ * What the tests of every framework binding share: the contracts, a peer
+ * whose state the test sets, a real peer whose other window reloads, a
+ * `noopener` parent to connect to, and a count of open `BroadcastChannel`s.
+ */
+
+export const childApi = defineContract({
+  echo: { params: v.object({ text: v.string() }), result: v.string() }
+});
+export const parentApi = defineContract({
+  hello: { result: v.literal('hi') }
+});
+export const events = defineContract({
+  tick: { params: v.object({ n: v.number() }) }
+});
+
+export interface FakePeer {
+  readonly peer: { state: PeerStatus } & Pick<Peer, 'onStateChange'>;
+  readonly listeners: Set<StateListener>;
+  set(state: PeerStatus): void;
+}
+
+export function fakePeer(initial: PeerStatus): FakePeer {
+  const listeners = new Set<StateListener>();
+  const peer = {
+    state: initial,
+    onStateChange(listener: StateListener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    }
+  };
+  return {
+    peer,
+    listeners,
+    set(state) {
+      peer.state = state;
+      for (const listener of [...listeners]) listener(state);
+    }
+  };
+}
+
+/**
+ * A real parent-side peer, connected to a child page that the test reloads
+ * with `pair.reload()`: the peer goes `'reconnecting'`, then `'connected'`
+ * again, and stays the same object.
+ */
+export async function reloadablePeer(): Promise<{
+  readonly peer: Peer;
+  readonly pair: WindowPair;
+}> {
+  const pair = windowPair({
+    childServe: implement(childApi, {
+      echo: ({ text }) => text
+    }) as unknown as Implementation<ContractDefinition>,
+    childRemote: childApi
+  });
+  const peer = await pair.parent.ready;
+  return { peer, pair };
+}
+
+/** A child page of the `noopener` kind: it learns its parent from the URL. */
+export function childHost(connectionId: string): Window {
+  return {
+    location: new URL(`https://app.test/child/?__iwpc=${connectionId}`),
+    addEventListener() {},
+    removeEventListener() {}
+  } as unknown as Window;
+}
+
+/**
+ * A parent page (a real `Iwpc` on the test window, serving `parentApi`) that
+ * opened a `noopener` child. `host` is the window to give the binding under
+ * test; `child` resolves to the parent's peer for it.
+ */
+export function openNoopenerParent(): {
+  readonly parentIwpc: Iwpc;
+  readonly host: Window;
+  readonly child: Promise<Peer<typeof childApi>>;
+} {
+  const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+  const parentIwpc = createIwpc(window, {
+    serve: implement(parentApi, { hello: () => 'hi' as const })
+  });
+  const child = parentIwpc.open('https://app.test/child/', {
+    remote: childApi,
+    noopener: true,
+    handshakeTimeout: 5000
+  });
+  child.catch(() => {});
+  const url = new URL(String(opened.mock.calls.at(-1)?.[0]));
+  return {
+    parentIwpc,
+    host: childHost(url.searchParams.get('__iwpc') as string),
+    child
+  };
+}
+
+/** Counts the `BroadcastChannel`s that are open; undo with `vi.unstubAllGlobals()`. */
+export function trackChannels(): { readonly open: number } {
+  const Real = globalThis.BroadcastChannel;
+  let open = 0;
+  class Tracked extends Real {
+    #closed = false;
+    constructor(name: string) {
+      super(name);
+      open++;
+    }
+    override close() {
+      if (!this.#closed) {
+        this.#closed = true;
+        open--;
+      }
+      super.close();
+    }
+  }
+  vi.stubGlobal('BroadcastChannel', Tracked);
+  return {
+    get open() {
+      return open;
+    }
+  };
+}
+
+/** Whether `iwpc` was disposed: a disposed instance refuses `bus()`. */
+export function isDisposed(iwpc: Iwpc): boolean {
+  try {
+    iwpc.bus('binding-disposed-probe', events).close();
+    return false;
+  } catch (error) {
+    return (error as Error).name === 'IwpcDisposedError';
+  }
+}
+
+export const tick = (ms = 0): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
