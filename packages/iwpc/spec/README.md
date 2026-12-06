@@ -470,8 +470,9 @@ reports their consequences as the events above them.
 
 A companion module for the window tree of #73: bound lifetimes, the cascade
 when a window ends for good, the two-phase close request with refusal,
-forced close, windows that vanish without a word, and a parent's reload
-under both reload policies. Its rules (T1–T12) and why each exists are in
+forced close, windows that vanish without a word, a parent's reload
+under both reload policies, releases (`peer.close()`) and sessions that
+drop between live pages. Its rules (T1–T14) and why each exists are in
 `docs/DESIGN.md` ("Window tree"). The code is `treeStep` in
 `src/core/tree/`, one branch per action (table below), and
 `src/core/tree/model/` explores it against this module as
@@ -482,9 +483,11 @@ child `g`. Each edge is one iwpc session, abstracted to what `Iwpc.tla`
 proves about it (E1 ordered delivery and nothing read after the end is
 noticed; E2 each side eventually notices the other page's end, without
 telling a reload from a close; E3 a call settles when answered or when its
-session's end is noticed). A separate module because one edge in
+session's end is noticed; E4 a session between live pages may drop,
+losing what was in flight, and then comes back to the same pages or each
+side gives up). A separate module because one edge in
 `Iwpc.tla` is 10^5 to 5·10^5 states and three edges in one module would
-be their product; here each config is under 10^5.
+be their product; here each config is under 2·10^5.
 
 A page that ends forgets its part in requests, the children it forwarded
 to and its children's answers: the next page starts with none of it. A
@@ -496,41 +499,57 @@ window passing a request down records its children's answers; the asking
 window acts on its target's answer and keeps nothing.
 
 Environment: the user opens windows (once each), calls, asks or forces a
-close of a child, reloads (`Reloaders`) and closes or crashes windows
-(`Enders`); a page's goodbye to each child may be lost. None of the user's
-steps is fair. The protocol's steps (noticing, delivering, answering,
+close of a child, reloads (`Reloaders`), closes or crashes windows
+(`Enders`) and releases edges (`Releasers`: the parent's or the child's
+side of the edge to that window); a page's goodbye to each child may be
+lost; a session may drop (`MaxDrops`) and come back. None of the user's
+steps is fair, nor are drops and reconnects; the give-up timers of a
+dropped session are. The protocol's steps (noticing, delivering, answering,
 re-adopting, the orphan timer, the cascade) are weakly fair; a window's
 answer to a close request is fair (its handler or its timeout answers).
 
-| config                                | b   | bound | reload policy | reloaders        | requests      | forced | calls to | distinct states | depth | TLC time |
-| ------------------------------------- | --- | ----- | ------------- | ---------------- | ------------- | ------ | -------- | --------------- | ----- | -------- |
-| `TreeClose.cfg`                       | no  | a, g  | close         | r                | 1 on a        | both   | a        | 22,760          | 20    | 8 s      |
-| `TreeKeep.cfg`                        | no  | a, g  | keep          | r                | 1 on a        | both   | a        | 35,230          | 22    | 11 s     |
-| `TreeSiblings.cfg`                    | yes | a, g  | close         | r                | 1 on a        | asked  | b        | 46,933          | 22    | 23 s     |
-| `TreeUnbound.cfg`                     | no  | a     | close         | r                | 1 on a        | both   | g        | 6,438           | 16    | 3 s      |
-| `TreeChildReload.cfg`                 | no  | a, g  | close         | a                | 1 on a        | both   | g        | 28,061          | 21    | 9 s      |
-| `TreeKeepChildReload.cfg`             | no  | a, g  | keep          | a                | 1 on a        | both   | g        | 46,268          | 23    | 14 s     |
-| `TreeTwoRequests.cfg`                 | no  | a, g  | close         | none             | 2, on a and g | asked  | none     | 54,399          | 25    | 30 s     |
-| `deep/TreeDeepReloads.cfg` (nightly)  | no  | a, g  | keep          | r, a (2 reloads) | 1 on a        | both   | a, g     | 925,324         | 29    | 872 s¹   |
-| `deep/TreeDeepRequests.cfg` (nightly) | no  | a, g  | keep          | r                | 2, on a and g | asked  | none     | 846,818         | 30    | 1,465 s¹ |
+| config                                    | b   | bound | reload policy | reloaders        | requests      | forced | calls to | releasers | drops | distinct states | depth | TLC time |
+| ----------------------------------------- | --- | ----- | ------------- | ---------------- | ------------- | ------ | -------- | --------- | ----- | --------------- | ----- | -------- |
+| `TreeClose.cfg`                           | no  | a, g  | close         | r                | 1 on a        | both   | a        | none      | 0     | 22,760          | 20    | 8 s      |
+| `TreeKeep.cfg`                            | no  | a, g  | keep          | r                | 1 on a        | both   | a        | none      | 0     | 35,230          | 22    | 11 s     |
+| `TreeSiblings.cfg`                        | yes | a, g  | close         | r                | 1 on a        | asked  | b        | none      | 0     | 46,933          | 22    | 23 s     |
+| `TreeUnbound.cfg`                         | no  | a     | close         | r                | 1 on a        | both   | g        | none      | 0     | 6,438           | 16    | 3 s      |
+| `TreeChildReload.cfg`                     | no  | a, g  | close         | a                | 1 on a        | both   | g        | none      | 0     | 28,061          | 21    | 9 s      |
+| `TreeKeepChildReload.cfg`                 | no  | a, g  | keep          | a                | 1 on a        | both   | g        | none      | 0     | 46,268          | 23    | 14 s     |
+| `TreeTwoRequests.cfg`                     | no  | a, g  | close         | none             | 2, on a and g | asked  | none     | none      | 0     | 54,399          | 25    | 30 s     |
+| `TreeRelease.cfg`                         | no  | a, g  | close         | r                | 1 on a        | both   | a        | a         | 0     | 81,496          | 21    | 44 s     |
+| `TreeReleaseLeaf.cfg`                     | no  | a, g  | close         | r                | 1 on a        | asked  | none     | g         | 0     | 41,019          | 20    | TIME_RL  |
+| `TreeDrops.cfg`                           | no  | a, g  | close         | r                | 1 on a        | asked  | none     | none      | 1     | 107,964         | 22    | 85 s     |
+| `TreeDropsForced.cfg`                     | no  | a, g  | close         | r                | 1 on a        | forced | none     | none      | 1     | 20,417          | 17    | 17 s     |
+| `TreeDropsUnbound.cfg`                    | no  | g     | close         | r                | 1 on a        | both   | none     | none      | 1     | 126,027         | 22    | 71 s     |
+| `TreeDropsKeep.cfg`                       | no  | a, g  | keep          | r                | 1 on a        | asked  | none     | none      | 1     | 165,155         | 24    | 109 s    |
+| `TreeReleaseDrops.cfg`                    | no  | a, g  | close         | r                | 1 on a        | forced | none     | a         | 1     | 55,168          | 18    | 39 s     |
+| `deep/TreeDeepReloads.cfg` (nightly)      | no  | a, g  | keep          | r, a (2 reloads) | 1 on a        | both   | a, g     | none      | 0     | 925,324         | 29    | 872 s¹   |
+| `deep/TreeDeepRequests.cfg` (nightly)     | no  | a, g  | keep          | r                | 2, on a and g | asked  | none     | none      | 0     | 846,818         | 30    | 1,465 s¹ |
+| `deep/TreeDeepDrops.cfg` (nightly)        | no  | a, g  | close         | r                | 1 on a        | asked  | a        | none      | 1     | 222,284         | 23    | 270 s    |
+| `deep/TreeDeepDropsUnbound.cfg` (nightly) | no  | g     | close         | r                | 1 on a        | both   | a        | none      | 1     | 259,034         | 23    | 129 s    |
+| `deep/TreeDeepDropsKeep.cfg` (nightly)    | no  | a, g  | keep          | r                | 1 on a        | both   | a        | none      | 1     | 394,728         | 25    | 492 s    |
 
 `Enders` is r, a, g except where a config's comment says otherwise; one
-reload at most (`MaxReloads = 1`). Depths are from a one-worker run: TLC
-with several workers can report one more. ¹ Timed with one
-worker.
+reload at most (`MaxReloads = 1`). Depths are from a one-worker run, or
+equal to the explorer's depth (`src/core/tree/model/`): TLC with several
+workers can report one more. ¹ Timed with one worker.
 
-| property             | kind      | mutant (`tree/mutants/`)                                                                  | counterexample                                                                                            |
-| -------------------- | --------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| RefusalClosesNothing | invariant | `MutantPartialClose`: after a refusal, those who said yes close                           | the root's page ends mid-request, a refuses, g (still asked) says yes and the release closes it           |
-| NoUnaskedClose       | invariant | `MutantOpenWhileHeld`: a window being asked opens a child                                 | a accepts, opens g, says yes; the commit closes a and the binding closes g, never asked                   |
-| ClosingSetOnly       | invariant | `MutantCloseUnbound`: the close goes to unbound children too                              | a forced close of a closes its unbound child g                                                            |
-| LeavesFirst          | invariant | `MutantTopDown`: close before the children told to close                                  | a closes while g, told to close, is still open                                                            |
-| CascadeCloses        | liveness  | `MutantTrustGoodbye`: a bound child closes only when told                                 | the root closes, its goodbye is lost, bound a stays open                                                  |
-| CallsSettle          | liveness  | `MutantDropCalls`: forget a child that reported `closed` without rejecting the call to it | the root's call to a stays pending after a closes                                                         |
-| RequestCompletes     | liveness  | `MutantGoneBlocks`: wait for an answer from a child that is gone                          | g closes while asked; a waits for ever                                                                    |
-| HeldReleased         | liveness  | `MutantKeepHeld`: keep the holds of a parent page that ended                              | the root reloads mid-request; a stays held for ever                                                       |
-| OrphanResolves       | liveness  | `MutantNoOrphanTimer`: no timer for a waiting child                                       | (keep) the root closes, its goodbye is lost, a waits for a tab that never comes back                      |
-| ForcedCloseCloses    | liveness  | `MutantForcedEndsWithPage`: a forced close ends with the target's page                    | a forced close of a; a reloads before the close arrives and is re-adopted; the request ends, a stays open |
+| property              | kind      | mutant (`tree/mutants/`)                                                                  | counterexample                                                                                            |
+| --------------------- | --------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| RefusalClosesNothing  | invariant | `MutantPartialClose`: after a refusal, those who said yes close                           | the root's page ends mid-request, a refuses, g (still asked) says yes and the release closes it           |
+| NoUnaskedClose        | invariant | `MutantOpenWhileHeld`: a window being asked opens a child                                 | a accepts, opens g, says yes; the commit closes a and the binding closes g, never asked                   |
+| ClosingSetOnly        | invariant | `MutantCloseUnbound`: the close goes to unbound children too                              | a forced close of a closes its unbound child g                                                            |
+| LeavesFirst           | invariant | `MutantTopDown`: close before the children told to close                                  | a closes while g, told to close, is still open                                                            |
+| CascadeCloses         | liveness  | `MutantTrustGoodbye`: a bound child closes only when told                                 | the root closes, its goodbye is lost, bound a stays open                                                  |
+| CallsSettle           | liveness  | `MutantDropCalls`: forget a child that reported `closed` without rejecting the call to it | the root's call to a stays pending after a closes                                                         |
+| RequestCompletes      | liveness  | `MutantGoneBlocks`: wait for an answer from a child that is gone                          | g closes while asked; a waits for ever                                                                    |
+| HeldReleased          | liveness  | `MutantKeepHeld`: keep the holds of a parent page that ended                              | the root reloads mid-request; a stays held for ever                                                       |
+| OrphanResolves        | liveness  | `MutantNoOrphanTimer`: no timer for a waiting child                                       | (keep) the root closes, its goodbye is lost, a waits for a tab that never comes back                      |
+| ForcedCloseCloses     | liveness  | `MutantForcedEndsWithPage`: a forced close ends with the target's page                    | a forced close of a; a reloads before the close arrives and is re-adopted; the request ends, a stays open |
+| ReleaseRespected      | invariant | `MutantReleaseIgnored`: the child reads `unlink` and stays bound                          | the root releases a, a ignores it; the root's page ends and a closes                                      |
+| NoCloseWhileReachable | invariant | `MutantDropIsEnd`: a dropped session is read as the parent's page end                     | the session to a drops while the root lives; a takes it for the root's end and closes                     |
+| EdgeConverges         | liveness  | `MutantNoGiveUp`: no give-up timer for a dropped session                                  | the session to a drops and never comes back; both sides wait for ever                                     |
 
 Two rules were added in advance and then checked by removing them: without
 T7 (a refusal whose page ended is void) `RefusalClosesNothing` fails in six
@@ -550,7 +569,7 @@ live parent answers a reconnecting child (R19).
 `src/core/tree/model/explorer.ts` runs the real `treeStep` in every
 window of the model's tree, composed with an environment that offers
 exactly the model's environment actions, and searches every config's
-state space. It checks the four invariants in every state, the six
+state space. It checks the six invariants in every state, the seven
 liveness properties by an SCC check under the model's weak fairness, that
 the code decides a close or a cascade exactly when the model enables it
 (`Conformance`), and that the explored states map onto exactly TLC's
@@ -580,6 +599,15 @@ configs in `pnpm test:model:deep`.
 | `DeliverUp(c)`                       | `received` from c (parent)                             | yes/no at the origin: close or release; elsewhere record it; closed: drop the edge |
 | `ForcedGiveUp(k)`                    | `timer` `forcedGiveUp`                                 | settle `closed: true`; the window is still told to close if it comes back          |
 | (the model's `AnswerYes`, folded in) | part of `decide`, `received`, `childEnded`             | `$/tree` `yes` to the parent, in request order                                     |
+| `ParentRelease(c)`                   | `releaseChild` (parent)                                | `unlink` to c; its requests on c end `released`; waiting parts count it as a no    |
+| `ChildRelease(c)`                    | `releaseParent` (c)                                    | `unlink` to the parent; c is a root; its own asks end `released`                   |
+| `DeliverUnlink(c)`                   | `received` `unlink` from `parent` (c)                  | c is a root with its subtree                                                       |
+| `DeliverUnlinkUp(c)`                 | `received` `unlink` from c (parent)                    | as `ParentRelease`, nothing sent                                                   |
+| `Drop(c)`                            | `childSession` down (parent), `parentSession` down (c) | the edge is unreachable; arm the give-up timers                                    |
+| `Reconnect(c)`                       | `childSession` up (parent), `parentSession` up (c)     | parent: `sync`, then what c has not answered; c: its answers again                 |
+| `DeliverSync(c)`                     | `received` `sync` from `parent` (c)                    | let go of parts the parent no longer has                                           |
+| `ChildGiveUp(c)`                     | `timer` `parentGiveUp` (c)                             | close (bound) or become a root                                                     |
+| `ParentGiveUp(c)`                    | `timer` `childGiveUp` (parent)                         | drop c; requests on it end `unreachable` (forced ones wait as after its end)       |
 
 ## What this does not cover
 

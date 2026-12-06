@@ -1,6 +1,7 @@
 import type {
   ChildKey,
   ChildLink,
+  CloseFailure,
   OwnRequest,
   ParentLink,
   Part,
@@ -118,11 +119,70 @@ export function treeStep(state: TreeState, event: TreeEvent): TreeStepResult {
       return onRequest(state, event.req, event.child, event.forced);
     case 'decide':
       return onDecide(state, event.req, event.yes);
+    case 'releaseParent':
+      return onParentUnlinked(state, true);
+    case 'releaseChild':
+      return onChildUnlinked(state, event.child, true);
+    case 'parentSession':
+      return onParentSession(state, event.up);
+    case 'childSession':
+      return onChildSession(state, event.child, event.up);
     case 'timer':
-      return event.timer.kind === 'adopt'
-        ? onAdoptTimeout(state)
-        : onForcedGiveUp(state, event.timer.req);
+      switch (event.timer.kind) {
+        case 'adopt':
+          return onAdoptTimeout(state);
+        case 'forcedGiveUp':
+          return onForcedGiveUp(state, event.timer.req);
+        case 'parentGiveUp':
+          return onParentGiveUp(state);
+        case 'childGiveUp':
+          return onChildGiveUp(state, event.timer.child);
+      }
   }
+}
+
+/**
+ * LetGo: this window lets go of its parts in requests from its parent
+ * (except those it is closing for, and those `keep` names), leaving
+ * nothing behind, and tells the children it asked (T8).
+ */
+function letGo(
+  state: TreeState,
+  keep: (req: RequestId) => boolean
+): [Record<RequestId, Part>, TreeEffect[]] {
+  const effects: TreeEffect[] = [];
+  const parts: Record<RequestId, Part> = {};
+  const releases = new Map<ChildKey, RequestId[]>();
+  for (const [req, part] of Object.entries(state.parts)) {
+    if (part.state === 'closing' || keep(req)) {
+      put(parts, req, part);
+      continue;
+    }
+    if (part.state === 'asked' || part.state === 'accepted') {
+      effects.push({ type: 'cancelAsk', req });
+    }
+    for (const d of part.asked) {
+      if (!linked(state, d)) continue;
+      const list = releases.get(d) ?? [];
+      list.push(req);
+      releases.set(d, list);
+    }
+  }
+  for (const [d, reqs] of releases) {
+    for (const req of reqs) {
+      effects.push({
+        type: 'send',
+        to: 'child',
+        child: d,
+        message: { op: 'release', req }
+      });
+    }
+  }
+  return [parts, effects];
+}
+
+function reachable(link: ParentLink | ChildLink): boolean {
+  return link.reachable !== false;
 }
 
 // ---------------------------------------------------------------------------
@@ -153,33 +213,9 @@ function onParentEnded(
 ): TreeStepResult {
   const parent = state.parent;
   if (parent?.status !== 'up') return [state, NO_EFFECTS];
-  const effects: TreeEffect[] = [];
-  const parts: Record<RequestId, Part> = {};
-  const releases = new Map<ChildKey, RequestId[]>();
-  for (const [req, part] of Object.entries(state.parts)) {
-    if (part.state === 'closing') {
-      put(parts, req, part);
-      continue;
-    }
-    if (part.state === 'asked' || part.state === 'accepted') {
-      effects.push({ type: 'cancelAsk', req });
-    }
-    for (const d of part.asked) {
-      if (!linked(state, d)) continue;
-      const list = releases.get(d) ?? [];
-      list.push(req);
-      releases.set(d, list);
-    }
-  }
-  for (const [d, reqs] of releases) {
-    for (const req of reqs) {
-      effects.push({
-        type: 'send',
-        to: 'child',
-        child: d,
-        message: { op: 'release', req }
-      });
-    }
+  const [parts, effects] = letGo(state, () => false);
+  if (!reachable(parent)) {
+    effects.push({ type: 'clearTimer', timer: { kind: 'parentGiveUp' } });
   }
   const waits = parent.policy === 'keep' && goodbye !== 'gone';
   const status = waits ? 'waiting' : parent.bound ? 'lost' : 'none';
@@ -202,6 +238,83 @@ function onAdoptTimeout(state: TreeState): TreeStepResult {
     parent: { ...parent, status: parent.bound ? 'lost' : 'none' }
   };
   if (parent.bound) next = withCascade(next, effects);
+  return [next, effects];
+}
+
+/**
+ * ChildRelease (`release`) and DeliverUnlink: the edge to the parent ends
+ * and this window is a root, with its own subtree. Nothing its former
+ * parent does closes it from now on (T13).
+ */
+function onParentUnlinked(state: TreeState, release: boolean): TreeStepResult {
+  const parent = state.parent;
+  if (parent?.status !== 'up') return [state, NO_EFFECTS];
+  const [parts, effects] = letGo(state, () => false);
+  if (release) {
+    effects.unshift({ type: 'send', to: 'parent', message: { op: 'unlink' } });
+  }
+  if (!reachable(parent)) {
+    effects.push({ type: 'clearTimer', timer: { kind: 'parentGiveUp' } });
+  }
+  effects.push({ type: 'dropParent' });
+  return [{ ...state, parts, parent: { ...parent, status: 'none' } }, effects];
+}
+
+/**
+ * Drop and Reconnect, child side (E4): a session that drops is not the end
+ * of the parent's page. The edge stays; a give-up timer runs. When the
+ * session comes back to the same page, this window re-sends its answers.
+ */
+function onParentSession(state: TreeState, up: boolean): TreeStepResult {
+  const parent = state.parent;
+  if (parent?.status !== 'up' || reachable(parent) === up) {
+    return [state, NO_EFFECTS];
+  }
+  if (!up) {
+    return [
+      { ...state, parent: { ...parent, reachable: false } },
+      [{ type: 'armTimer', timer: { kind: 'parentGiveUp' } }]
+    ];
+  }
+  const effects: TreeEffect[] = [
+    { type: 'clearTimer', timer: { kind: 'parentGiveUp' } }
+  ];
+  for (const [req, part] of Object.entries(state.parts)) {
+    if (part.state === 'yes' || part.state === 'no') {
+      effects.push({
+        type: 'send',
+        to: 'parent',
+        message: { op: part.state, req }
+      });
+    }
+  }
+  return [
+    {
+      ...state,
+      parent: { status: 'up', bound: parent.bound, policy: parent.policy }
+    },
+    effects
+  ];
+}
+
+/**
+ * ChildGiveUp: the session to the parent's page stayed down past the timer.
+ * Concluded as an end of that page (T1): a bound window closes, an unbound
+ * one is a root.
+ */
+function onParentGiveUp(state: TreeState): TreeStepResult {
+  const parent = state.parent;
+  if (parent?.status !== 'up' || reachable(parent)) {
+    return [state, NO_EFFECTS];
+  }
+  const [parts, effects] = letGo(state, () => false);
+  let next: TreeState = {
+    ...state,
+    parts,
+    parent: { ...parent, status: parent.bound ? 'lost' : 'none' }
+  };
+  if (parent.bound) next = withCascade(next, effects);
+  else effects.push({ type: 'dropParent' });
   return [next, effects];
 }
 
@@ -287,6 +400,9 @@ function onChildEnded(state: TreeState, child: ChildKey): TreeStepResult {
   const link = entry(state.children, child);
   if (link?.linked !== true) return [state, NO_EFFECTS];
   const effects: TreeEffect[] = [];
+  if (!reachable(link)) {
+    effects.push({ type: 'clearTimer', timer: { kind: 'childGiveUp', child } });
+  }
   const own: Record<RequestId, OwnRequest> = {};
   for (const [req, request] of Object.entries(state.own)) {
     if (request.target === child && request.phase !== 'done') {
@@ -332,6 +448,154 @@ function onForcedGiveUp(state: TreeState, req: RequestId): TreeStepResult {
   ];
 }
 
+/**
+ * The parent side lets go of a child whose page may live: ParentRelease,
+ * DeliverUnlinkUp (`outcome` 'released') and ParentGiveUp ('unreachable').
+ * Its call is rejected; a request on it that is not forced ends with
+ * `outcome`; a forced close keeps its target doomed (T11) and, if the child
+ * is unreachable, waits for it for a while. Where this window waits for
+ * the child's answer, `asNo` counts it as a refusal: the child may not have
+ * heard, and its refusal may be in flight (T13, T14).
+ */
+function letGoOf(
+  state: TreeState,
+  child: ChildKey,
+  asNo: boolean,
+  outcome: 'released' | 'unreachable',
+  effects: TreeEffect[]
+): TreeStepResult {
+  const link = entry(state.children, child);
+  if (link?.linked !== true) return [state, NO_EFFECTS];
+  if (!reachable(link)) {
+    effects.push({ type: 'clearTimer', timer: { kind: 'childGiveUp', child } });
+  }
+  const own: Record<RequestId, OwnRequest> = {};
+  for (const [req, request] of Object.entries(state.own)) {
+    if (request.target !== child || request.phase === 'done') {
+      put(own, req, request);
+      continue;
+    }
+    if (request.forced && outcome === 'unreachable') {
+      effects.push({ type: 'armTimer', timer: { kind: 'forcedGiveUp', req } });
+      put(own, req, request);
+      continue;
+    }
+    const reason: CloseFailure = outcome;
+    effects.push({ type: 'settle', req, result: { closed: false, reason } });
+  }
+  let next: TreeState = {
+    ...state,
+    own,
+    children: { ...state.children, [child]: { ...link, linked: false } }
+  };
+  if (asNo) {
+    for (const [req, part] of Object.entries(state.parts)) {
+      if (
+        (part.state === 'asked' || part.state === 'accepted') &&
+        part.asked.includes(child) &&
+        entry(part.answers, child) !== 'yes'
+      ) {
+        const [after, said] = answer(next, req, child, 'no');
+        next = after;
+        effects.push(...said);
+      }
+    }
+  }
+  effects.push({ type: 'dropChild', child, closed: false });
+  return progress(next, effects);
+}
+
+/** ParentRelease (`release`) and DeliverUnlinkUp. */
+function onChildUnlinked(
+  state: TreeState,
+  child: ChildKey,
+  release: boolean
+): TreeStepResult {
+  if (!linked(state, child)) return [state, NO_EFFECTS];
+  const effects: TreeEffect[] = release
+    ? [{ type: 'send', to: 'child', child, message: { op: 'unlink' } }]
+    : [];
+  return letGoOf(state, child, release, 'released', effects);
+}
+
+/** ParentGiveUp: the session to the child's page stayed down too long. */
+function onChildGiveUp(state: TreeState, child: ChildKey): TreeStepResult {
+  const link = entry(state.children, child);
+  if (link?.linked !== true || reachable(link)) return [state, NO_EFFECTS];
+  return letGoOf(state, child, true, 'unreachable', []);
+}
+
+/**
+ * Drop and Reconnect, parent side (E4). When the session to the same page
+ * comes back, this window re-sends from its state what the child must
+ * know (Resync): the requests it still has on the child, its own requests
+ * on it, then what Rejoin sends. A child it let go of meanwhile is told
+ * so, after any forced close that follows the window (T11).
+ */
+function onChildSession(
+  state: TreeState,
+  child: ChildKey,
+  up: boolean
+): TreeStepResult {
+  const link = entry(state.children, child);
+  if (link === undefined || reachable(link) === up) return [state, NO_EFFECTS];
+  const children = {
+    ...state.children,
+    [child]: up
+      ? { linked: link.linked, bound: link.bound }
+      : { ...link, reachable: false }
+  };
+  const effects: TreeEffect[] = [];
+  if (!up) {
+    if (link.linked) {
+      effects.push({ type: 'armTimer', timer: { kind: 'childGiveUp', child } });
+    }
+    return [{ ...state, children }, effects];
+  }
+  if (link.linked) {
+    effects.push({ type: 'clearTimer', timer: { kind: 'childGiveUp', child } });
+  }
+  const messages: TreeMessage[] = [];
+  const own = Object.entries(state.own).filter(([, r]) => r.target === child);
+  if (link.linked) {
+    const reqs = own.map(([req]) => req);
+    for (const [req, part] of Object.entries(state.parts)) {
+      const toward =
+        part.state === 'closing'
+          ? part.closeTo.includes(child)
+          : part.asked.includes(child);
+      if (toward) reqs.push(req);
+    }
+    messages.push({ op: 'sync', reqs });
+    for (const [req, r] of own) {
+      if (r.forced) continue;
+      messages.push(
+        r.phase === 'asking'
+          ? { op: 'ask', req }
+          : { op: 'close', req, forced: false }
+      );
+    }
+  }
+  for (const [req, r] of own) {
+    if (r.forced) messages.push({ op: 'close', req, forced: true });
+  }
+  if (link.linked) {
+    for (const [req, part] of Object.entries(state.parts)) {
+      if ((part.state === 'asked' || part.state === 'accepted') && link.bound) {
+        messages.push({ op: 'ask', req });
+      } else if (part.state === 'closing' && part.closeTo.includes(child)) {
+        messages.push({ op: 'close', req, forced: part.forced });
+      }
+    }
+  } else {
+    messages.push({ op: 'unlink' });
+  }
+  for (const message of messages) {
+    effects.push({ type: 'send', to: 'child', child, message });
+  }
+  return [{ ...state, children }, effects];
+}
+
 // ---------------------------------------------------------------------------
 // Close requests
 
@@ -365,6 +629,13 @@ function onRequest(
 /** DeliverDown: a message from the parent. */
 function onFromParent(state: TreeState, message: TreeMessage): TreeStepResult {
   if (state.parent?.status !== 'up') return [state, NO_EFFECTS];
+  if (message.op === 'unlink') return onParentUnlinked(state, false);
+  if (message.op === 'sync') {
+    // DeliverSync: let go of every part the parent no longer has.
+    const keep = new Set(message.reqs);
+    const [parts, effects] = letGo(state, (req) => keep.has(req));
+    return [{ ...state, parts }, effects];
+  }
   const req = message.req;
   const part = entry(state.parts, req);
   switch (message.op) {
@@ -391,6 +662,8 @@ function onFromParent(state: TreeState, message: TreeMessage): TreeStepResult {
       return [{ ...state, parts }, effects];
     }
     case 'close': {
+      // A repeat (re-sent after a session drop): already closing.
+      if (part?.state === 'closing') return [state, NO_EFFECTS];
       const effects: TreeEffect[] = [];
       if (part?.state === 'asked' || part?.state === 'accepted') {
         effects.push({ type: 'cancelAsk', req });
@@ -459,6 +732,8 @@ function onFromChild(
   message: TreeMessage
 ): TreeStepResult {
   if (!linked(state, child)) return [state, NO_EFFECTS];
+  if (message.op === 'unlink') return onChildUnlinked(state, child, false);
+  if (message.op === 'sync') return [state, NO_EFFECTS];
   const req = message.req;
   const request = entry(state.own, req);
   const origin = request?.target === child;
@@ -508,7 +783,9 @@ function onFromChild(
       return answer(state, req, child, 'no');
     }
     case 'closed': {
-      const effects: TreeEffect[] = [{ type: 'dropChild', child }];
+      const effects: TreeEffect[] = [
+        { type: 'dropChild', child, closed: true }
+      ];
       const own: Record<RequestId, OwnRequest> = {};
       for (const [id, r] of Object.entries(state.own)) {
         if (r.target === child && r.phase !== 'done') {
