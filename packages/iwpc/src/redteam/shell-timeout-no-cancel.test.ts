@@ -30,7 +30,8 @@ describe('caller timeout does not reach the callee', () => {
   // `ctx.signal` should abort (as for `signal` aborts), releasing the handler.
   // Observed: 0 of 50 handlers aborted; all 50 stay live until the session ends.
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/43
-  it.fails('timed-out calls abort their remote handlers', async () => {
+  // Fixed (#43, R17): a timeout sends `$/cancel`, as an abort does.
+  it('timed-out calls abort their remote handlers', async () => {
     let live = 0;
     const [a, b] = createMemoryTransportPair();
     const childIwpc = createIwpc(window, {

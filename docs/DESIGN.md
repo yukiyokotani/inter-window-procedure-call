@@ -258,6 +258,8 @@ authoritative; its README gives the counterexample behind each rule.
 - **R16** `$/connect` ids and request ids are disjoint: over `iwpc.connect`
   the handshake and the session share one transport, and the child tells a
   `$/connect` result from a response by its id.
+- **R17** A call that times out sends `$/cancel`, as an aborted one does: the
+  callee's handler is aborted instead of running until the session ends.
 
 **Reload.** A reloaded child has a new `epoch` and sends `$/connect` again.
 The parent keeps the same `Peer` object, rejects every pending outbound call
@@ -346,6 +348,9 @@ Properties the model must establish (the verification work refines these):
 - **SuspendIsQuiet** — a page in the back/forward cache holds no session.
 - **PinnedToFirstPage** — a pinned parent only ever serves the first child
   page it accepted.
+- **GiveUpReachesHandler** (liveness) — once a caller gives up on a call
+  (timeout or abort), the callee's handler for it is eventually aborted,
+  when no message is lost.
 - **IdSpaces** — no call of a child page has the id of one of its
   `$/connect` attempts.
 
@@ -440,8 +445,8 @@ iwpc.dispose(); // also on pagehide: $/bye to every peer
   cache and taken again on `pageshow` (the peer closes if another page took
   it meanwhile). A page that cannot take it gets `IwpcHandshakeError` and
   sends nothing. Without Web Locks (an insecure context) nothing is enforced.
-- **`attach(frame, { sandboxed: true })`** (opaque-origin frames): accepts
-  `$/connect` from `event.source === frame` with `event.origin === 'null'`,
+- **`attach(frame.contentWindow, { sandboxed: true })`** (opaque-origin frames): accepts
+  `$/connect` from `event.source === frame.contentWindow` with `event.origin === 'null'`,
   posts with `targetOrigin` `'*'`, and pins the peer to the first child
   page (R14). The child must pass the parent's origin to `parent()` (a
   `TypeError` otherwise). The threat model is in the package README's
@@ -475,8 +480,9 @@ other window are rebuilt from the JSON-RPC error object (table above):
 `IwpcRemoteError` carries `code`, `data` and `remoteName` (`data.name`), the
 validation errors carry plain `issues`; never a remote stack.
 
-Aborting a call sends `$/cancel`, so the remote handler's `ctx.signal` fires —
-unlike 0.x, where abort only abandoned the local promise.
+Aborting a call, or its timeout, sends `$/cancel`, so the remote handler's
+`ctx.signal` fires — unlike 0.x, where abort only abandoned the local promise
+(R17).
 
 Defaults: call timeout 30 s, handshake timeout 10 s, `$/connect` retry every
 100 ms, `closed` poll every 250 ms.
