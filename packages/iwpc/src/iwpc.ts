@@ -10,6 +10,7 @@ import { transportHandshake } from './connect/transport';
 import type { Handshake } from './connect/types';
 import {
   OPAQUE_ORIGIN,
+  checkOrigin,
   childWindowHandshake,
   parentWindowHandshake
 } from './connect/window';
@@ -332,7 +333,26 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
 
   return {
     open(url, openOptions) {
-      const href = new URL(url, host.location.href);
+      // Everything that can refuse is checked before a window opens, and
+      // reported through the promise (#47).
+      if (disposed) {
+        return Promise.reject(
+          new IwpcDisposedError('This iwpc instance was disposed')
+        );
+      }
+      const signal = openOptions.signal;
+      if (signal?.aborted === true) {
+        return Promise.reject(new IwpcAbortError('connect', signal.reason));
+      }
+      let href: URL;
+      try {
+        href = new URL(url, host.location.href);
+        if (openOptions.noopener !== true) {
+          checkOrigin(openOptions.origin ?? href.origin);
+        }
+      } catch (error) {
+        return Promise.reject(error);
+      }
       const features = [
         openOptions.width === undefined ? '' : `width=${openOptions.width}`,
         openOptions.height === undefined ? '' : `height=${openOptions.height}`,
@@ -351,21 +371,15 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
           ),
           openOptions
         );
-        if (!disposed) {
-          host.open(href, target, featureString([...features, 'noopener']));
-        }
+        host.open(href, target, featureString([...features, 'noopener']));
         return peer;
       }
-      const child = disposed
-        ? null
-        : host.open(href, target, featureString(features));
+      const child = host.open(href, target, featureString(features));
       if (child === null) {
         return Promise.reject(
-          disposed
-            ? new IwpcDisposedError('This iwpc instance was disposed')
-            : new IwpcHandshakeError(
-                'The window could not be opened (popup blocked?)'
-              )
+          new IwpcHandshakeError(
+            'The window could not be opened (popup blocked?)'
+          )
         );
       }
       return startFor(child, openOptions.origin ?? href.origin, openOptions);

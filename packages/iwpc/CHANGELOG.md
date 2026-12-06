@@ -54,6 +54,14 @@ windows); the API, the wire format and the guarantees are new, and there is
   last 1024 request ids of a session).
 - `open()` and `attach()` refuse a window that already has a live peer of the
   same instance.
+- Works on plain-http pages (no secure context): ids fall back to
+  `crypto.getRandomValues` where `crypto.randomUUID` is missing.
+- Every call ends by its deadline or when its peer closes, also while its
+  result is being validated by a slow schema.
+- `open()` checks its origin and signal before it opens a window, and reports
+  every failure through its promise.
+- A custom transport whose `close()` throws no longer leaves its peer
+  `connected`: the peer closes and the error is rethrown asynchronously.
 - The model covers parent reloads, the back/forward cache, duplicated
   requests and pinned (sandboxed) parents; the bus and several children per
   parent are checked by exhaustive and differential tests.
