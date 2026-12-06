@@ -1,0 +1,317 @@
+import * as solid from 'solid-js';
+import { createRoot, createSignal } from 'solid-js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  createBus,
+  createBusListener,
+  createParent,
+  createPeerState,
+  createWindowIwpc
+} from '.';
+import { implement } from '../contract';
+import { createIwpc } from '../iwpc';
+import type { Iwpc } from '../iwpc';
+import type { Peer } from '../peer';
+import {
+  childApi,
+  events,
+  fakePeer,
+  isDisposed,
+  openNoopenerParent,
+  parentApi,
+  reloadablePeer,
+  tick,
+  trackChannels
+} from '../test-helpers/binding';
+import { createMemoryTransportPair } from '../transport';
+import { watch } from './source';
+
+/**
+ * Runs in two projects (vitest.config.ts): against the browser development
+ * build of Solid 2 and of Solid 1. A component is a function run once under
+ * an owner, which is what `createRoot` gives: `dispose` is the unmount.
+ */
+const SOLID_2 = 'flush' in solid;
+/** Runs pending effects: Solid 2 queues them, Solid 1 ran them already. */
+const flush = (): void => {
+  if (SOLID_2) solid.flush();
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function mount<T>(component: () => T): {
+  readonly result: T;
+  readonly unmount: () => void;
+} {
+  const mounted = createRoot((dispose) => ({
+    result: component(),
+    unmount: dispose
+  }));
+  flush();
+  return mounted;
+}
+
+it('runs against the Solid major the project names', () => {
+  expect(SOLID_2 ? '2' : '1').toBe(process.env['IWPC_SOLID_MAJOR']);
+});
+
+describe('createWindowIwpc', () => {
+  it('is null in the component body, an instance after mount, disposed with the owner', () => {
+    const removed = vi.spyOn(window, 'removeEventListener');
+    let inBody: Iwpc | null | undefined;
+    const { result, unmount } = createRoot((dispose) => {
+      const iwpc = createWindowIwpc();
+      inBody = solid.untrack(iwpc);
+      return { result: iwpc, unmount: dispose };
+    });
+    expect(inBody).toBeNull();
+    flush();
+    const iwpc = result() as Iwpc;
+    expect(iwpc).not.toBeNull();
+    expect(isDisposed(iwpc)).toBe(false);
+    unmount();
+    flush();
+    expect(removed).toHaveBeenCalledWith('pagehide', expect.any(Function));
+    expect(isDisposed(iwpc)).toBe(true);
+  });
+
+  it('a re-mount makes a new instance and the old one stays disposed', () => {
+    const first = mount(() => createWindowIwpc());
+    const a = first.result() as Iwpc;
+    first.unmount();
+    const second = mount(() => createWindowIwpc());
+    const b = second.result() as Iwpc;
+    expect(b).not.toBe(a);
+    expect(isDisposed(a)).toBe(true);
+    expect(isDisposed(b)).toBe(false);
+    second.unmount();
+    expect(isDisposed(b)).toBe(true);
+  });
+
+  it('keeps one instance while signals around it change', () => {
+    const [count, setCount] = createSignal(0);
+    const seen: (Iwpc | null)[] = [];
+    const { result, unmount } = mount(() => {
+      const iwpc = createWindowIwpc();
+      watch(
+        () => [count(), iwpc()] as const,
+        ([, instance]) => void seen.push(instance)
+      );
+      return iwpc;
+    });
+    const first = result();
+    setCount(1);
+    flush();
+    setCount(2);
+    flush();
+    expect(result()).toBe(first);
+    expect(seen.filter((instance) => instance !== null)).toEqual(
+      seen.filter((instance) => instance !== null).map(() => first)
+    );
+    expect(seen.length).toBeGreaterThanOrEqual(3);
+    unmount();
+  });
+
+  it('serves the contract it was given', async () => {
+    const [a, b] = createMemoryTransportPair();
+    const { result, unmount } = mount(() =>
+      createWindowIwpc({
+        serve: implement(childApi, { echo: ({ text }) => text })
+      })
+    );
+    const other = createIwpc(window);
+    const mine = (result() as Iwpc).connect(a, {
+      remote: parentApi,
+      role: 'child'
+    });
+    const theirs = other.connect(b, { remote: childApi, role: 'parent' });
+    const [, peer] = await Promise.all([mine, theirs]);
+    await expect(peer.call.echo({ text: 'x' })).resolves.toBe('x');
+    unmount();
+    other.dispose();
+  });
+});
+
+describe('createPeerState', () => {
+  it('is undefined without a peer and follows the accessor afterwards', () => {
+    const fake = fakePeer('connecting');
+    const [peer, setPeer] = createSignal<typeof fake.peer | null>(null);
+    const { result, unmount } = mount(() => createPeerState(peer));
+    expect(result()).toBeUndefined();
+    setPeer(fake.peer);
+    flush();
+    expect(result()).toBe('connecting');
+    fake.set('connected');
+    flush();
+    expect(result()).toBe('connected');
+    fake.set('reconnecting');
+    flush();
+    expect(result()).toBe('reconnecting');
+    // One subscription per peer object.
+    expect(fake.listeners.size).toBe(1);
+    setPeer(null);
+    flush();
+    expect(result()).toBeUndefined();
+    expect(fake.listeners.size).toBe(0);
+    unmount();
+  });
+
+  it('accepts a peer itself, and unsubscribes when the owner is disposed', () => {
+    const fake = fakePeer('connected');
+    const { result, unmount } = mount(() => createPeerState(fake.peer));
+    expect(result()).toBe('connected');
+    expect(fake.listeners.size).toBe(1);
+    unmount();
+    flush();
+    expect(fake.listeners.size).toBe(0);
+    fake.set('closed');
+    flush();
+    expect(result()).toBe('connected');
+  });
+
+  it('re-runs an effect across a reload of the other window', async () => {
+    const { peer, pair } = await reloadablePeer();
+    const seen: (string | undefined)[] = [];
+    const { unmount } = mount(() => {
+      const state = createPeerState(peer);
+      watch(state, (current) => void seen.push(current));
+    });
+    await vi.waitFor(() => expect(seen.at(-1)).toBe('connected'));
+    pair.reload();
+    await vi.waitFor(() => expect(seen).toContain('reconnecting'));
+    await vi.waitFor(() => expect(seen.at(-1)).toBe('connected'));
+    expect(seen.indexOf('reconnecting')).toBeGreaterThan(
+      seen.indexOf('connected')
+    );
+    unmount();
+    pair.parent.close();
+    pair.child.close();
+  });
+});
+
+describe('createParent', () => {
+  it('connects to the parent, follows its state, and ends with the instance', async () => {
+    const { parentIwpc, host, child: childPeer } = openNoopenerParent();
+    const { result, unmount } = mount(() => {
+      const iwpc = createWindowIwpc({
+        host,
+        serve: implement(childApi, { echo: ({ text }) => text })
+      });
+      return createParent(iwpc, { remote: parentApi });
+    });
+    expect(result.state()).toBe('connecting');
+    expect(result.peer()).toBeNull();
+    await vi.waitFor(() => expect(result.state()).toBe('connected'), {
+      timeout: 3000
+    });
+    const peer = result.peer() as Peer<typeof parentApi>;
+    await expect(peer.call.hello()).resolves.toBe('hi');
+    expect(result.error()).toBeNull();
+    const child = await childPeer;
+    await expect(child.call.echo({ text: 'ping' })).resolves.toBe('ping');
+
+    unmount();
+    await vi.waitFor(() => expect(child.state).not.toBe('connected'));
+    parentIwpc.dispose();
+  });
+
+  it('reports a handshake failure as `error`', async () => {
+    // happy-dom: no opener, no parent frame, no channel in the URL.
+    const { result, unmount } = mount(() =>
+      createParent(createWindowIwpc(), { remote: parentApi })
+    );
+    await vi.waitFor(() => expect(result.error()).not.toBeNull());
+    expect(result.error()).toMatchObject({ name: 'IwpcHandshakeError' });
+    expect(result.peer()).toBeNull();
+    expect(result.state()).toBe('closed');
+    unmount();
+  });
+
+  it('the connection outlives an owner that only called createParent', async () => {
+    const { parentIwpc, host, child: childPeer } = openNoopenerParent();
+    const root = mount(() => createWindowIwpc({ host }));
+    const inner = mount(() => createParent(root.result, { remote: parentApi }));
+    await vi.waitFor(() => expect(inner.result.state()).toBe('connected'), {
+      timeout: 3000
+    });
+    const child = await childPeer;
+    inner.unmount();
+    await tick(30);
+    expect(child.state).toBe('connected');
+    root.unmount();
+    await vi.waitFor(() => expect(child.state).not.toBe('connected'));
+    parentIwpc.dispose();
+  });
+});
+
+describe('createBus and createBusListener', () => {
+  it('delivers emits from another window while the owner lives', async () => {
+    const received: number[] = [];
+    const { result, unmount } = mount(() => {
+      const iwpc = createWindowIwpc();
+      const bus = createBus(iwpc, 'solid-test', events);
+      createBusListener(bus, 'tick', ({ n }) => received.push(n));
+      return bus;
+    });
+    await vi.waitFor(() => expect(result()).not.toBeNull());
+    const other = createIwpc(window);
+    const sender = other.bus('solid-test', events);
+    await tick(20);
+    sender.emit.tick({ n: 1 });
+    await vi.waitFor(() => expect(received).toEqual([1]));
+    unmount();
+    sender.emit.tick({ n: 2 });
+    await tick(30);
+    expect(received).toEqual([1]);
+    other.dispose();
+  });
+
+  it('a name change opens the new bus before closing the old one', () => {
+    const [name, setName] = createSignal('a');
+    const log: string[] = [];
+    const iwpc = {
+      bus: (busName: string) => {
+        log.push(`open ${busName}`);
+        return { name: busName, close: () => log.push(`close ${busName}`) };
+      }
+    } as unknown as Iwpc;
+    const seen: (string | null)[] = [];
+    const { unmount } = mount(() => {
+      const bus = createBus(iwpc, name, events);
+      watch(
+        bus,
+        (current) =>
+          void seen.push(
+            (current as unknown as { name: string } | null)?.name ?? null
+          )
+      );
+    });
+    flush();
+    setName('b');
+    flush();
+    expect(log).toEqual(['open a', 'open b', 'close a']);
+    expect(seen.slice(-2)).toEqual(['a', 'b']);
+    unmount();
+    expect(log).toEqual(['open a', 'open b', 'close a', 'close b']);
+  });
+
+  it('fast mount and unmount leaks no BroadcastChannel', () => {
+    const channels = trackChannels();
+    for (let i = 0; i < 20; i++) {
+      const { unmount } = mount(() => {
+        const iwpc = createWindowIwpc();
+        const bus = createBus(iwpc, 'solid-leak', events);
+        createBusListener(bus, 'tick', () => {});
+      });
+      flush();
+      expect(channels.open).toBeGreaterThan(0);
+      unmount();
+      flush();
+    }
+    expect(channels.open).toBe(0);
+  });
+});

@@ -28,14 +28,15 @@ pnpm add @silurus/iwpc
 npm install @silurus/iwpc
 ```
 
-There are no runtime dependencies. You bring a schema library (`valibot`, `zod` and `arktype` are used below; anything that implements Standard Schema works). A framework is only needed for its own optional entry point (`@silurus/iwpc/react`, `@silurus/iwpc/vue`); each is an optional peer dependency.
+There are no runtime dependencies. You bring a schema library (`valibot`, `zod` and `arktype` are used below; anything that implements Standard Schema works). A framework is only needed for its own optional entry point (`@silurus/iwpc/react`, `@silurus/iwpc/vue`, `@silurus/iwpc/solid`); each is an optional peer dependency.
 
-| Entry point             | What it has                                                                                     |
-| ----------------------- | ----------------------------------------------------------------------------------------------- |
-| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No framework.    |
-| `@silurus/iwpc/react`   | Hooks: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. React 18 and 19.     |
-| `@silurus/iwpc/vue`     | Composables: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. Vue 3.3+.      |
-| `@silurus/iwpc/testing` | `createMemoryTransportPair`: an in-memory pipe for testing code that uses iwpc without windows. |
+| Entry point             | What it has                                                                                                           |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No framework.                          |
+| `@silurus/iwpc/react`   | Hooks: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. React 18 and 19.                           |
+| `@silurus/iwpc/vue`     | Composables: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. Vue 3.3+.                            |
+| `@silurus/iwpc/solid`   | Primitives: `createWindowIwpc`, `createParent`, `createPeerState`, `createBus`, `createBusListener`. Solid 1.9 and 2. |
+| `@silurus/iwpc/testing` | `createMemoryTransportPair`: an in-memory pipe for testing code that uses iwpc without windows.                       |
 
 ## 30-second example
 
@@ -676,6 +677,103 @@ What to know:
 - Keep peers and buses in `shallowRef`. Wrapping one in `ref` or `reactive` makes Vue proxy it, and the proxy is not the object the library handed out.
 - `useParent` never closes the connection when its component unmounts: the connection belongs to the `Iwpc`, which the scope that called `useIwpc` disposes. Use one `useIwpc` per window and share its ref with `provide` / `inject`.
 - Not covered by the package's tests: `<KeepAlive>`, `<Suspense>` with `async setup` (after an `await` there is no active scope; call the composables before it), and Vue versions before 3.5.
+
+## Solid
+
+`@silurus/iwpc/solid` has the same five as primitives, for Solid 1.9 and Solid 2 (tested against both). Inputs may be a value or an accessor; outputs are accessors. Call them in a component body or under `createRoot`: each ends with the owner it was created under.
+
+| Primitive                                  | Returns                                                                                                                                |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `createWindowIwpc(options?)`               | An accessor of the window's `Iwpc`: `null` in the component body and on the server, the instance after mount, disposed with the owner. |
+| `createParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each an accessor. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed.      |
+| `createPeerState(peer)`                    | An accessor of the peer's state (`undefined` while there is no peer).                                                                  |
+| `createBus(iwpc, name, contract)`          | An accessor of the `Bus` while there is an instance, else `null`. `name` may be an accessor.                                           |
+| `createBusListener(bus, method, listener)` | Subscribes to one bus notification while the owner lives.                                                                              |
+
+<!-- example: solid.ts -->
+
+```ts
+import { implement } from '@silurus/iwpc';
+import { createParent, createWindowIwpc } from '@silurus/iwpc/solid';
+import { createSignal } from 'solid-js';
+
+import { childApi, parentApi } from './contract';
+
+// Call it in the body of the child page's root component.
+export function createChild() {
+  const [lastLine, setLastLine] = createSignal('');
+
+  // One per window: created after mount, disposed with the component.
+  const iwpc = createWindowIwpc({
+    serve: implement(childApi, {
+      greet: ({ name }) => {
+        setLastLine(`greeted ${name}`);
+        return `Hello, ${name}!`;
+      }
+    })
+  });
+
+  // Connects to the opener / parent frame once `iwpc()` is the instance.
+  const { peer: parent, state } = createParent(iwpc, { remote: parentApi });
+
+  const log = () => parent()?.notify.log({ line: 'clicked' });
+
+  // In JSX: <button disabled={state() !== 'connected'} onClick={log}>
+  return { state, lastLine, log };
+}
+```
+
+<!-- example: solid-parent.ts -->
+
+```ts
+import { defineContract } from '@silurus/iwpc';
+import type { Peer } from '@silurus/iwpc';
+import {
+  createBus,
+  createBusListener,
+  createPeerState,
+  createWindowIwpc
+} from '@silurus/iwpc/solid';
+import { createSignal } from 'solid-js';
+import * as v from 'valibot';
+
+import { childApi } from './contract';
+
+const events = defineContract({
+  themeChanged: { params: v.object({ theme: v.picklist(['light', 'dark']) }) }
+});
+
+export function createParentPage() {
+  const iwpc = createWindowIwpc();
+
+  // The parent opens windows from event handlers, so it keeps the peer in
+  // a signal.
+  const [child, setChild] = createSignal<Peer<typeof childApi> | null>(null);
+  const childState = createPeerState(child); // undefined until there is a peer
+  const open = async () => {
+    const peer = await iwpc()?.open('/child/', { remote: childApi });
+    if (peer !== undefined) setChild(() => peer);
+  };
+
+  // A bus shared by every same-origin window that opens 'app-events'.
+  const [theme, setTheme] = createSignal<'light' | 'dark'>('light');
+  const bus = createBus(iwpc, 'app-events', events);
+  createBusListener(bus, 'themeChanged', (params) => setTheme(params.theme));
+  const goDark = () => bus()?.emit.themeChanged({ theme: 'dark' });
+
+  return { childState, open, theme, goDark };
+}
+```
+
+What to know:
+
+- `createWindowIwpc` is not called `createIwpc` because that is the core function, with a different signature (`createIwpc(window, options)`).
+- The instance is created in an effect, which the server builds of Solid do not run: the accessor returns `null` there and in the component body. In Solid 2 an effect runs at the next flush, so the instance appears a microtask after the component function returned.
+- Options are plain objects read once (`createWindowIwpc` when the instance is created, `createParent` when it connects). They are not reactive.
+- Solid 2 reads a function passed to a setter as an updater. Peers and buses are objects, but write `setChild(() => peer)` as above if you keep one in a signal and want to be independent of that.
+- After the owner is disposed the accessors are not reset: they keep returning the last instance or bus, which is disposed or closed.
+- `createParent` never closes the connection when its owner is disposed: the connection belongs to the `Iwpc`. Use one `createWindowIwpc` per window and share its accessor through context.
+- Not covered by the package's tests: rendering to the DOM (the tests run the primitives under `createRoot`, without JSX), hydration, and Solid 2's async features (`Loading` boundaries, transitions).
 
 ## Testing
 

@@ -35,7 +35,12 @@
       }
     },
     {
-      "files": ["packages/iwpc/src/vue/**", "packages/iwpc/examples/vue*.ts"],
+      "files": [
+        "packages/iwpc/src/vue/**",
+        "packages/iwpc/examples/vue*.ts",
+        "packages/iwpc/src/solid/**",
+        "packages/iwpc/examples/solid*.ts"
+      ],
       "rules": {
         "react/rules-of-hooks": "off",
         "react/exhaustive-deps": "off",

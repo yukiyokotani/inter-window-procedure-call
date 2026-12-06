@@ -33,6 +33,9 @@ windows); the API, the wire format and the guarantees are new, and there is
 - `@silurus/iwpc/vue`: `useIwpc`, `useParent`, `usePeerState`, `useBus`,
   `useBusListener` as composables returning refs (Vue 3.3 and later, SSR
   safe). `vue` is an optional peer dependency.
+- `@silurus/iwpc/solid`: `createWindowIwpc`, `createParent`,
+  `createPeerState`, `createBus`, `createBusListener` as primitives returning
+  accessors (Solid 1.9 and 2). `solid-js` is an optional peer dependency.
 - `@silurus/iwpc/testing`: `createMemoryTransportPair`.
 - Contract types that work in generic code (`Peer<C>` for a constrained `C`,
   `Implementation<C>` widening to `Implementation<ContractDefinition>`), and

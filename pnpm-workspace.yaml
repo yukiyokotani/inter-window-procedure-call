@@ -18,5 +18,7 @@ minimumReleaseAgeExclude:
 permissions:
   arktype:
     skills: false
+  solid-js:
+    skills: false
   tsdown:
     skills: false

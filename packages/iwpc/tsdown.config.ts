@@ -7,6 +7,7 @@ export default defineConfig({
     index: 'src/index.ts',
     react: 'src/react/index.ts',
     vue: 'src/vue/index.ts',
+    solid: 'src/solid/index.ts',
     testing: 'src/testing.ts'
   },
   format: 'esm',
@@ -18,7 +19,7 @@ export default defineConfig({
   dts: true,
   sourcemap: true,
   clean: true,
-  deps: { neverBundle: ['react', 'vue'] },
+  deps: { neverBundle: ['react', 'vue', 'solid-js'] },
   inputOptions: {
     onLog(level, log, defaultHandler) {
       // The hooks carry a 'use client' directive that bundling drops (it is
