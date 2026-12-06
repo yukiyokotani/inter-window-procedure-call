@@ -42,6 +42,17 @@ type Idea = { label: string; title: Text; description: Text };
 
 const ideas: Idea[] = [
   {
+    label: 'Problem',
+    title: {
+      en: 'postMessage delivers one message',
+      ja: 'postMessage は 1 通を届けるだけ'
+    },
+    description: {
+      en: 'window.postMessage does not tie a response to its request, check what arrived, or report that the other window reloaded or closed. The library adds those parts, so one window can call a function in another and await the result.',
+      ja: 'window.postMessage は、応答とリクエストの対応付けも、届いた値の確認も、相手ウィンドウのリロードや終了の通知も行いません。このライブラリがその部分を補い、別のウィンドウの関数を呼び出して結果を await できるようにします。'
+    }
+  },
+  {
     label: 'Contract',
     title: { en: 'One shared contract', ja: 'コントラクトを共有する' },
     description: {
@@ -60,12 +71,12 @@ const ideas: Idea[] = [
   {
     label: 'Protocol',
     title: {
-      en: 'A specified connection protocol',
-      ja: '仕様のある接続プロトコル'
+      en: 'State transitions formally verified (TLA+)',
+      ja: '状態遷移を形式検証済み（TLA+）'
     },
     description: {
-      en: 'The handshake, reloads and the end of every call follow a protocol written as a TLA+ model. A call ends through its response, its timeout, its abort signal or the end of the session. When the other window reloads, pending calls are rejected and the same peer connects again.',
-      ja: 'ハンドシェイク、リロード、呼び出しの終わり方は、TLA+ のモデルとして書いたプロトコルに従います。呼び出しは、レスポンス、タイムアウト、abort シグナル、セッションの終了のいずれかで終わります。相手ウィンドウがリロードされると、保留中の呼び出しは reject され、同じピアが接続し直します。'
+      en: "The connection protocol (handshake, reloads, the end of every call) is written as a TLA+ model, and TLC model-checks its state transitions within fixed bounds. What is verified is the model. A separate test explores the implementation's state machine against the same model.",
+      ja: '接続プロトコル（ハンドシェイク、リロード、呼び出しの終了）を TLA+ のモデルとして記述し、その状態遷移を TLC が決められた上限の範囲でモデル検査しています。検証の対象はモデルです。実装のステートマシンは、別のテストで同じモデルと突き合わせています。'
     }
   }
 ];
@@ -136,8 +147,8 @@ function Hero() {
       <Badge variant='outline' className='gap-1.5'>
         <span className='inline-block size-1.5 rounded-full bg-emerald-400' />
         {tr(
-          'Type-safe RPC for browser windows',
-          'ブラウザーのウィンドウ間で使う型安全な RPC'
+          'Popups, tabs, iframes, noopener windows',
+          'ポップアップ、タブ、iframe、noopener ウィンドウ'
         )}
       </Badge>
       <h1
@@ -152,8 +163,8 @@ function Hero() {
       </h1>
       <p className='max-w-xl text-pretty wrap-phrase text-base text-muted-foreground sm:text-lg'>
         {tr(
-          'A library for calling functions between browser windows: popups, tabs, iframes and noopener windows. Both windows share one contract, and each side validates what it receives. The connection protocol is specified in TLA+ and model-checked on every pull request.',
-          'ブラウザーのウィンドウ（ポップアップ、タブ、iframe、noopener ウィンドウ）の間で関数を呼び出すためのライブラリです。両方のウィンドウが 1 つのコントラクトを共有し、それぞれの側が受け取った値を検証します。接続プロトコルは TLA+ で仕様化し、プルリクエストごとにモデル検査しています。'
+          'A library for typed function calls between browser windows.',
+          'ブラウザーのウィンドウ間で、型付きの関数呼び出しを行うライブラリです。'
         )}
       </p>
       <div className='mt-2 flex flex-col items-center gap-3 sm:flex-row'>
@@ -182,26 +193,8 @@ function Concept() {
             'ウィンドウから別のウィンドウへの関数呼び出し'
           )}
         </h2>
-        <p className='max-w-2xl text-sm leading-relaxed text-muted-foreground'>
-          {tr(
-            <>
-              <code className={CODE}>window.postMessage</code> delivers one
-              message. It does not tie a response to its request, check what
-              arrived, or tell the caller that the other window reloaded or
-              closed. IWPC adds those parts, so that one window can call a
-              function in another and await the result.
-            </>,
-            <>
-              <code className={CODE}>window.postMessage</code> は、メッセージを
-              1
-              通届けるだけです。応答とリクエストの対応付け、届いた値の確認、相手ウィンドウがリロードされたり閉じられたりしたことの通知は行いません。IWPC
-              はその部分を補い、あるウィンドウから別のウィンドウの関数を呼び出して、結果を
-              await できるようにします。
-            </>
-          )}
-        </p>
       </div>
-      <div className='grid grid-cols-1 gap-4 lg:grid-cols-3'>
+      <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
         {ideas.map((idea) => (
           <Card key={idea.label} className='bg-card/40 backdrop-blur-sm'>
             <CardHeader className='gap-1'>
@@ -254,17 +247,17 @@ function Verification() {
   return (
     <section id='verification' className='flex flex-col gap-6'>
       <div className='flex flex-col gap-2'>
-        <span className={EYEBROW}>Verification</span>
+        <span className={EYEBROW}>Formal verification</span>
         <h2 className={HEADING}>
           {tr(
-            'What was verified, and what was not',
-            '検証したことと、していないこと'
+            "The protocol's state transitions are formally verified (TLA+)",
+            'プロトコルの状態遷移を形式検証済み（TLA+）'
           )}
         </h2>
         <p className='max-w-2xl text-sm leading-relaxed text-muted-foreground'>
           {tr(
-            'On every pull request TLC explores every reachable state of the model within fixed bounds, and a test explores the state machine of the implementation against the same model.',
-            'プルリクエストごとに、TLC が決められた上限の範囲でモデルの到達可能な状態をすべて探索し、別のテストが実装のステートマシンを同じモデルと突き合わせます。'
+            'TLC checks the model on every pull request. The figures below are read from the spec in the repository when the site is built.',
+            'TLC はプルリクエストごとにモデルを検査します。下の数値は、サイトのビルド時にリポジトリの仕様から読み取っています。'
           )}
         </p>
       </div>

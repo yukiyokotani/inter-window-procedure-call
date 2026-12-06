@@ -50,4 +50,4 @@ Messages on the shared channels that are not JSON-RPC objects are ignored. A mal
 
 ## Not covered by the protocol model {#model}
 
-The origin and `event.source` checks are tested, in unit tests and in real browsers, but they are not part of the TLA+ model. The model is about ordering and lifecycles, not about who may connect. See [Verification](doc:verification#not-proven).
+The origin and `event.source` checks are tested, in unit tests and in real browsers, but they are not part of the TLA+ model. The model is about ordering and lifecycles, not about who may connect. See [Formal verification](doc:verification#not-proven).

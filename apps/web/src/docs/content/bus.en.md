@@ -26,4 +26,4 @@ The fan-out demo does this. A notification to a peer that is not connected at th
 
 ## What is checked {#checked}
 
-The bus is not part of the protocol model, because it keeps no protocol state. Its behaviour is checked by a test on the real implementation that goes through every interleaving of three emits, a close, and the deliveries and validations they cause. See [Verification](doc:verification#not-proven).
+The bus is not part of the protocol model, because it keeps no protocol state. Its behaviour is checked by a test on the real implementation that goes through every interleaving of three emits, a close, and the deliveries and validations they cause. See [Formal verification](doc:verification#not-proven).
