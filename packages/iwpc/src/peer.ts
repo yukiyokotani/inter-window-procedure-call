@@ -110,7 +110,12 @@ export interface Peer<
   readonly state: PeerStatus;
   /** Called on every state change; returns an unsubscribe function. */
   onStateChange(listener: StateListener): () => void;
-  /** Sends `$/bye` if connected, rejects pending calls, aborts handlers. Idempotent. */
+  /**
+   * Sends `$/bye` if connected, rejects pending calls, aborts handlers.
+   * Idempotent. On a window-tree peer it first releases the edge: the
+   * child becomes a root with its own subtree, nothing closes, and the
+   * peer's `windowId` and `lifetime` read `undefined` from then on.
+   */
   close(): void;
   /**
    * The other window's id in the window tree, once it said hello; for
@@ -137,6 +142,11 @@ export interface PeerTreeApi {
   windowId(): WindowId | undefined;
   lifetime(): Lifetime | undefined;
   closeWindow(options?: CloseWindowOptions): Promise<CloseResult>;
+  /**
+   * `peer.close()` on a tree edge: the edge ends before the peer closes
+   * (`unlink` goes out before `$/bye`); no window closes (T13).
+   */
+  release(): void;
 }
 
 export interface PeerConfig<R extends ContractDefinition> {
@@ -1204,7 +1214,10 @@ class PeerShell<R extends ContractDefinition> {
           this.#listeners.delete(entry);
         };
       },
-      close: (): void => this.dispose(),
+      close: (): void => {
+        treeApi()?.release();
+        this.dispose();
+      },
       get windowId(): WindowId | undefined {
         return treeApi()?.windowId();
       },
