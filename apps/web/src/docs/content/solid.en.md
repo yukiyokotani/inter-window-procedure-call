@@ -2,6 +2,9 @@
 
 Inputs may be a value or an accessor. Outputs are accessors. Call the primitives in a component body or under `createRoot`: each one ends with the owner it was created under.
 
+- Supported: Solid {{supported:solid}} (peer dependency range `{{range:solid}}`).
+- Tested: Solid {{tested:solid}}, the versions the package's tests install.
+
 ## Functions {#api}
 
 | Primitive                                  | Returns                                                                                                                                |
@@ -44,10 +47,9 @@ The example above also opens a bus with `createBus` and listens with `createBusL
 
 The server builds of Solid do not run effects, so no instance is created there and the accessor of `createWindowIwpc` returns `null`.
 
-## Versions and tests {#versions}
+## What the tests cover {#versions}
 
-- Supported: Solid 1.9 and Solid 2 (the peer dependency range is `^1.9.0 || ^2.0.0`).
-- The package's tests run against both, on the client build and on the server build.
+- The package's tests run against Solid 1.9 and Solid 2, on the client build and on the server build.
 - Not covered by the package's tests: rendering to the DOM (the tests run the primitives under `createRoot`, without JSX), hydration, and the async features of Solid 2 (`Loading` boundaries, transitions).
 
 ## Limits {#limits}

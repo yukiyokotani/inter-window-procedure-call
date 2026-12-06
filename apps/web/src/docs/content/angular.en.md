@@ -2,6 +2,9 @@
 
 Inputs may be a value or a signal. Outputs are signals. Call the functions where `inject()` works: a field initializer or the constructor of a component, directive or service, or `runInInjectionContext`. Each one ends with the `DestroyRef` of that context.
 
+- Supported: Angular {{supported:angular}} (peer dependency range `{{range:angular}}`).
+- Tested: Angular {{tested:angular}}, the versions the package's tests install.
+
 ## Functions {#api}
 
 | Function                                   | Returns                                                                                                                          |
@@ -41,10 +44,9 @@ The example above also opens a bus with `injectBus` and listens with `injectBusL
 
 `afterNextRender` does not run on the server, so no instance is created there and the signal of `injectIwpc` is `null`. That holds with an explicit `host` option too.
 
-## Versions and tests {#versions}
+## What the tests cover {#versions}
 
-- Supported: Angular 20 and later (the peer dependency range is `>=20.0.0`).
-- The package's tests run on Angular 22, zoneless, with the JIT compiler, including server rendering.
+- The package's tests run zoneless, with the JIT compiler, including server rendering.
 - Not covered by the package's tests: Angular 20 and 21, zone.js applications, hydration (`provideClientHydration`), and ahead-of-time compiled applications.
 
 ## Limits {#limits}

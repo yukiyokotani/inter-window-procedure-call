@@ -2,6 +2,9 @@
 
 入力には、値とシグナルのどちらも渡せます。出力はシグナルです。これらの関数は、`inject()` が使える場所で呼んでください。コンポーネント、ディレクティブ、サービスのフィールド初期化子かコンストラクター、または `runInInjectionContext` の中です。それぞれ、そのコンテキストの `DestroyRef` とともに終了します。
 
+- 対応: Angular {{supported:angular}}（peer dependency の範囲は `{{range:angular}}`）。
+- テスト済み: Angular {{tested:angular}}（パッケージのテストがインストールするバージョン）。
+
 ## 関数 {#api}
 
 | 関数                                       | 戻り値                                                                                                                                         |
@@ -41,10 +44,9 @@
 
 `afterNextRender` はサーバー上では実行されないので、サーバー上ではインスタンスを作成しません。`injectIwpc` のシグナルは `null` です。`host` オプションを明示した場合も同じです。
 
-## 対応バージョンとテスト {#versions}
+## テストの範囲 {#versions}
 
-- 対応: Angular 20 以降（peer dependency の範囲は `>=20.0.0`）。
-- パッケージのテストは、Angular 22 で、zoneless、JIT コンパイラーを使い、サーバーレンダリングを含めて実行しています。
+- パッケージのテストは、zoneless、JIT コンパイラーを使い、サーバーレンダリングを含めて実行しています。
 - パッケージのテストに含まれないもの: Angular 20 と 21、zone.js を使うアプリケーション、ハイドレーション（`provideClientHydration`）、事前（AOT）コンパイルしたアプリケーション。
 
 ## 制限 {#limits}

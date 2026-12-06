@@ -7,6 +7,7 @@ import type { Plugin } from 'vite';
 import type { Doc, DocBlock } from '../src/lib/doc';
 import { DOCS, docPath, localize, type Lang } from '../src/site';
 import { highlightCode } from './highlight';
+import { versions } from './versions';
 
 /** Fence languages a page may use directly. TypeScript is not among them. */
 const FENCES: Record<string, { lang: string; label: string }> = {
@@ -77,19 +78,44 @@ function markdown(lang: Lang) {
  * with the library and, where the package README shows it too, compared with
  * the README by the library's tests. Fences are for shell commands and plain
  * text only; a `ts` fence fails the build.
+ *
+ * Framework versions come from the library's `package.json` (see
+ * `versions.ts`), and the build fails if the entry table of the package
+ * README states different ones.
  */
 export function docs(examples: string): Plugin {
   const query = /\.(en|ja)\.md\?doc$/;
+  const packageRoot = join(examples, '..');
+  const framework = versions(packageRoot);
   return {
     name: 'iwpc:docs',
     enforce: 'pre',
+    async buildStart() {
+      const readme = join(packageRoot, 'README.md');
+      this.addWatchFile(readme);
+      const text = await readFile(readme, 'utf8');
+      for (const name of framework.frameworks) {
+        const line = framework.readmeLine(name);
+        const row = text
+          .split('\n')
+          .find((row) => row.startsWith(`| \`@silurus/iwpc/${name}\``));
+        if (row === undefined || !row.includes(line)) {
+          throw new Error(
+            `iwpc:docs: the entry table of packages/iwpc/README.md must say "${line}" in the row of @silurus/iwpc/${name} (from package.json)`
+          );
+        }
+      }
+    },
     async load(id) {
       const match = query.exec(id);
       if (!match) return null;
       const file = id.slice(0, -'?doc'.length);
       this.addWatchFile(file);
       const marked = markdown(match[1] as Lang);
-      const tokens = marked.lexer(await readFile(file, 'utf8'));
+      const lang = match[1] as Lang;
+      const tokens = marked.lexer(
+        framework.fill(await readFile(file, 'utf8'), lang, file)
+      );
 
       const blocks: DocBlock[] = [];
       let prose: Token[] = [];

@@ -26,15 +26,15 @@ pnpm add @silurus/iwpc
 
 The package has no runtime dependencies. You bring a schema library: the examples use `valibot`, and `zod`, `arktype` or anything else that implements [Standard Schema](https://standardschema.dev) works the same way. A framework is needed only for its own entry point, and each one is an optional peer dependency.
 
-| Entry point             | Contents                                                                                     |
-| ----------------------- | -------------------------------------------------------------------------------------------- |
-| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No framework. |
-| `@silurus/iwpc/angular` | Injection functions that return signals. Angular 20 and later. See [Angular](doc:angular).   |
-| `@silurus/iwpc/react`   | Hooks. React 18 and 19. See [React](doc:react).                                              |
-| `@silurus/iwpc/solid`   | Primitives. Solid 1.9 and 2. See [Solid](doc:solid).                                         |
-| `@silurus/iwpc/svelte`  | Stores. Svelte 4 and 5. See [Svelte](doc:svelte).                                            |
-| `@silurus/iwpc/vue`     | Composables. Vue 3.3 and later. See [Vue](doc:vue).                                          |
-| `@silurus/iwpc/testing` | `createMemoryTransportPair`, an in-memory pipe for tests.                                    |
+| Entry point             | Contents                                                                                                                          |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No framework.                                      |
+| `@silurus/iwpc/angular` | Injection functions that return signals. Angular {{supported:angular}}, tested on {{tested:angular}}. See [Angular](doc:angular). |
+| `@silurus/iwpc/react`   | Hooks. React {{supported:react}}, tested on {{tested:react}}. See [React](doc:react).                                             |
+| `@silurus/iwpc/solid`   | Primitives. Solid {{supported:solid}}, tested on {{tested:solid}}. See [Solid](doc:solid).                                        |
+| `@silurus/iwpc/svelte`  | Stores. Svelte {{supported:svelte}}, tested on {{tested:svelte}}. See [Svelte](doc:svelte).                                       |
+| `@silurus/iwpc/vue`     | Composables. Vue {{supported:vue}}, tested on {{tested:vue}}. See [Vue](doc:vue).                                                 |
+| `@silurus/iwpc/testing` | `createMemoryTransportPair`, an in-memory pipe for tests.                                                                         |
 
 ## A first call {#example}
 

@@ -26,15 +26,15 @@ pnpm add @silurus/iwpc
 
 ランタイムの依存パッケージはありません。スキーマライブラリは利用側で用意します。このドキュメントの例では `valibot` を使っていますが、`zod` や `arktype` など、[Standard Schema](https://standardschema.dev) を実装したライブラリであれば同じように使えます。フレームワークが必要になるのは、そのフレームワーク向けのエントリーポイントを使う場合だけです。いずれも省略可能な peer dependency です。
 
-| エントリーポイント      | 内容                                                                                                            |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `@silurus/iwpc`         | `createIwpc`、`defineContract`、`implement`、トランスポート、エラークラス、型。フレームワークには依存しません。 |
-| `@silurus/iwpc/angular` | シグナルを返すインジェクション関数。Angular 20 以降。[Angular](doc:angular) を参照。                            |
-| `@silurus/iwpc/react`   | フック。React 18 と 19。[React](doc:react) を参照。                                                             |
-| `@silurus/iwpc/solid`   | プリミティブ。Solid 1.9 と 2。[Solid](doc:solid) を参照。                                                       |
-| `@silurus/iwpc/svelte`  | ストア。Svelte 4 と 5。[Svelte](doc:svelte) を参照。                                                            |
-| `@silurus/iwpc/vue`     | コンポーザブル。Vue 3.3 以降。[Vue](doc:vue) を参照。                                                           |
-| `@silurus/iwpc/testing` | `createMemoryTransportPair`。テスト用のインメモリのパイプです。                                                 |
+| エントリーポイント      | 内容                                                                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `@silurus/iwpc`         | `createIwpc`、`defineContract`、`implement`、トランスポート、エラークラス、型。フレームワークには依存しません。                      |
+| `@silurus/iwpc/angular` | シグナルを返すインジェクション関数。Angular {{supported:angular}}（テスト済み: {{tested:angular}}）。[Angular](doc:angular) を参照。 |
+| `@silurus/iwpc/react`   | フック。React {{supported:react}}（テスト済み: {{tested:react}}）。[React](doc:react) を参照。                                       |
+| `@silurus/iwpc/solid`   | プリミティブ。Solid {{supported:solid}}（テスト済み: {{tested:solid}}）。[Solid](doc:solid) を参照。                                 |
+| `@silurus/iwpc/svelte`  | ストア。Svelte {{supported:svelte}}（テスト済み: {{tested:svelte}}）。[Svelte](doc:svelte) を参照。                                  |
+| `@silurus/iwpc/vue`     | コンポーザブル。Vue {{supported:vue}}（テスト済み: {{tested:vue}}）。[Vue](doc:vue) を参照。                                         |
+| `@silurus/iwpc/testing` | `createMemoryTransportPair`。テスト用のインメモリのパイプです。                                                                      |
 
 ## 最初の呼び出し {#example}
 
