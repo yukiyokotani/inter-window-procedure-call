@@ -1,6 +1,6 @@
 name: Deploy demo to GitHub Pages
 
-# Builds apps/web as a static export and publishes it to GitHub Pages.
+# Builds apps/web as a static multi-page Vite build and publishes it to GitHub Pages.
 # Custom domain: iwpc.silurus.dev (configured via the CNAME file in
 # apps/web/public/CNAME). Make sure the same value is set in the
 # repository's Pages settings, and that a DNS CNAME record points
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   build:
-    name: Build static export
+    name: Build static site
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,17 +32,17 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: 26
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
 
       - name: Build demo
-        run: pnpm -r --filter web build
+        run: pnpm --filter web build
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: apps/web/out
+          path: apps/web/dist
 
   deploy:
     name: Deploy

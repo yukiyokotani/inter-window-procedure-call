@@ -1,0 +1,812 @@
+# @silurus/iwpc v1 — design
+
+Ground-up rewrite. The concept is unchanged: type-safe RPC between browser
+windows, tabs, popups and iframes. No backward compatibility with 0.x.
+
+Three decisions drive the rewrite:
+
+1. **The protocol state machine is formally verified before it is implemented.**
+   A TLA+ model in `packages/iwpc/spec/` is the source of truth for connection
+   and call lifecycles. The implementation mirrors it as a pure transition
+   function so that model and code can be compared line by line.
+2. **The wire format is JSON-RPC 2.0, fixed.** The pluggable point is the
+   _transport_ (how messages travel), not the protocol.
+3. **Every value that crosses a window boundary is validated** against a
+   user-supplied [Standard Schema](https://standardschema.dev) (zod, valibot,
+   arktype, …). A contract is mandatory; there is no unvalidated path.
+
+## Layers
+
+```
+packages/iwpc/src/
+  wire/        JSON-RPC 2.0 message types, total parser, builders, error codes
+  contract/    defineContract, Standard Schema types + validate, type inference
+  transport/   Transport interface; MessagePort, BroadcastChannel, in-memory
+  core/        pure peer state machine: step(state, event) -> [state, effects]
+  connect/     handshake adapters: window (opener/iframe), broadcast
+               (noopener), one custom transport; liveness (closed watch)
+  peer.ts      imperative shell: runs effects, owns timers and promises
+  iwpc.ts      createIwpc(): public entry (open / attach / connect / parent / bus)
+  bus.ts       validated fire-and-forget broadcast over a shared channel
+  errors.ts    error classes
+  binding/     what the framework bindings share: no framework import, not
+               an entry point
+  react/       hooks, published as the `@silurus/iwpc/react` subpath
+  vue/         composables: `@silurus/iwpc/vue`
+  solid/       primitives: `@silurus/iwpc/solid`
+  svelte/      stores: `@silurus/iwpc/svelte`
+  angular/     signal functions: `@silurus/iwpc/angular`
+  index.ts     the public surface of `@silurus/iwpc`
+  testing.ts   `@silurus/iwpc/testing`: the in-memory transport for users' tests
+```
+
+Dependencies point downward only. `wire`, `contract`, `transport` and `core`
+do not import each other, except that `core` imports `wire` types. Runtime
+dependencies: none (ids come from `crypto.randomUUID`).
+
+Guards live at the boundary (`wire` parser, `contract` validation). Code
+behind them trusts its types.
+
+## Wire: JSON-RPC 2.0
+
+```ts
+type JsonRpcId = string | number;
+type JsonRpcRequest = {
+  jsonrpc: '2.0';
+  id: JsonRpcId;
+  method: string;
+  params?: JsonRpcParams;
+};
+type JsonRpcNotification = {
+  jsonrpc: '2.0';
+  method: string;
+  params?: JsonRpcParams;
+};
+type JsonRpcSuccess = { jsonrpc: '2.0'; id: JsonRpcId; result: unknown };
+type JsonRpcFailure = {
+  jsonrpc: '2.0';
+  id: JsonRpcId | null;
+  error: JsonRpcErrorObject;
+};
+type JsonRpcErrorObject = { code: number; message: string; data?: unknown };
+type JsonRpcParams = readonly unknown[] | { readonly [key: string]: unknown };
+type JsonRpcMessage =
+  | JsonRpcRequest
+  | JsonRpcNotification
+  | JsonRpcSuccess
+  | JsonRpcFailure;
+```
+
+- `parseMessage(data: unknown)` is total: it returns a discriminated result
+  and never throws, whatever the input (cyclic objects, proxies with throwing
+  getters, `null`, huge arrays). It reads own properties only, through
+  their descriptors, and each key at most once: a key on the prototype
+  chain is absent, and a message with both `result` and `error`, or with
+  neither, is invalid whatever the values are.
+- Messages travel as structured-clone values, not JSON strings. The _shape_ is
+  JSON-RPC 2.0; payload values may be anything structured clone allows.
+- `params`, when present, is an object or an array (as the spec requires).
+  A procedure whose input is `void` omits `params`. A handler that returns
+  nothing answers `result: null` (the member is required, and JSON drops an
+  `undefined` one); the caller reads `null` as `undefined` when the result
+  schema refuses `null` and takes `undefined` (`void`) (#40).
+- Batches are not supported: an array message is answered with
+  `-32600 Invalid Request` (`id: null`).
+- Ids this library generates are strings `"<epoch>:<counter>"`, where `epoch`
+  is a random nonce created per page load; a `$/connect` id is
+  `"<epoch>:c<attempt>"`, so it never equals a request id (R16). Ids are therefore unique across
+  reloads and a stale response can never match a new call. Inbound ids may be
+  any string or finite number.
+
+Error codes:
+
+| code   | meaning                                        | local error class                         |
+| ------ | ---------------------------------------------- | ----------------------------------------- |
+| -32700 | parse error                                    | `IwpcProtocolError`                       |
+| -32600 | invalid request                                | `IwpcProtocolError`                       |
+| -32601 | method not found                               | `IwpcMethodNotFoundError`                 |
+| -32602 | invalid params (`data.issues` = schema issues) | `IwpcInvalidParamsError`                  |
+| -32603 | internal error                                 | `IwpcRemoteError`                         |
+| -32000 | handler threw (`data.name` = error name)       | `IwpcRemoteError`                         |
+| -32001 | request cancelled by caller                    | (never surfaced; caller already rejected) |
+
+Local rejections: `IwpcTimeoutError` (the call's timeout), `IwpcAbortError`
+(its `signal`), `IwpcDisposedError` (the peer is closed), `IwpcConnectionLostError`
+(the session ended, or the peer was not connected: R5), `IwpcInvalidResultError`
+(the caller's result validation), and `IwpcTransportError` when the request
+could not be sent (`Transport.send` threw, e.g. a payload that cannot be
+cloned: the core's `sendFailed`, call error kind `transport`; the session stays
+up).
+
+Reserved methods use the `$/` prefix; user contracts may not define them.
+
+| method      | kind         | direction       | purpose                                                                                     |
+| ----------- | ------------ | --------------- | ------------------------------------------------------------------------------------------- |
+| `$/connect` | request      | child → parent  | handshake; params `{ protocol: 1, epoch: string }`, result `{ protocol: 1, epoch: string }` |
+| `$/cancel`  | notification | caller → callee | params `{ id }`; callee aborts the handler's `AbortSignal`                                  |
+| `$/ping`    | request      | either          | liveness probe; result `null`                                                               |
+| `$/bye`     | notification | either          | graceful close (sent on `pagehide` and `dispose`)                                           |
+| `$/tree`    | notification | either          | a window-tree message (see "Window tree"); params `{ op, req }`, `close` adds `forced`      |
+
+## Contract and validation
+
+```ts
+import { defineContract } from '@silurus/iwpc';
+import * as v from 'valibot';
+
+export const childApi = defineContract({
+  add: {
+    params: v.object({ a: v.number(), b: v.number() }),
+    result: v.number()
+  },
+  ping: { result: v.literal('pong') }, // no params
+  log: { params: v.object({ line: v.string() }) } // no result => notification
+});
+```
+
+- A procedure with `result` is a request; one without is a notification.
+- Schemas are anything implementing `StandardSchemaV1`. The interface types
+  are vendored into `contract/standardSchema.ts` (types only, no dependency).
+- `params` schemas are constrained at the type level so their _input_ type is
+  an object or array (JSON-RPC by-name / by-position params).
+- **The receiver validates.** The callee validates `params` before the handler
+  runs and the handler receives the schema's _output_ type. The caller
+  validates `result` and receives the schema's output type. The sender passes
+  the schema's _input_ type and does not validate.
+  - Invalid params → callee replies `-32602`; caller rejects with
+    `IwpcInvalidParamsError` carrying the issues.
+  - Invalid result → caller rejects with `IwpcInvalidResultError`.
+  - Invalid notification params → dropped; reported through `onProtocolError`.
+- Schema validation may be async (`validate` may return a promise).
+- A schema that throws is treated as a failed validation, never as a crash.
+
+## Transport
+
+```ts
+interface Transport {
+  send(message: unknown, transfer?: Transferable[]): void; // throws IwpcTransportError when closed
+  onMessage(listener: (data: unknown) => void): () => void;
+  onClose(listener: () => void): () => void; // fires at most once
+  close(): void; // idempotent
+  readonly closed: boolean;
+}
+```
+
+A transport is a point-to-point duplex of structured-clone values. It knows
+nothing about JSON-RPC. Built in:
+
+- `messagePortTransport(port)` — default. One dedicated `MessageChannel` per
+  connection; nobody else can observe the traffic; works cross-origin.
+- `broadcastChannelTransport(name)` — one `BroadcastChannel` per **session**
+  (per accepted `$/connect`, rule R1), named
+  `<channelName>:<connectionId>:<$/connect id>`. Same-origin only. Used when
+  the child is opened with `noopener` and no window reference exists.
+- `createMemoryTransportPair()` — for tests; delivery is asynchronous
+  (microtask) and ordered, and can be made to drop or delay messages.
+
+Users can pass their own `Transport` to `iwpc.connect(transport, …)`.
+
+## Connection
+
+Roles: the **parent** opened or embeds the **child**. The child always
+initiates, because only the child knows when its own page is ready.
+
+**Window handshake (default).** The child posts a `$/connect` request to
+`window.opener` (or `window.parent` in an iframe) with an explicit
+`targetOrigin`. The parent accepts it only if `event.source` is the window it
+opened / attached and `event.origin` is the allowed origin. The parent replies
+with the `$/connect` result and transfers one end of a new `MessageChannel`.
+All later traffic uses the port.
+
+The result goes to whatever page the child window shows when it arrives,
+which may be a page the window navigated to after posting `$/connect` (and
+for a sandboxed frame it is posted with `'*'`). So each child page makes a
+random secret and posts every `$/connect` wrapped as
+`{ "iwpc:connect": <request>, "secret": <secret> }`, to the parent's origin
+only. The first message the child sends on the port is
+`{ "iwpc:proof": <secret> }`. Until that proof arrives, the parent's end of
+the session delivers nothing and sends nothing (it queues); anything else
+first, or no proof within 10 s, closes that session transport, which the
+core sees as the model's `TransportClosed`. A pinned parent (R14) also pins
+the first page's secret: a `$/connect` with another secret is dropped
+before the core sees it, so a page that learned the first page's epoch from
+a result cannot pass for it (#82, finding 7). An unwrapped `$/connect` is
+not from an iwpc child and is ignored.
+
+**Broadcast handshake (`noopener`).** The parent generates a connection id and
+adds it to the child URL as the `__iwpc` query parameter. Both sides open the
+handshake channel `<channelName>:<connectionId>`, which carries only
+`$/connect` and its result. Each accepted `$/connect` gets its own session
+channel (R1).
+
+A `BroadcastChannel` only receives what is posted after it exists, and the
+parent may use the session as soon as it has replied. So the child opens the
+session channel for an attempt when it first posts that attempt's `$/connect`
+(it knows the name: the id is its own), keeps what arrives until the peer
+opens it, and closes the channels of attempts it never opened (closing a
+`BroadcastChannel` tells nobody).
+
+**Shared paths.** Window `message` events and the handshake channel may carry
+other traffic: only objects with `jsonrpc: '2.0'` reach the peer; everything
+else is ignored without a protocol error. Each `connect/` adapter is small: it
+filters by source and origin, hands raw data to the peer, and executes the
+core's handshake effects (`sendHandshake`, the parent's `openTransport`).
+
+**Protocol rules established by the model.** `packages/iwpc/spec/` is
+authoritative; its README gives the counterexample behind each rule.
+
+- **R1** A new session transport per accepted `$/connect` (a new
+  `MessageChannel`, or a new `BroadcastChannel` named with the `$/connect` id).
+  A channel shared across reloads delivers the old page's traffic into the new
+  session.
+- **R2** `step` acts on a session message only if it came from the current
+  transport and the peer is `connected`; everything else is dropped. Events
+  carry their transport.
+- **R3** The child retries `$/connect` with the same id (`<epoch>:c<attempt>`)
+  until a result arrives or its handshake timer fires. The parent ignores a
+  `$/connect` whose id is the one it accepted last.
+- **R4** The parent has a handshake timeout too; `open()` / `attach()` reject
+  with `IwpcHandshakeError`.
+- **R5** A call made while not `connected` rejects at once
+  (`IwpcConnectionLostError`, or `IwpcDisposedError` when closed). Nothing is
+  queued.
+- **R6** A callee sends exactly one response per request, when the handler
+  settles (`-32001` if it was cancelled). `$/cancel` itself sends nothing; a
+  handler aborted because its session ended sends nothing.
+- **R7** Healing: the child keeps listening on the handshake path while
+  connected. A `$/connect` result received while connected (for any attempt,
+  its current one included: a reloaded parent page may accept that id again)
+  means the parent moved to another transport; the child ends its session and
+  starts a new attempt with a new id.
+- **R8** Every accepted `$/connect` ends the previous session: pending calls
+  reject with `IwpcConnectionLostError`, handlers are aborted, the previous
+  transport is closed before the new one opens.
+- **R9** `$/bye` from the child puts the parent in `reconnecting`; `$/bye` from
+  the parent closes the child.
+- **R10** Reconnect is child-initiated. A child that loses its transport goes
+  to `reconnecting` and starts a new attempt; a parent in `reconnecting` waits.
+- **R11** A handler's signal aborts at most once; `$/cancel` for an unknown,
+  finished or already-aborted id is a no-op.
+- **R12** A callee runs each request id at most once per session: a request
+  whose id it already ran (or is running) is dropped and reported
+  (`duplicateRequestId`). It remembers the last 1024 ids of a session.
+  `$/ping` is not remembered.
+- **R13** Back/forward cache. `pagehide` with `persisted` suspends a peer: if
+  connected it sends `$/bye` with `{ suspended: true }` and ends its session
+  (calls reject with `IwpcConnectionLostError`, handlers are aborted); a
+  handshaking child stops. `pageshow` with `persisted` resumes it: a child
+  starts a new attempt with a new id, a parent waits. A child that receives a
+  suspended `$/bye` starts a new attempt instead of closing.
+- **R14** A pinned parent (sandboxed iframes) serves only the first child page
+  it accepted: `$/connect` from another page is ignored, and that page's final
+  `$/bye` closes the parent. The core tells pages apart by epoch; the window
+  handshake adds the page's secret (see "Window handshake"), which, unlike
+  the epoch, never travels with `targetOrigin` `'*'`.
+- **R15** A parent page that goes away (a reload included) ends its children's
+  sessions for good: its final `$/bye` closes them (`bye`). The new page is a
+  new peer and does not adopt children.
+- **R16** `$/connect` ids and request ids are disjoint: over `iwpc.connect`
+  the handshake and the session share one transport, and the child tells a
+  `$/connect` result from a response by its id.
+- **R17** A call that times out sends `$/cancel`, as an aborted one does: the
+  callee's handler is aborted instead of running until the session ends.
+- **R18** A heartbeat timeout sends `$/bye` with `{ suspended: true }` on the
+  session it ends. The other side may only be slow (a long task, a throttled
+  page) and still connected; it ends the session too and the pair
+  reconnects, also when the heartbeat runs on one side only (#35).
+- **R19** A child that is _reconnecting_ starts a new attempt (new id) when
+  its handshake timer fires, instead of closing; only the first connection
+  fails with `IwpcHandshakeError`. `maxAttempts` (unbounded by default) still
+  applies. A parent that was unresponsive for longer than the handshake
+  timeout is found again once it runs (#37).
+
+**Reload.** A reloaded child has a new `epoch` and sends `$/connect` again.
+The parent keeps the same `Peer` object, rejects every pending outbound call
+with `IwpcConnectionLostError`, aborts every in-flight inbound handler, and
+switches to the new transport/epoch. `Peer` identity is stable across reloads.
+
+**Parent reload.** A parent page that reloads or navigates away sends a final
+`$/bye` on `pagehide` and its children close (reason `bye`, R15). Nothing
+adopts them: the new page has new procedures, state and epoch, and
+re-attaching silently would answer the child's old calls with a different
+page. A child page that wants the new parent calls `parent()` again once its
+peer has closed; the new page re-attaches the window (a named `open()` target
+or the same iframe). If the `$/bye` is lost, the child heals onto whatever the
+new page accepts (R7), and otherwise finds out through the heartbeat or its
+call timeouts.
+
+**Several children.** The peers of one `createIwpc` share no protocol state
+(each has its own state, epoch, transports, timers, calls and handlers); they
+share `serve`, whose handlers tell callers apart by `ctx.peer`. Each
+parent–child pair is therefore the modelled system on its own
+(`src/isolation.test.ts` checks it differentially).
+
+**Liveness.** `$/bye` on `pagehide`/`dispose`; the parent also polls
+`childWindow.closed` (every 250 ms) when it has a reference (`open()` without
+`noopener`, `attach()`), and then closes the peer for good (close reason
+`windowClosed`: the session counts as lost, pending calls reject with
+`IwpcConnectionLostError`). Optional `$/ping` heartbeat
+(`heartbeat: { interval, timeout }`): a ping goes out every `interval` unless
+one is unanswered; the session is lost when no valid answer (exactly `null`)
+came for `timeout`, counted from the session start and from the last valid
+answer. `timeout` must therefore exceed `interval` (`RangeError` otherwise); a
+slow answer can end a healthy session, which the model allows: the side that
+gives up says so with a suspended `$/bye`, and both reconnect (R18). The shell
+lets the timeout count only once a ping has gone unanswered for
+`timeout - interval`, and lets a timeout that fires late (the page was
+throttled, frozen or busy) wait once more so that answers queued behind it
+are read first (#36); both are a timer firing late, which the model allows.
+Regardless of
+how a peer disappears, every call ends through its own timeout at the latest
+(default 30 s).
+
+Peer states: `connecting → connected ⇄ reconnecting → closed`
+(`closed` is terminal and reachable from every state).
+
+## Core state machine
+
+`core/` holds a pure function:
+
+```ts
+function step(
+  state: PeerState,
+  event: PeerEvent
+): readonly [PeerState, readonly PeerEffect[]];
+```
+
+Events: user actions (call, notify, cancel/abort, dispose), inbound messages
+(already parsed), timer expiries, transport open/close, validation results.
+Effects: send message, start/clear timer, settle call (resolve/reject), start
+handler, abort handler, report protocol error, change observable state.
+
+`peer.ts` is the only code that performs effects. `src/core/README.md` lists
+what it must guarantee for the model's proof to carry over (one event at a
+time with effects in order, events tagged with their transport, timer
+semantics, one `handlerSettled` per handler, offered transports dropped
+without closing, unsendable payloads); `peer.ts` marks each with a comment
+where it is enforced, and `peer.test.ts` tests each. Events fed while a step's
+effects run (a listener or handler calling back synchronously) wait in a queue.
+A handler whose signal is aborted is answered at once (`-32001` after
+`$/cancel`, nothing after a session end), whatever it does later.
+This split exists so that
+(a) each TLA+ action maps to one `step` branch, and (b) the invariants can be
+re-checked on the real code with model-based property tests (fast-check)
+driving random event sequences.
+
+Properties the model must establish (the verification work refines these):
+
+- **SettleOnce** — every call settles exactly once, under every interleaving
+  of response, timeout, abort, dispose, transport close and reload.
+- **NoStaleDelivery** — a response only settles the call that issued its id in
+  the current epoch; late, duplicate and cross-epoch responses are ignored.
+- **EventualSettle** (liveness) — every call eventually settles, even if the
+  peer vanishes silently or messages are lost.
+- **ClosedIsQuiet** — after `closed`: nothing is sent, no handler starts, no
+  call is pending, no timer is armed.
+- **HandshakeConverges** — both sides reach `connected` in the same epoch or
+  the initiator fails; duplicate/late `$/connect` never yields two live
+  transports for one peer; a reload converges to the new epoch; a heartbeat
+  on one side only brings both sides back (R18), and a reconnecting child
+  does not give up on its own (R19).
+- **CancelIsSafe** — a cancelled call's later response is ignored; a handler's
+  signal aborts at most once; cancelling an unknown/finished id is a no-op.
+- **AnswerOnce**, **RunOnce** — a callee answers each request at most once
+  and runs at most one handler for it, also when a request is delivered twice.
+- **SuspendIsQuiet** — a page in the back/forward cache holds no session.
+- **PinnedToFirstPage** — a pinned parent only ever serves the first child
+  page it accepted.
+- **GiveUpReachesHandler** (liveness) — once a caller gives up on a call
+  (timeout or abort), the callee's handler for it is eventually aborted,
+  when no message is lost.
+- **IdSpaces** — no call of a child page has the id of one of its
+  `$/connect` attempts.
+
+## Window tree (#73; model checked; core implemented, shell not yet)
+
+An application's windows form a tree: one root, the windows it opened or
+embeds, the windows those opened. This section is the protocol for that
+tree. It is checked in `spec/tree/WindowTree.tla`. Its state machine,
+`treeStep` in `src/core/tree/`, is explored against the model state for
+state (`src/core/tree/model/`); the shell that feeds it (step 3 of #73)
+follows.
+
+**Where the tree lives.** In the windows themselves, edge by edge: each
+parent-child edge is one iwpc session, and the tree's messages are reserved
+messages on it. This works cross-origin and has no single point of failure.
+A same-origin `SharedWorker` hub (layer 3 of #73) may add a directory and
+calls between windows that are not parent and child; it never decides
+whether a window closes.
+
+**Why a companion module.** `WindowTree.tla` models each edge's session by
+what `Iwpc.tla` proves about it, not by its handshake: (E1) messages on a
+session arrive in order and nothing is read from a page after its end was
+noticed; (E2) each side eventually notices that the other side's page
+ended (Web Lock, closed-window watch, heartbeat, handshake timeout) but
+cannot tell a reload from an end for good by that alone; (E3) a call
+settles when it is answered or its session's end is noticed. One edge in
+`Iwpc.tla` is 10^5 to 5·10^5 states; a three-edge tree in the same
+module would be their product. The companion configs are 6,000 to 55,000
+states each and check in 30 seconds or less.
+
+**Browser facts it rests on** (`browser/platform.spec.ts`, Chromium,
+Firefox, WebKit): a window opened by script, `noopener` included, can
+close itself; `ref.close()` from `pagehide` closes a child on close,
+reload and navigation; a `BroadcastChannel` post from `pagehide` is lost
+in WebKit about 1 time in 6 to 12 on close or navigation; a Web Lock held
+for a page's life is granted to a waiter within about 20 ms of close,
+reload, navigation and (Chromium) crash; WebKit severs a window reference
+when either side navigates to another site (it reads `closed: true`).
+
+### Terms
+
+- **Bound child.** A child whose lifetime is bound to its parent's. Its
+  **closing set** is itself and its bound descendants, through bound edges
+  only; an unbound child starts a new closing set.
+- **Goodbye.** What a page tells its children as it ends: `gone` or
+  `reload`. Best effort (WebKit loses it).
+- **Close request.** `closeWindow()` on a parent's peer for a child: phase 1
+  asks the child's closing set, phase 2 closes it. Forced: no phase 1.
+
+### Rules
+
+- **T1. Noticing is the guarantee, the goodbye is a hint.** A child acts on
+  noticing that its parent's page ended (E2), whether or not a goodbye came.
+  A bound child whose parent is gone closes itself; an unbound one becomes
+  a root. `ref.close()` and the goodbye only make it sooner. _Model:_
+  `MutantTrustGoodbye` (a bound child closes only when told) leaves a bound
+  child open after its parent ended (CascadeCloses).
+- **T2. Reload policy.** `close` (default): a parent's reload ends its bound
+  children like any other end of its page. `keep`: a child that was not
+  told `gone` waits for the same tab to come back and is re-adopted by the
+  new page; if nobody comes in time it is orphaned, and a bound orphan
+  closes. _Model:_ `MutantNoOrphanTimer` waits for ever for a tab that
+  closed during its reload (OrphanResolves). A child's own reload
+  is the existing reconnect of `Iwpc.tla`, under both policies.
+- **T3. Phase 1, hop by hop.** The parent asks the target; each window
+  asks its bound children that are connected, and answers yes only when its
+  own `onCloseRequest` and every child it asked said yes. A child that is
+  gone or between pages counts as yes. Any no goes straight up and aborts
+  the request. _Model:_ `MutantGoneBlocks` (wait for an answer from a child
+  that is gone) never ends the request (RequestCompletes).
+- **T4. A window being asked opens nothing.** From the ask until its release
+  or close, `open()` / `attach()` on that window reject (`IwpcClosingError`).
+  _Model:_ `MutantOpenWhileHeld` lets the commit close a child that was
+  never asked (NoUnaskedClose).
+- **T5. A child that connects to a window in a request joins it.** A child
+  that (re)connects to a window that is being asked is asked too, before
+  that window answers. One that reconnects to a window closing for a request
+  it had consented to is told to close again. _Model:_ without this, the
+  window waits for ever for an answer from a re-adopted child it never asked
+  (RequestCompletes in `TreeKeepChildReload`).
+- **T6. Consent belongs to the window, not the page.** A page that ends while
+  it is being asked (closed, reloaded, navigated away) counts as consent;
+  a window whose page consented and then reloaded is closed with the rest.
+  Windows that were between pages when their parent was asked cannot be
+  asked; if the request commits they close with their parent by the binding.
+- **T7. A refusal holds while its page lives.** A refusal whose page ends
+  before the parent reads it is void, and the parent counts that child as
+  gone (T3). _Model:_ without this rule TLC finds a refuser that closed
+  before its no was read, and the request then closes its parent
+  (RefusalClosesNothing). With it: a request refused by a page that still
+  lives closes nothing. `MutantPartialClose` (close those who said yes
+  after a refusal) is caught by the same property.
+- **T8. Release.** An aborted request is released top-down. A window also
+  releases (and tells its children) every request whose asking page ended,
+  when it notices that end. A released window keeps nothing of the request
+  (the children it asked, their answers). _Model:_ `MutantKeepHeld` leaves a window held
+  for ever after the asking page reloaded (HeldReleased).
+- **T9. Phase 2, leaves first.** A window told to close tells the children
+  that said yes (forced: all bound children), waits until each has closed
+  or disconnected, then reports `closed` to its parent and closes. _Model:_
+  `MutantTopDown` closes a window before its children (LeavesFirst). Leaves first means every report reaches a live parent, and a
+  child never depends on noticing (slow) instead of being told.
+- **T10. Only the closing set.** A request closes, directly, only windows in
+  its target's closing set; an unbound child of a closing window becomes a
+  root and keeps working. Requests travel only along edges, so no window
+  closes on a request from outside its ancestors. _Model:_
+  `MutantCloseUnbound` (ClosingSetOnly).
+- **T11. A request that is not forced ends with its target's page; a
+  forced close follows the window.** A request ends when the target reports
+  `closed`, and every request on that target ends at once. A request that
+  is not forced also ends when the target's page end is noticed or its new
+  page is re-adopted: a reloaded target is not closed by it (result
+  `reloaded`; the app may ask again). A forced close is about the window:
+  while the page that forced it lives, the target is closed whatever page
+  it shows: the parent's `ref.close()` where it has a reference, otherwise
+  the new page is told to close when it reconnects or is re-adopted. If the
+  target's page ended and nothing came back, the parent stops waiting and
+  reports it closed; a later reconnect from that window is told to close.
+  Every request dies with the page that asked. _Model:_ TLC found two races
+  on the first run (a forced close racing the target's reload, a second
+  request on a window that a first one closed), each leaving a request open
+  for ever (RequestCompletes). `MutantForcedEndsWithPage` (a forced close
+  ends with the target's page) leaves the reloaded target open
+  (ForcedCloseCloses).
+- **T12. Calls.** In-flight calls are not cancelled by phase 1. A call to a
+  window that closes is rejected when the caller learns of it: the
+  `closed` report or noticing the end (E3). A call by a page that ends dies
+  with it. _Model:_ `MutantDropCalls` (forget a child that reported
+  `closed` without rejecting the call to it) leaves the call pending for
+  ever (CallsSettle).
+
+### Properties (`spec/tree/`)
+
+Safety: **RefusalClosesNothing**, **NoUnaskedClose** (a request that is
+not forced closes, directly or through the binding, only windows that
+consented or could not be asked), **ClosingSetOnly**, **LeavesFirst**.
+Liveness under weak fairness of the protocol's steps (never of the user's):
+**CascadeCloses** (every bound descendant of a window that ended for good
+closes), **CallsSettle**, **RequestCompletes**, **HeldReleased**,
+**OrphanResolves**, **ForcedCloseCloses** (a forced close ends with the
+window closed unless the page that forced it ends first). Each has a mutant
+in `spec/tree/mutants/`, caught by `check.sh --mutants` and, on the code,
+by `src/core/tree/model/` (`pnpm test`).
+
+## Public API
+
+Written from the caller's code first (the counter demo's parent and child,
+an iframe embed, a custom transport). Each piece of state has one owner:
+`createIwpc` owns what the window serves, a `Peer` owns one connection.
+
+```ts
+// parent page
+const iwpc = createIwpc(window, {
+  serve: implement(parentApi, {
+    increment: ({ by }, ctx) => (count += by) // ctx.signal, ctx.peer
+  }),
+  timeout: 5_000, // default call timeout (30 s)
+  onProtocolError: (error) => console.warn(error.reason, error)
+});
+const child = await iwpc.open('/child/', { remote: childApi, width: 520, height: 540 });
+const n = await child.call.read(); // typed from childApi
+await child.call.add({ a: 1, b: 2 }, { timeout: 1_000, signal });
+child.notify.reset();
+child.state; // 'connecting' | 'connected' | 'reconnecting' | 'closed'
+child.onStateChange((state, reason) => render(state, reason));
+child.close();
+
+// noopener popup (BroadcastChannel, same origin)
+await iwpc.open('/child/', { remote: childApi, noopener: true });
+
+// iframe, possibly cross-origin; custom transport
+const frame = await iwpc.attach(iframe.contentWindow, { remote: childApi, origin: 'https://embed.example' });
+const worker = await iwpc.connect(transport, { remote: workerApi, role: 'parent' });
+
+// child page (popup, noopener popup or iframe: found automatically)
+const iwpc = createIwpc(window, { serve: implement(childApi, handlers) });
+const parent = await iwpc.parent({ remote: parentApi }); // cross-origin: { origin }
+
+// broadcast to every same-origin window on a named bus (validated notifications)
+const bus = iwpc.bus('app-events', eventsContract);
+bus.emit.counterChanged({ value: 3 });
+const off = bus.on.counterChanged(({ value }) => { … });
+
+iwpc.dispose(); // also on pagehide: $/bye to every peer
+```
+
+- `open`, `attach`, `connect` and `parent` resolve with the `Peer` once it is
+  connected and reject with `IwpcHandshakeError` when it does not connect
+  (timeout, window could not be opened, window closed first), `IwpcAbortError`
+  when their `signal` aborts first, `IwpcDisposedError` after `dispose()`.
+  The `Peer` object stays the same across reloads of the other window.
+- **`serve`** is one implementation for every peer of the window: a window
+  offers one API, whoever connects. A handler learns which peer called from
+  `ctx.peer` (a `CallerPeer`: `state` and `close()`; compare it with the
+  peers you hold). `ctx.signal` aborts on `$/cancel` or when the session ends
+  (for notifications: when the session ends).
+- **`open(url, options)`** calls `window.open` synchronously (call it from a
+  user gesture). Options: `remote`, `width`, `height`, `features`, `target`,
+  `noopener`, `channel` (noopener channel prefix, default `iwpc`), `origin`
+  (default: the URL's), and the common `timeout`, `handshakeTimeout`,
+  `heartbeat`, `signal`.
+- **Origins** are exact (`https://example.com`); `'*'` and opaque (`'null'`)
+  origins are refused with `TypeError`. `attach()` and `parent()` default to
+  the window's own origin, so cross-origin use must name the other side.
+- **`parent()`** picks the `noopener` channel named in the URL
+  (`__iwpc`), else `window.opener`, else `window.parent`. It is memoized:
+  one connection to the parent per page (two would heal each other away,
+  R7). One `createIwpc` per window.
+- **`connect(transport, { remote, role })`**: the handshake and the session
+  share the one transport; `role` says which end sends `$/connect`. One
+  transport carries one session: the child makes a single attempt, the
+  parent answers only the first `$/connect` id (a later one is answered
+  "method not found" on the session), and when the transport closes the peer
+  closes (`transportClosed`).
+- **Page lifecycle.** `pagehide` without `persisted` disposes the instance
+  (every peer says `$/bye`). With `persisted` (the back/forward cache) the
+  instance suspends its peers (R13) and buses (a bus closes its channel; it
+  opens a new one on `pageshow`, so nothing emitted meanwhile is dispatched)
+  and resumes them on `pageshow` with `persisted`. A `connect()` peer whose
+  session ends that way closes (`transportClosed`).
+- **`parent()`** returns the same promise while its connection is live; once
+  its handshake failed or its peer closed it starts a new peer (new epoch).
+- **One peer per window.** `open()` / `attach()` reject with
+  `IwpcHandshakeError` for a window that already has a live peer of the
+  instance.
+- **One live page per `noopener` connection** (#39). The model has one live
+  child page per connection; in window mode the window reference makes that
+  so. A `noopener` connection id is in the child's URL, so a duplicated tab
+  (or the URL opened twice) is a second live page on the same handshake
+  channel, and each would heal the other away (R7) for as long as both are
+  open. `parent()` holds a Web Lock named after the handshake channel for as
+  long as its peer is live, released while the page is in the back/forward
+  cache and taken again on `pageshow` (the peer closes if another page took
+  it meanwhile). A page that cannot take it gets `IwpcHandshakeError` and
+  sends nothing. Without Web Locks (an insecure context) nothing is enforced.
+- **`attach(frame.contentWindow, { sandboxed: true })`** (opaque-origin frames): accepts
+  `$/connect` from `event.source === frame.contentWindow` with `event.origin === 'null'`,
+  posts with `targetOrigin` `'*'`, and pins the peer to the first child
+  page (R14). The child must pass the parent's origin to `parent()` (a
+  `TypeError` otherwise). The threat model is in the package README's
+  security notes: it trusts the frame's content, whichever page that is.
+- **Close reasons** (`onStateChange`'s second argument with `closed`):
+  `disposed`, `bye` (child: the parent page left; pinned parent: its child
+  page left), `handshakeTimeout`,
+  `attemptsExhausted`, `windowClosed`, `transportClosed`.
+- **`onProtocolError`** receives an `IwpcProtocolError` for everything that
+  was dropped: invalid or unexpected messages (the core's reasons),
+  `unknownNotification`, `invalidNotificationParams`, and `unsendable` (a
+  notification whose payload could not be sent).
+- **Bus.** The contract may hold notifications only (`TypeError` otherwise,
+  and a type error). Channel `iwpc-bus:<name>`. `emit.*` throws
+  `IwpcTransportError` synchronously for a payload that cannot be cloned and
+  `IwpcDisposedError` after `close()`. A bus does not receive its own emits;
+  another bus of the same name in the same window does. Guarantees (checked on
+  every interleaving by `src/bus.model.test.ts`): every listener of another
+  open bus of the name gets a valid message at most once; nothing reaches the
+  sender; nothing is dispatched or reported after `close()`, also when a
+  validation was in flight; only payloads that pass the schema reach listeners
+  (as the schema's output), the rest go to `onProtocolError` as
+  `invalidNotificationParams`. There is no ordering across senders, and a bus
+  that was not open when a message was posted never sees it.
+
+Errors all extend `IwpcError`: `IwpcTimeoutError`, `IwpcAbortError`,
+`IwpcDisposedError`, `IwpcConnectionLostError`, `IwpcHandshakeError`,
+`IwpcMethodNotFoundError`, `IwpcInvalidParamsError`, `IwpcInvalidResultError`,
+`IwpcRemoteError`, `IwpcProtocolError`, `IwpcTransportError`. Errors from the
+other window are rebuilt from the JSON-RPC error object (table above):
+`IwpcRemoteError` carries `code`, `data` and `remoteName` (`data.name`), the
+validation errors carry plain `issues`; never a remote stack. Nothing the
+other window sent reaches the application unvalidated through an error:
+`IwpcRemoteError.data` keeps only `{ name }`, and `IwpcProtocolError.detail`
+keeps only plain facts about the message (`id`, `method`, `code`, `message`,
+`reason`, and issues reduced to `{ message, path }`), never its params or
+result.
+
+Aborting a call, or its timeout, sends `$/cancel`, so the remote handler's
+`ctx.signal` fires — unlike 0.x, where abort only abandoned the local promise
+(R17).
+
+Defaults: call timeout 30 s, handshake timeout 10 s, `$/connect` retry every
+100 ms, `closed` poll every 250 ms.
+
+### Departures from the first sketch
+
+- `open()` takes `features`, `target`, `noopener`, `channel` and `origin`
+  besides `width` / `height`: callers need `noopener` and cross-origin popups,
+  and the rest is what `window.open` already knows.
+- `connect()` needs `role`: a bare transport is symmetric, and the core needs
+  to know which end initiates.
+- `onStateChange` passes the close reason; `createIwpc` takes
+  `onProtocolError`, `timeout` and `handshakeTimeout`; every connection takes a
+  `signal` that cancels the handshake.
+- Handlers get `ctx.peer`.
+
+## Rules settled while building wire / contract / transport
+
+- Only an invalid **request** (a parse failure that has a `method`) is answered
+  with `-32600`. An invalid response-shaped message is never answered —
+  otherwise two peers could reply to each other's errors forever. It goes to
+  `onProtocolError`.
+- A failure with `id: null` settles no call; it goes to `onProtocolError`.
+- `-32700` is a constant only: messages are structured-clone values and are
+  never parsed from text.
+- `$/ping`'s result must be exactly `null`; `core` checks it.
+- Handlers always have the signature `(params, ctx)`; a procedure without
+  `params` receives `undefined`.
+- Handler lookup uses own properties only (`Object.hasOwn`), never `in`.
+- A handler's return value is not validated before sending; the caller's
+  result validation is the guard.
+- Validation issues sent to the other window are plain `{ message, path? }`
+  data and may include the schema's own message text.
+- `Transport.send` throws `IwpcTransportError` for a non-cloneable payload on
+  every transport and the transport stays open; the peer layer turns that into
+  a rejected call (`IwpcTransportError`, the core's `sendFailed`). A handler's
+  result is checked with `structuredClone` before it is answered, so the one
+  response is always sendable; an uncloneable result is answered `-32000`
+  with `data.name = 'DataCloneError'`.
+- `wire`'s `ParseFailure.request` says whether the invalid message had a
+  `method`; the core's `Inbound.request` is taken from it.
+- An `onClose` listener added after close fires once, asynchronously.
+- A `BroadcastChannel` transport never learns that its peer closed. Liveness
+  for `noopener` windows comes only from `$/bye`, heartbeat and call timeouts.
+
+## Tooling
+
+pnpm workspaces only (no Turborepo, no shared config packages): one root
+Oxlint (type-aware) and Oxfmt config, one root `tsconfig.base.json`, tsdown for
+the library build, vitest for tests, and `publint` + `@arethetypeswrong/cli` on the packed
+library in CI.
+
+## React hooks
+
+`@silurus/iwpc/react` (`src/react/`, `react` an optional peer dependency; the
+main entry never imports it). Written for React 19 and safe under StrictMode,
+in SSR and after unmount:
+
+- `useIwpc(options?)` creates the window's `Iwpc` and disposes it on unmount.
+  The resource is held by a `useSyncExternalStore` store that creates it on
+  the first subscribe and releases it on the last unsubscribe, so StrictMode's
+  mount → unmount → mount disposes the first instance and creates a second, no
+  state is set in an effect, and render never sees a disposed instance. `null`
+  on the server and in the first render.
+- `useParent(iwpc, options)` → `{ peer, state, error }` over `iwpc.parent()`
+  (memoized, so StrictMode and re-renders are harmless), through the
+  `parentSource` of the next section.
+- `usePeerState(peer)` follows `onStateChange` (`undefined` without a peer).
+- `useBus` / `useBusListener` wrap `iwpc.bus()`.
+
+The hooks never close a peer on their own unmount: a connection belongs to the
+`Iwpc` of the window.
+
+## Framework bindings
+
+`src/binding/` is the part the bindings share. It imports no framework and is
+not an entry point:
+
+- `Source<T>`: `get()` (a snapshot that keeps its identity until a change)
+  and `subscribe(onChange)`. A source that owns something acquires it on the
+  first subscribe and lets go on the last unsubscribe.
+- `parentSource(iwpc, options)`: `{ peer, state, error }` over
+  `iwpc.parent()`. When the peer closes for a reason other than `disposed`
+  (the parent page went away, R15), it calls `iwpc.parent()` again: the
+  snapshot is `{ peer: null, state: 'connecting' }` until there is a new
+  peer, or `'closed'` with the error when the attempt fails. A failed attempt
+  is not repeated.
+- `peerStateSource(peer)`, `createHostIwpc(options)` (the window as an
+  option, read when called) and `openBus(iwpc, name, contract)` (`null`
+  instead of `IwpcDisposedError`, because a binding opens a bus from an
+  effect).
+
+Each binding turns a source into its own reactive value and ties `subscribe`
+to its own teardown: `vue/` (refs, `onScopeDispose`), `solid/` (accessors,
+Solid 1 and 2), `svelte/` (stores, so the entry needs no Svelte compiler),
+`angular/` (signals, `DestroyRef`), and `react/` (`useSyncExternalStore`).
+Rules they share:
+
+- No binding creates an `Iwpc` on a server or subscribes to anything there.
+- A connection belongs to the `Iwpc`, not to the function that reads it:
+  only disposing the instance closes a peer.
+- A bus is opened per call and closed with its owner; on a name change the
+  new bus is open before the previous one closes.
+- An entry imports its framework and nothing else (`scripts/check-entries.mjs`
+  checks the built files).
+
+## Public entry points
+
+Seven, one line each in `tsdown.config.ts` and in `exports`:
+
+- `@silurus/iwpc`: `createIwpc`, contracts, `messagePortTransport`,
+  `broadcastChannelTransport`, error classes, types.
+- `@silurus/iwpc/react`, `@silurus/iwpc/vue`, `@silurus/iwpc/solid`,
+  `@silurus/iwpc/svelte`, `@silurus/iwpc/angular`: the bindings. Each
+  framework is an optional peer dependency.
+- `@silurus/iwpc/testing`: `createMemoryTransportPair` and its types.
+
+Not exported: `core`, the wire parser, the `connect/` adapters, `validate`,
+`binding/`.
+
+## Non-goals for v1
+
+- JSON-RPC batches.
+- Pluggable wire protocols.
+- Streaming / subscriptions with back-pressure.
+- First-class transferables in contract values (a custom transport can add it).
+
+## Conventions
+
+- TypeScript strict; no `any`; no non-null assertions in library code.
+- Tests are vitest, colocated as `*.test.ts`, and assert observable behaviour.
+- The 0.x code (`iwpc-window`, `topic`, `react-hooks`) is gone; `src/index.ts`
+  is the v1 surface. Every code sample in the READMEs is a file in
+  `packages/iwpc/examples/`, type-checked and compared with the README by a test.

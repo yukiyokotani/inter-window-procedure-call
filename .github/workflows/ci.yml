@@ -4,9 +4,20 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Nightly: the soak suite (liveness) on top of everything else.
+    - cron: '17 3 * * *'
+  # release.yml calls this workflow as the gate before it publishes, with
+  # the release tag as `ref`.
+  workflow_call:
+    inputs:
+      ref:
+        description: The ref to check out and test. Empty means the ref of the event.
+        type: string
+        default: ''
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -15,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: pnpm/action-setup@v4
         with:
@@ -22,19 +35,213 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: 26
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Lint
+      - name: Lint and format check
         run: pnpm lint
 
+      - name: Typecheck (includes the *.test-d.ts type tests)
+        run: pnpm typecheck
+
       - name: Test
-        run: pnpm -r --filter @silurus/iwpc test
+        run: pnpm test
 
-      - name: Build package
-        run: pnpm -r --filter @silurus/iwpc build
+      - name: Build library and demo site
+        run: pnpm build
 
-      - name: Build demo site
-        run: pnpm -r --filter web build
+      - name: Check the packed library (publint, are-the-types-wrong)
+        run: pnpm check:package
+
+  model:
+    # The protocol proof, rechecked on every pull request: TLC on the TLA+
+    # model (every config passes, every mutant is caught), then the explorer
+    # that checks the real `step` against the model at TLC's state counts.
+    name: Protocol model (TLC + conformance)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Cache tla2tools.jar (checksum-verified by check.sh)
+        uses: actions/cache@v4
+        with:
+          path: packages/iwpc/spec/.cache/tla2tools-*.jar
+          key: tla2tools-${{ hashFiles('packages/iwpc/spec/check.sh') }}
+
+      - name: TLC (every config passes, every mutant is caught)
+        run: packages/iwpc/spec/check.sh --all
+
+      - name: Code against the model (test:model)
+        run: pnpm --filter @silurus/iwpc test:model
+
+  pages-build:
+    # Runs the same steps as the `build` job of pages.yml (minus the deploy), so
+    # edits to that workflow are exercised on pull requests.
+    name: Pages build (no deploy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build demo
+        run: pnpm --filter web build
+
+      - name: Check the deployable artifact
+        run: |
+          test -f apps/web/dist/index.html
+          test -f apps/web/dist/CNAME
+          for d in counter dialog fanout; do
+            for t in postmessage broadcast; do
+              test -f "apps/web/dist/$d/$t/index.html"
+              test -f "apps/web/dist/$d/$t/child/index.html"
+            done
+          done
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          name: github-pages-preview
+          path: apps/web/dist
+          retention-days: 3
+
+  e2e:
+    name: E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Resolve Playwright version
+        id: playwright
+        working-directory: apps/web
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install browsers
+        working-directory: apps/web
+        run: |
+          if [ "${{ steps.browsers.outputs.cache-hit }}" = "true" ]; then
+            pnpm exec playwright install-deps
+          else
+            pnpm exec playwright install --with-deps
+          fi
+
+      - name: Run E2E suites (demo, and the library's real-browser tests)
+        run: pnpm e2e
+
+      - name: Upload Playwright report and traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+            packages/iwpc/browser/test-results
+          retention-days: 7
+
+  e2e-soak:
+    # Slow real-browser tests (heartbeat timeouts, hung threads, emulated
+    # timer throttling; `*.soak.spec.ts`), kept out of `pnpm e2e`. Includes the
+    # `test.fail` tests that pin known library bugs to their issues.
+    name: E2E soak (Playwright, liveness)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Resolve Playwright version
+        id: playwright
+        working-directory: apps/web
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install browsers
+        working-directory: apps/web
+        run: |
+          if [ "${{ steps.browsers.outputs.cache-hit }}" = "true" ]; then
+            pnpm exec playwright install-deps
+          else
+            pnpm exec playwright install --with-deps
+          fi
+
+      - name: Run the soak suite
+        run: pnpm --filter @silurus/iwpc e2e:soak
+
+      - name: Upload traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-soak-traces
+          path: packages/iwpc/browser/test-results
+          retention-days: 7

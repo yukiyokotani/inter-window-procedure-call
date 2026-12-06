@@ -1,0 +1,50 @@
+name: Protocol model (deep)
+
+# The model at larger bounds (packages/iwpc/spec/deep/): too slow for every
+# pull request, so nightly and on demand. The per-PR `model` job in ci.yml
+# checks the regular configs.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: model-deep
+  cancel-in-progress: false
+
+jobs:
+  deep:
+    name: TLC and explorer, deep bounds
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Cache tla2tools.jar (checksum-verified by check.sh)
+        uses: actions/cache@v4
+        with:
+          path: packages/iwpc/spec/.cache/tla2tools-*.jar
+          key: tla2tools-${{ hashFiles('packages/iwpc/spec/check.sh') }}
+
+      - name: TLC on the deep configs (every one passes)
+        run: packages/iwpc/spec/check.sh --deep
+
+      - name: Code against the model at deep bounds
+        run: pnpm --filter @silurus/iwpc test:model:deep

@@ -1,0 +1,63 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react", "import", "oxc"],
+  "categories": {
+    "correctness": "error"
+  },
+  "env": {
+    "browser": true,
+    "es2022": true
+  },
+  "rules": {
+    "no-unused-vars": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/consistent-type-imports": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": [
+      "error",
+      {
+        "checksVoidReturn": {
+          "attributes": false
+        }
+      }
+    ],
+    "typescript/await-thenable": "error",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error"
+  },
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", ".pack/**"],
+  "overrides": [
+    {
+      "files": ["**/*.test-d.ts"],
+      "rules": {
+        "typescript/no-floating-promises": "off",
+        "typescript/no-meaningless-void-operator": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/iwpc/src/vue/**",
+        "packages/iwpc/examples/vue*.ts",
+        "packages/iwpc/src/solid/**",
+        "packages/iwpc/examples/solid*.ts"
+      ],
+      "rules": {
+        "react/rules-of-hooks": "off",
+        "react/exhaustive-deps": "off",
+        "react/immutability": "off"
+      }
+    },
+    {
+      "files": ["apps/web/src/**"],
+      "rules": {
+        "import/default": "off"
+      }
+    },
+    {
+      "files": ["packages/iwpc/src/core/selectors.ts"],
+      "rules": {
+        "typescript/no-meaningless-void-operator": "off"
+      }
+    }
+  ]
+}
