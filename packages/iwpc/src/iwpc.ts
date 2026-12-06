@@ -50,6 +50,34 @@ import type {
 } from './tree/types';
 import { createEpoch } from './wire';
 
+/**
+ * A `noopener` child's page, watched by its connection's Web Lock while
+ * its peer is `reconnecting`: gone if the lock stays free for `grace` ms
+ * of one reconnect (#82, finding 8).
+ */
+function watchChildLock<R extends ContractDefinition>(
+  host: Window,
+  channel: string,
+  connectionId: string,
+  handle: PeerHandle<R>,
+  grace: number
+): () => void {
+  let episode = 0;
+  const off = handle.peer.onStateChange((state) => {
+    if (state === 'reconnecting') episode += 1;
+  });
+  const stop = watchConnectionLock(host, channel, connectionId, {
+    active: () => handle.peer.state === 'reconnecting',
+    episode: () => episode,
+    grace,
+    onGone: () => handle.gone('windowClosed')
+  });
+  return () => {
+    off();
+    stop();
+  };
+}
+
 /** `promise`, or the error `late()` gives once `ms` have passed first. */
 function within<T>(
   promise: Promise<T>,
@@ -860,14 +888,15 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
             // No window to poll: the child page's Web Lock says whether it
             // is still there to come back (#82, finding 8).
             watch: (handle) =>
-              watchConnectionLock(host, channel, connectionId, {
-                active: () => handle.peer.state === 'reconnecting',
-                grace:
-                  openOptions.handshakeTimeout ??
+              watchChildLock(
+                host,
+                channel,
+                connectionId,
+                handle,
+                openOptions.handshakeTimeout ??
                   options.handshakeTimeout ??
-                  DEFAULT_HANDSHAKE_TIMEOUT,
-                onGone: () => handle.gone('windowClosed')
-              }),
+                  DEFAULT_HANDSHAKE_TIMEOUT
+              ),
             join: (handle) => joinChild(handle, edge)
           }
         );
@@ -1312,14 +1341,15 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
             // As for `open()`: the child page's Web Lock says whether it
             // is still there to come back.
             watch: (made) =>
-              watchConnectionLock(host, channel, connectionId, {
-                active: () => made.peer.state === 'reconnecting',
-                grace:
-                  adoptOptions.handshakeTimeout ??
+              watchChildLock(
+                host,
+                channel,
+                connectionId,
+                made,
+                adoptOptions.handshakeTimeout ??
                   options.handshakeTimeout ??
-                  DEFAULT_HANDSHAKE_TIMEOUT,
-                onGone: () => made.gone('windowClosed')
-              }),
+                  DEFAULT_HANDSHAKE_TIMEOUT
+              ),
             join: (made) => joinChild(made, edge)
           }
         );
