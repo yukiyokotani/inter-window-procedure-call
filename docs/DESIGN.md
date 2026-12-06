@@ -393,8 +393,8 @@ ended (Web Lock, closed-window watch, heartbeat, handshake timeout) but
 cannot tell a reload from an end for good by that alone; (E3) a call
 settles when it is answered or its session's end is noticed. One edge in
 `Iwpc.tla` is 10^5 to 5·10^5 states; a three-edge tree in the same
-module would be their product. The companion configs are 7,000 to 87,000
-states each and check in under half a minute.
+module would be their product. The companion configs are 6,000 to 70,000
+states each and check in under 40 seconds.
 
 **Browser facts it rests on** (`browser/platform.spec.ts`, Chromium,
 Firefox, WebKit): a window opened by script, `noopener` included, can
@@ -422,7 +422,7 @@ when either side navigates to another site (it reads `closed: true`).
   A bound child whose parent is gone closes itself; an unbound one becomes
   a root. `ref.close()` and the goodbye only make it sooner. _Model:_
   `MutantTrustGoodbye` (a bound child closes only when told) leaves a bound
-  child open after its parent ended (CascadeCloses, 9 states).
+  child open after its parent ended (CascadeCloses, 6 states).
 - **T2. Reload policy.** `close` (default): a parent's reload ends its bound
   children like any other end of its page. `keep`: a child that was not
   told `gone` waits for the same tab to come back and is re-adopted by the
@@ -461,7 +461,7 @@ when either side navigates to another site (it reads `closed: true`).
 - **T8. Release.** An aborted request is released top-down. A window also
   releases (and tells its children) every request whose asking page ended,
   when it notices that end. _Model:_ `MutantKeepHeld` leaves a window held
-  for ever after the asking page reloaded (HeldReleased, 12 states).
+  for ever after the asking page reloaded (HeldReleased, 9 states).
 - **T9. Phase 2, leaves first.** A window told to close tells the children
   that said yes (forced: all bound children), waits until each has closed
   or disconnected, then reports `closed` to its parent and closes. _Model:_
@@ -473,13 +473,23 @@ when either side navigates to another site (it reads `closed: true`).
   root and keeps working. Requests travel only along edges, so no window
   closes on a request from outside its ancestors. _Model:_
   `MutantCloseUnbound` (ClosingSetOnly, 7 states).
-- **T11. A request ends with its target's page.** It ends when the target
-  reports `closed`, when its end is noticed, or when its new page is
-  re-adopted (a reloaded target is not closed by the old request, forced or
-  not); every request on that target ends at once. A request also dies with
-  the page that asked. _Model:_ TLC found both: a forced close racing the
-  target's reload, and a second request on a window that a first one closed,
-  each left the request open for ever (RequestCompletes).
+- **T11. A request that is not forced ends with its target's page; a
+  forced close follows the window.** A request ends when the target reports
+  `closed`, and every request on that target ends at once. A request that
+  is not forced also ends when the target's page end is noticed or its new
+  page is re-adopted: a reloaded target is not closed by it (result
+  `reloaded`; the app may ask again). A forced close is about the window:
+  while the page that forced it lives, the target is closed whatever page
+  it shows: the parent's `ref.close()` where it has a reference, otherwise
+  the new page is told to close when it reconnects or is re-adopted. If the
+  target's page ended and nothing came back, the parent stops waiting and
+  reports it closed; a later reconnect from that window is told to close.
+  Every request dies with the page that asked. _Model:_ TLC found two races
+  on the first run (a forced close racing the target's reload, a second
+  request on a window that a first one closed), each leaving a request open
+  for ever (RequestCompletes). `MutantForcedEndsWithPage` (a forced close
+  ends with the target's page) leaves the reloaded target open
+  (ForcedCloseCloses, 9 states).
 - **T12. Calls.** In-flight calls are not cancelled by phase 1. A call to a
   window that closes is rejected when the caller learns of it: the
   `closed` report or noticing the end (E3). A call by a page that ends dies
@@ -495,7 +505,9 @@ consented or could not be asked), **ClosingSetOnly**, **LeavesFirst**.
 Liveness under weak fairness of the protocol's steps (never of the user's):
 **CascadeCloses** (every bound descendant of a window that ended for good
 closes), **CallsSettle**, **RequestCompletes**, **HeldReleased**,
-**OrphanResolves**. Each has a mutant in `spec/tree/mutants/`, caught by
+**OrphanResolves**, **ForcedCloseCloses** (a forced close ends with the
+window closed unless the page that forced it ends first). Each has a mutant
+in `spec/tree/mutants/`, caught by
 `check.sh --mutants`.
 
 ## Public API

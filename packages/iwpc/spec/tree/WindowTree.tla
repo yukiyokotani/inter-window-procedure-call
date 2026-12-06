@@ -48,7 +48,8 @@ CONSTANTS
     MutantDropCalls,
     MutantGoneBlocks,
     MutantKeepHeld,
-    MutantNoOrphanTimer
+    MutantNoOrphanTimer,
+    MutantForcedEndsWithPage
 
 (* The tree: a root r, its children a (and b), a's child g. *)
 W == IF HasB THEN {"r", "a", "b", "g"} ELSE {"r", "a", "g"}
@@ -118,10 +119,27 @@ Releases(c, d, ks, i) ==
 (* to it: asked windows ask a bound child too (R-T2); a window closing    *)
 (* for k tells a child it had told to close (its consent outlives its     *)
 (* page, R-T3).                                                           *)
+(* The asking page of request k still lives. *)
+OriginLives(k) ==
+    target[k] # "-" /\ st[Par[target[k]]] = "live"
+    /\ page[Par[target[k]]] = opage[k]
+
+(* A forced close is about the window, not its page (T11): while the page *)
+(* that forced it lives, the target window is to close, whatever page it  *)
+(* shows when it reconnects.                                              *)
+Dooms(k, c) ==
+    /\ ~MutantForcedEndsWithPage
+    /\ forced[k] /\ target[k] = c /\ phase[k] \in {"closing", "done"}
+    /\ OriginLives(k)
+
+(* Requests that end when their target's page is seen to end. *)
+EndsWithPage(k) == ~forced[k] \/ MutantForcedEndsWithPage
+
 RECURSIVE Rejoin(_, _, _)
 Rejoin(p, c, i) ==
     IF i > MaxRequests THEN << >>
-    ELSE (IF rs[i][p] \in {"asked", "accepted"} /\ c \in Bound
+    ELSE (IF Dooms(i, c) THEN << Msg(i, "close") >>
+          ELSE IF rs[i][p] \in {"asked", "accepted"} /\ c \in Bound
           THEN << Msg(i, "ask") >>
           ELSE IF rs[i][p] = "closing" /\ c \in cl[i][p]
                THEN << Msg(i, "close") >> ELSE << >>)
@@ -206,7 +224,8 @@ Respond(w) ==
 (* queued for a receiver that has not noticed yet (E1). Its children get a *)
 (* goodbye saying "gone" or "reload", each of which may be lost. Its own   *)
 (* call to a child dies with it; its requests die with it; its part in     *)
-(* other windows' requests is forgotten (the next page knows nothing), but *)
+(* other windows' requests, the children it forwarded to and the answers   *)
+(* it read are forgotten (the next page knows nothing), but                *)
 (* a page that ends while asked counts as consent (R-T3).                  *)
 
 PageEnds(w, kind, last) ==
@@ -225,6 +244,10 @@ PageEnds(w, kind, last) ==
                       /\ Par[target[k]] = w
                    THEN "dead" ELSE phase[k]]
     /\ rs' = [k \in Req |-> [rs[k] EXCEPT ![w] = "idle"]]
+    /\ fw' = [k \in Req |-> [fw[k] EXCEPT ![w] = {}]]
+    /\ cl' = [k \in Req |-> [cl[k] EXCEPT ![w] = {}]]
+    /\ got' = [k \in Req |->
+                 [c \in NonRoot |-> IF c \in Kids(w) THEN "none" ELSE got[k][c]]]
     /\ consent' = [k \in Req |->
                      IF rs[k][w] \in {"asked", "accepted", "yes"}
                      THEN consent[k] \cup {w} ELSE consent[k]]
@@ -239,15 +262,15 @@ End(w) ==
     /\ st' = [st EXCEPT ![w] = "gone"]
     /\ IF st[w] = "live" THEN PageEnds(w, "gone", << >>)
        ELSE /\ UNCHANGED <<note, down, up, cd, pv, cv, rs, consent, refusing>>
-            /\ phase' = phase
-    /\ UNCHANGED <<page, reloads, ep, ec, target, opage, forced, fw, cl, got>>
+            /\ UNCHANGED <<phase, fw, cl, got>>
+    /\ UNCHANGED <<page, reloads, ep, ec, target, opage, forced>>
     /\ UNCHANGED <<closedBy, cause, skipped, early>>
 
 Reload(w) ==
     /\ w \in Reloaders /\ reloads < MaxReloads /\ st[w] = "live"
     /\ st' = [st EXCEPT ![w] = "reloading"] /\ reloads' = reloads + 1
     /\ PageEnds(w, "reload", << >>)
-    /\ UNCHANGED <<page, ep, ec, target, opage, forced, fw, cl, got>>
+    /\ UNCHANGED <<page, ep, ec, target, opage, forced>>
     /\ UNCHANGED <<closedBy, cause, skipped, early>>
 
 Load(w) ==
@@ -301,6 +324,7 @@ ParentDetect(c) ==
     /\ cd' = [cd EXCEPT ![c] = IF @ = "pending" THEN "settled" ELSE @]
     /\ phase' = [k \in Req |->
                    IF target[k] = c /\ phase[k] \in {"asking", "closing"}
+                      /\ EndsWithPage(k)
                    THEN "done" ELSE phase[k]]
     /\ UNCHANGED <<st, page, reloads, cv, ep, ec, note, down>>
     /\ UNCHANGED <<target, opage, forced, rs, fw, cl, got>>
@@ -321,9 +345,11 @@ Readopt(c) ==
     /\ got' = [k \in Req |->
                  IF rs[k][Par[c]] \in {"asked", "accepted"} /\ c \in Bound
                  THEN [got[k] EXCEPT ![c] = "none"] ELSE got[k]]
-    \* The old page was the target of a request: that request ends with it.
+    \* The old page was the target of a request: that request ends with it,
+    \* unless it was forced (Rejoin tells the new page to close).
     /\ phase' = [k \in Req |->
                    IF target[k] = c /\ phase[k] \in {"asking", "closing"}
+                      /\ EndsWithPage(k)
                    THEN "done" ELSE phase[k]]
     /\ UNCHANGED <<st, page, reloads, note>>
     /\ UNCHANGED <<target, opage, forced, rs, cl>>
@@ -334,6 +360,9 @@ Readopt(c) ==
 OrphanTimeout(c) ==
     /\ ~MutantNoOrphanTimer
     /\ cv[c] = "waiting" /\ st[c] = "live"
+    \* A live parent answers a reconnecting child (R19); the timer is for a
+    \* parent page that is gone or reloading.
+    /\ st[Par[c]] # "live"
     /\ cv' = [cv EXCEPT ![c] = IF c \in Bound THEN "lost" ELSE "none"]
     /\ UNCHANGED <<st, page, reloads, ep, pv, ec, note, down, up, cd>>
     /\ UNCHANGED reqVars /\ UNCHANGED ghostVars
@@ -346,7 +375,7 @@ Cascade(c) ==
     /\ PageEnds(c, "gone", << >>)
     /\ cause' = [cause EXCEPT ![c] =
                    IF st[Par[c]] = "gone" THEN cause[Par[c]] ELSE 0]
-    /\ UNCHANGED <<page, reloads, ep, ec, target, opage, forced, fw, cl, got>>
+    /\ UNCHANGED <<page, reloads, ep, ec, target, opage, forced>>
     /\ UNCHANGED <<closedBy, skipped, early>>
 
 -----------------------------------------------------------------------------
@@ -452,7 +481,7 @@ CloseLeaf(k, w) ==
     /\ PageEnds(w, "gone", << Msg(k, "closed") >>)
     /\ closedBy' = [closedBy EXCEPT ![w] = k]
     /\ cause' = [cause EXCEPT ![w] = k]
-    /\ UNCHANGED <<page, reloads, ep, ec, target, opage, forced, fw, cl, got>>
+    /\ UNCHANGED <<page, reloads, ep, ec, target, opage, forced>>
     /\ UNCHANGED <<skipped>>
 
 (* The parent reads the next message from child c. *)
@@ -496,6 +525,17 @@ DeliverUp(c) ==
     /\ UNCHANGED <<st, page, reloads, cv, ep, ec, note>>
     /\ UNCHANGED <<target, opage, forced, fw, cl>> /\ UNCHANGED ghostVars
 
+(* A forced close whose target's page ended and has not come back: the   *)
+(* parent stops waiting and reports the window closed; should the window  *)
+(* reconnect while the asking page lives, it is told to close (Dooms).    *)
+ForcedGiveUp(k) ==
+    /\ forced[k] /\ phase[k] = "closing" /\ ~pv[target[k]] /\ OriginLives(k)
+    /\ ~MutantForcedEndsWithPage
+    /\ phase' = [phase EXCEPT ![k] = "done"]
+    /\ UNCHANGED <<st, page, reloads, cv, ep, pv, ec, note, down, up, cd>>
+    /\ UNCHANGED <<target, opage, forced, rs, fw, cl, got>>
+    /\ UNCHANGED ghostVars
+
 -----------------------------------------------------------------------------
 
 Next ==
@@ -507,6 +547,7 @@ Next ==
     \/ \E k \in Req, t \in NonRoot, f \in BOOLEAN : Request(k, t, f)
     \/ \E k \in Req, w \in W, y \in BOOLEAN : Decide(k, w, y)
     \/ \E k \in Req, w \in W : AnswerYes(k, w) \/ CloseLeaf(k, w)
+    \/ \E k \in Req : ForcedGiveUp(k)
 
 (* The protocol's own steps are weakly fair; the user's are not (a user  *)
 (* need never open, call, ask, reload or close). A window's answer to a  *)
@@ -521,59 +562,68 @@ Fairness ==
     /\ \A k \in Req, w \in W :
          /\ WF_vars(\E y \in BOOLEAN : Decide(k, w, y))
          /\ WF_vars(AnswerYes(k, w)) /\ WF_vars(CloseLeaf(k, w))
+    /\ \A k \in Req : WF_vars(ForcedGiveUp(k))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
 -----------------------------------------------------------------------------
 (* Properties *)
 
-(* T1. A request refused by a page that still lives has closed nothing:  *)
+(* P1. A request refused by a page that still lives has closed nothing:  *)
 (* not the refuser, not a window above it (whose close would take the     *)
 (* refuser with it), not one beside it. A refusal whose page ends before  *)
 (* it is read is void (R-T4).                                             *)
 RefusalClosesNothing ==
     \A k \in Req, w \in W : refusing[k] # {} => cause[w] # k
 
-(* T2. A request that is not forced closes, directly or through the       *)
+(* P2. A request that is not forced closes, directly or through the       *)
 (* binding, only windows that consented, or that were between pages (and  *)
 (* so could not be asked) when their parent was asked.                     *)
 NoUnaskedClose ==
     \A k \in Req, w \in W :
         cause[w] = k /\ ~forced[k] => w \in consent[k] \cup skipped[k]
 
-(* T3. A request closes directly only windows in its target's closing set. *)
+(* P3. A request closes directly only windows in its target's closing set. *)
 ClosingSetOnly ==
     \A k \in Req, w \in W :
         closedBy[w] = k => target[k] # "-" /\ w \in BoundSubtree(target[k])
 
-(* T4. Leaves first: a window closes for a request only after every child  *)
+(* P4. Leaves first: a window closes for a request only after every child  *)
 (* it told to close has closed.                                            *)
 LeavesFirst == ~early
 
-(* T5. Every bound descendant of a window that ended for good closes. *)
+(* P5. Every bound descendant of a window that ended for good closes. *)
 CascadeCloses ==
     \A c \in NonRoot \cap Bound :
         [](st[Par[c]] = "gone" /\ st[c] # "unborn" => <>(st[c] = "gone"))
 
-(* T6. No call is left pending, cascade or not. *)
+(* P6. No call is left pending, cascade or not. *)
 CallsSettle ==
     \A c \in NonRoot : [](cd[c] = "pending" => <>(cd[c] = "settled"))
 
-(* T7. Every close request ends: aborted, done, or dead with its page. *)
+(* P7. Every close request ends: aborted, done, or dead with its page. *)
 RequestCompletes ==
     \A k \in Req :
         [](phase[k] \in {"asking", "closing"}
              => <>(phase[k] \in {"aborted", "done", "dead"}))
 
-(* T8. A window held by a request is let go, or closes. *)
+(* P8. A window held by a request is let go, or closes. *)
 HeldReleased ==
     \A k \in Req, w \in W :
         [](rs[k][w] # "idle" => <>(rs[k][w] = "idle" \/ st[w] = "gone"))
 
-(* T9. A child waiting for its parent is re-adopted, orphaned, or closes. *)
+(* P9. A child waiting for its parent is re-adopted, orphaned, or closes. *)
 OrphanResolves ==
     \A c \in NonRoot :
         [](cv[c] = "waiting" /\ st[c] = "live"
              => <>(cv[c] # "waiting" \/ st[c] # "live"))
+
+(* P10. A forced close of a window ends with that window closed, unless *)
+(* the page that forced it ends first.                                  *)
+ForcedCloseCloses ==
+    \A k \in Req :
+        [](forced[k] /\ phase[k] \in {"closing", "done"}
+             => <>(target[k] # "-"
+                   /\ (st[target[k]] = "gone" \/ ~OriginLives(k))))
 
 =============================================================================

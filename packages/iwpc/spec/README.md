@@ -426,6 +426,9 @@ session's end is noticed). A separate module because one edge in
 `Iwpc.tla` is 10^5 to 5·10^5 states and three edges in one module would
 be their product; here each config is under 10^5.
 
+A page that ends forgets its part in requests, the children it forwarded
+to and its children's answers: the next page starts with none of it.
+
 Environment: the user opens windows (once each), calls, asks or forces a
 close of a child, reloads (`Reloaders`) and closes or crashes windows
 (`Enders`); a page's goodbye to each child may be lost. None of the user's
@@ -435,30 +438,31 @@ answer to a close request is fair (its handler or its timeout answers).
 
 | config                                | b   | bound | reload policy | reloaders        | requests      | forced | calls to | distinct states | depth | TLC time |
 | ------------------------------------- | --- | ----- | ------------- | ---------------- | ------------- | ------ | -------- | --------------- | ----- | -------- |
-| `TreeClose.cfg`                       | no  | a, g  | close         | r                | 1 on a        | both   | a        | 31,824          | 22    | 7 s      |
-| `TreeKeep.cfg`                        | no  | a, g  | keep          | r                | 1 on a        | both   | a        | 50,634          | 25    | 10 s     |
-| `TreeSiblings.cfg`                    | yes | a, g  | close         | r                | 1 on a        | asked  | b        | 63,617          | 24    | 18 s     |
-| `TreeUnbound.cfg`                     | no  | a     | close         | r                | 1 on a        | both   | g        | 6,982           | 17    | 2 s      |
-| `TreeChildReload.cfg`                 | no  | a, g  | close         | a                | 1 on a        | both   | g        | 41,090          | 22    | 9 s      |
-| `TreeKeepChildReload.cfg`             | no  | a, g  | keep          | a                | 1 on a        | both   | g        | 70,201          | 25    | 14 s     |
-| `TreeTwoRequests.cfg`                 | no  | a, g  | close         | none             | 2, on a and g | asked  | none     | 86,711          | 23    | 26 s     |
+| `TreeClose.cfg`                       | no  | a, g  | close         | r                | 1 on a        | both   | a        | 24,812          | 22    | 8 s      |
+| `TreeKeep.cfg`                        | no  | a, g  | keep          | r                | 1 on a        | both   | a        | 38,456          | 24    | 12 s     |
+| `TreeSiblings.cfg`                    | yes | a, g  | close         | r                | 1 on a        | asked  | b        | 53,795          | 24    | 25 s     |
+| `TreeUnbound.cfg`                     | no  | a     | close         | r                | 1 on a        | both   | g        | 6,590           | 17    | 3 s      |
+| `TreeChildReload.cfg`                 | no  | a, g  | close         | a                | 1 on a        | both   | g        | 29,937          | 24    | 11 s     |
+| `TreeKeepChildReload.cfg`             | no  | a, g  | keep          | a                | 1 on a        | both   | g        | 49,251          | 25    | 16 s     |
+| `TreeTwoRequests.cfg`                 | no  | a, g  | close         | none             | 2, on a and g | asked  | none     | 69,016          | 29    | 36 s     |
 | `deep/TreeDeepReloads.cfg` (nightly)  | no  | a, g  | keep          | r, a (2 reloads) | 1 on a        | both   | a, g     | 1,439,231       | 31    | 464 s    |
 | `deep/TreeDeepRequests.cfg` (nightly) | no  | a, g  | keep          | r                | 2, on a and g | asked  | none     | 1,554,476       | 34    | 545 s    |
 
 `Enders` is r, a, g except where a config's comment says otherwise; one
 reload at most (`MaxReloads = 1`).
 
-| property             | kind      | mutant (`tree/mutants/`)                                                                  | counterexample                                                                                             |
-| -------------------- | --------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| RefusalClosesNothing | invariant | `MutantPartialClose`: after a refusal, those who said yes close                           | 13 states: the root's page ends mid-request, a refuses, g (still asked) says yes and the release closes it |
-| NoUnaskedClose       | invariant | `MutantOpenWhileHeld`: a window being asked opens a child                                 | 12 states: a accepts, opens g, says yes; the commit closes a and the binding closes g, never asked         |
-| ClosingSetOnly       | invariant | `MutantCloseUnbound`: the close goes to unbound children too                              | 7 states: a forced close of a closes its unbound child g                                                   |
-| LeavesFirst          | invariant | `MutantTopDown`: close before the children told to close                                  | 6 states: a closes while g, told to close, is still open                                                   |
-| CascadeCloses        | liveness  | `MutantTrustGoodbye`: a bound child closes only when told                                 | 9 states: the root closes, its goodbye is lost, bound a stays open                                         |
-| CallsSettle          | liveness  | `MutantDropCalls`: forget a child that reported `closed` without rejecting the call to it | 10 states: the root's call to a stays pending after a closes                                               |
-| RequestCompletes     | liveness  | `MutantGoneBlocks`: wait for an answer from a child that is gone                          | 8 states: g closes while asked; a waits for ever                                                           |
-| HeldReleased         | liveness  | `MutantKeepHeld`: keep the holds of a parent page that ended                              | 12 states: the root reloads mid-request; a stays held for ever                                             |
-| OrphanResolves       | liveness  | `MutantNoOrphanTimer`: no timer for a waiting child                                       | 7 states (keep): the root closes, its goodbye is lost, a waits for a tab that never comes back             |
+| property             | kind      | mutant (`tree/mutants/`)                                                                  | counterexample                                                                                                      |
+| -------------------- | --------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| RefusalClosesNothing | invariant | `MutantPartialClose`: after a refusal, those who said yes close                           | 13 states: the root's page ends mid-request, a refuses, g (still asked) says yes and the release closes it          |
+| NoUnaskedClose       | invariant | `MutantOpenWhileHeld`: a window being asked opens a child                                 | 12 states: a accepts, opens g, says yes; the commit closes a and the binding closes g, never asked                  |
+| ClosingSetOnly       | invariant | `MutantCloseUnbound`: the close goes to unbound children too                              | 7 states: a forced close of a closes its unbound child g                                                            |
+| LeavesFirst          | invariant | `MutantTopDown`: close before the children told to close                                  | 6 states: a closes while g, told to close, is still open                                                            |
+| CascadeCloses        | liveness  | `MutantTrustGoodbye`: a bound child closes only when told                                 | 6 states: the root closes, its goodbye is lost, bound a stays open                                                  |
+| CallsSettle          | liveness  | `MutantDropCalls`: forget a child that reported `closed` without rejecting the call to it | 10 states: the root's call to a stays pending after a closes                                                        |
+| RequestCompletes     | liveness  | `MutantGoneBlocks`: wait for an answer from a child that is gone                          | 8 states: g closes while asked; a waits for ever                                                                    |
+| HeldReleased         | liveness  | `MutantKeepHeld`: keep the holds of a parent page that ended                              | 9 states: the root reloads mid-request; a stays held for ever                                                       |
+| OrphanResolves       | liveness  | `MutantNoOrphanTimer`: no timer for a waiting child                                       | 7 states (keep): the root closes, its goodbye is lost, a waits for a tab that never comes back                      |
+| ForcedCloseCloses    | liveness  | `MutantForcedEndsWithPage`: a forced close ends with the target's page                    | 9 states: a forced close of a; a reloads before the close arrives and is re-adopted; the request ends, a stays open |
 
 Two rules were added in advance and then checked by removing them: without
 T7 (a refusal whose page ended is void) `RefusalClosesNothing` fails in six
@@ -468,7 +472,10 @@ two more on the first run, both now in T11: a forced close racing its
 target's reload, re-adopted before the parent noticed the old page's end,
 and a second request on a window that a first request closed; each left a
 request open for ever (`RequestCompletes`, `TreeChildReload` and
-`TreeTwoRequests`).
+`TreeTwoRequests`). The fix for the first was later changed on review: a
+forced close now follows the window to its new page (ForcedCloseCloses).
+The orphan timer runs only while the parent's page is gone or reloading: a
+live parent answers a reconnecting child (R19).
 
 ## What this does not cover
 
