@@ -35,6 +35,14 @@
       }
     },
     {
+      "files": ["packages/iwpc/src/vue/**", "packages/iwpc/examples/vue*.ts"],
+      "rules": {
+        "react/rules-of-hooks": "off",
+        "react/exhaustive-deps": "off",
+        "react/immutability": "off"
+      }
+    },
+    {
       "files": ["apps/web/src/**"],
       "rules": {
         "import/default": "off"

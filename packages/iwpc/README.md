@@ -28,12 +28,13 @@ pnpm add @silurus/iwpc
 npm install @silurus/iwpc
 ```
 
-There are no runtime dependencies. You bring a schema library (`valibot`, `zod` and `arktype` are used below; anything that implements Standard Schema works). React is only needed for the optional `@silurus/iwpc/react` entry point.
+There are no runtime dependencies. You bring a schema library (`valibot`, `zod` and `arktype` are used below; anything that implements Standard Schema works). A framework is only needed for its own optional entry point (`@silurus/iwpc/react`, `@silurus/iwpc/vue`); each is an optional peer dependency.
 
 | Entry point             | What it has                                                                                     |
 | ----------------------- | ----------------------------------------------------------------------------------------------- |
-| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No React.        |
+| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No framework.    |
 | `@silurus/iwpc/react`   | Hooks: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. React 18 and 19.     |
+| `@silurus/iwpc/vue`     | Composables: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. Vue 3.3+.      |
 | `@silurus/iwpc/testing` | `createMemoryTransportPair`: an in-memory pipe for testing code that uses iwpc without windows. |
 
 ## 30-second example
@@ -576,6 +577,105 @@ export function ThemeSync() {
 `serve` handlers run outside render, so they close over stable things (state setters, refs). The options of `useIwpc` are read once, when the component first renders.
 
 Hooks are robust to arguments that are new objects on every render, so you do not need `useMemo`: an inline `defineContract(…)` or options object is fine. What each hook does with them: `useIwpc` reads its options once (first render); `useParent` reads `remote` when it connects, and after a failed handshake retries only when a primitive option (`channel`, `origin`, a timeout) changes, never for a new object identity; `useBus` opens its bus for an `iwpc` and `name` (reopening when either changes, never rendering without a bus in between) and reads `contract` when it opens; `useBusListener` always calls the latest `listener`; `usePeerState` subscribes once per peer. The hooks never close a peer when their component unmounts: the connection belongs to the `Iwpc` of the window, which the component that called `useIwpc` disposes.
+
+## Vue
+
+`@silurus/iwpc/vue` has the same five as composables, for Vue 3.3 and later (tested on 3.5). Inputs may be a value, a ref or a getter; outputs are read-only refs. Call them synchronously in `setup` (or inside `effectScope().run`): each ends with the scope it was called in.
+
+| Composable                              | Returns                                                                                                                                                            |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `useIwpc(options?)`                     | A shallow ref of the window's `Iwpc`: `null` in `setup` and on the server, the instance once the component is mounted, disposed on unmount. Options are read once. |
+| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each a computed ref. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed.                               |
+| `usePeerState(peer)`                    | A ref of the peer's state (`undefined` while there is no peer).                                                                                                    |
+| `useBus(iwpc, name, contract)`          | A shallow ref of the `Bus` while there is an instance, else `null`. `name` may be a ref.                                                                           |
+| `useBusListener(bus, method, listener)` | Subscribes to one bus notification while the scope lives.                                                                                                          |
+
+<!-- example: vue.ts -->
+
+```ts
+import { implement } from '@silurus/iwpc';
+import { useIwpc, useParent } from '@silurus/iwpc/vue';
+import { ref } from 'vue';
+
+import { childApi, parentApi } from './contract';
+
+// Call it in the child page's root component: `<script setup>` or `setup()`.
+export function useChild() {
+  const lastLine = ref('');
+
+  // One per window: created when the component is mounted, disposed when
+  // it unmounts.
+  const iwpc = useIwpc({
+    serve: implement(childApi, {
+      greet: ({ name }) => {
+        lastLine.value = `greeted ${name}`;
+        return `Hello, ${name}!`;
+      }
+    })
+  });
+
+  // Connects to the opener / parent frame once `iwpc` holds the instance.
+  const { peer: parent, state } = useParent(iwpc, { remote: parentApi });
+
+  const log = () => parent.value?.notify.log({ line: 'clicked' });
+
+  // In the template: <button :disabled="state !== 'connected'" @click="log">
+  return { state, lastLine, log };
+}
+```
+
+<!-- example: vue-parent.ts -->
+
+```ts
+import { defineContract } from '@silurus/iwpc';
+import type { Peer } from '@silurus/iwpc';
+import {
+  useBus,
+  useBusListener,
+  useIwpc,
+  usePeerState
+} from '@silurus/iwpc/vue';
+import * as v from 'valibot';
+import { ref, shallowRef } from 'vue';
+
+import { childApi } from './contract';
+
+const events = defineContract({
+  themeChanged: { params: v.object({ theme: v.picklist(['light', 'dark']) }) }
+});
+
+export function useParentPage() {
+  const iwpc = useIwpc();
+
+  // The parent opens windows from event handlers, so it keeps the peer in
+  // a ref. A peer has private state: use `shallowRef`, not `ref`.
+  const child = shallowRef<Peer<typeof childApi> | null>(null);
+  const childState = usePeerState(child); // undefined until there is a peer
+  const open = async () => {
+    if (iwpc.value !== null) {
+      child.value = await iwpc.value.open('/child/', { remote: childApi });
+    }
+  };
+
+  // A bus shared by every same-origin window that opens 'app-events'.
+  const theme = ref<'light' | 'dark'>('light');
+  const bus = useBus(iwpc, 'app-events', events);
+  useBusListener(bus, 'themeChanged', (params) => {
+    theme.value = params.theme;
+  });
+  const goDark = () => bus.value?.emit.themeChanged({ theme: 'dark' });
+
+  return { childState, open, theme, goDark };
+}
+```
+
+What to know:
+
+- The instance is created in `onMounted`, so the ref is `null` in the first render on the client as it is on the server, and hydration sees the same output. Called outside a component (in a detached `effectScope`), `useIwpc` creates the instance at once.
+- Options are plain objects read once: `useIwpc` reads its options when the instance is created, `useParent` when it connects. They are not reactive, and there is no retry when they change.
+- Keep peers and buses in `shallowRef`. Wrapping one in `ref` or `reactive` makes Vue proxy it, and the proxy is not the object the library handed out.
+- `useParent` never closes the connection when its component unmounts: the connection belongs to the `Iwpc`, which the scope that called `useIwpc` disposes. Use one `useIwpc` per window and share its ref with `provide` / `inject`.
+- Not covered by the package's tests: `<KeepAlive>`, `<Suspense>` with `async setup` (after an `await` there is no active scope; call the composables before it), and Vue versions before 3.5.
 
 ## Testing
 

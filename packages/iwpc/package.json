@@ -17,6 +17,7 @@
     "standard-schema",
     "typescript",
     "valibot",
+    "vue",
     "window",
     "zod"
   ],
@@ -48,6 +49,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./react": "./src/react/index.ts",
+    "./vue": "./src/vue/index.ts",
     "./testing": "./src/testing.ts"
   },
   "publishConfig": {
@@ -61,6 +63,10 @@
       "./react": {
         "types": "./dist/react.d.ts",
         "import": "./dist/react.js"
+      },
+      "./vue": {
+        "types": "./dist/vue.d.ts",
+        "import": "./dist/vue.js"
       },
       "./testing": {
         "types": "./dist/testing.d.ts",
@@ -102,13 +108,18 @@
     "valibot": "^1.6.0",
     "vite": "^8.4.1",
     "vitest": "^5.1.2",
+    "vue": "^3.5.47",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "react": ">=18"
+    "react": ">=18",
+    "vue": ">=3.3"
   },
   "peerDependenciesMeta": {
     "react": {
+      "optional": true
+    },
+    "vue": {
       "optional": true
     }
   }

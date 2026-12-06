@@ -30,6 +30,9 @@ windows); the API, the wire format and the guarantees are new, and there is
   `IwpcHandshakeError`).
 - `@silurus/iwpc/react`: `useIwpc`, `useParent`, `usePeerState`, `useBus`,
   `useBusListener` (React 18 and 19, StrictMode and SSR safe).
+- `@silurus/iwpc/vue`: `useIwpc`, `useParent`, `usePeerState`, `useBus`,
+  `useBusListener` as composables returning refs (Vue 3.3 and later, SSR
+  safe). `vue` is an optional peer dependency.
 - `@silurus/iwpc/testing`: `createMemoryTransportPair`.
 - Contract types that work in generic code (`Peer<C>` for a constrained `C`,
   `Implementation<C>` widening to `Implementation<ContractDefinition>`), and
