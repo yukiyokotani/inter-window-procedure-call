@@ -28,7 +28,8 @@ function html(route: Route, lang: Lang, origin: string): string {
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="icon" href="/favicon.ico" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="alternate icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64" />
     <title>${escape(route.title[lang])}</title>
     <meta name="description" content="${escape(route.description[lang])}" />
     <link rel="canonical" href="${url(lang)}" />
@@ -52,6 +53,18 @@ ${alternates}
 export function routes(root: string): Plugin {
   // The canonical origin is the custom domain GitHub Pages serves.
   const origin = `https://${readFileSync(join(root, 'public/CNAME'), 'utf8').trim()}`;
+  // `public/icon.svg` is the one source of the icon; the favicon carries the
+  // same path with colours for light and dark browser chrome.
+  const path = (file: string) =>
+    / d="([^"]+)"/.exec(readFileSync(join(root, 'public', file), 'utf8'))?.[1];
+  if (
+    path('icon.svg') === undefined ||
+    path('icon.svg') !== path('favicon.svg')
+  ) {
+    throw new Error(
+      'iwpc:routes: public/favicon.svg must have the path of public/icon.svg'
+    );
+  }
   const documents = new Map<string, string>();
   const input: Record<string, string> = {};
   for (const route of ROUTES) {

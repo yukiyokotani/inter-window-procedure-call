@@ -6,6 +6,8 @@ import { alternate, href, tr } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { REPO_URL } from '@/site';
 
+import mark from '../../public/icon.svg?raw';
+
 /** The page background every page of the site shares. */
 export function PageBackground({
   className,
@@ -46,9 +48,12 @@ export function SiteNav() {
         href={href('/')}
         className='flex items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring'
       >
-        <span className='flex size-7 items-center justify-center rounded-md border border-border bg-card font-mono text-[11px] font-semibold tracking-widest text-foreground/80'>
-          IW
-        </span>
+        {/* The mark is `public/icon.svg`, the one source of the icon. */}
+        <span
+          aria-hidden
+          className='flex size-7 text-foreground/80 [&>svg]:size-7'
+          dangerouslySetInnerHTML={{ __html: mark }}
+        />
         {/* Below `sm` the three links need the room; the mark stays. */}
         <span className='sr-only font-mono text-sm text-muted-foreground sm:not-sr-only'>
           @silurus/iwpc
