@@ -181,6 +181,12 @@ function letGo(
   return [parts, effects];
 }
 
+/** The link with its session up again. */
+function withoutReachable(link: ChildLink): ChildLink {
+  const { reachable: _, ...rest } = link;
+  return rest;
+}
+
 function reachable(link: ParentLink | ChildLink): boolean {
   return link.reachable !== false;
 }
@@ -339,10 +345,29 @@ function onChildLinked(
   child: ChildKey,
   bound: boolean
 ): TreeStepResult {
+  const prev = entry(state.children, child);
+  if (prev?.released === true) {
+    // ReadoptReleased: the page that released the child tells its next
+    // page so, and does not take it back (T13).
+    return [
+      {
+        ...state,
+        children: {
+          ...state.children,
+          [child]: { linked: false, bound, cut: true, released: true }
+        }
+      },
+      [{ type: 'send', to: 'child', child, message: { op: 'unlink' } }]
+    ];
+  }
   const effects: TreeEffect[] = [];
   const children: Record<ChildKey, ChildLink> = {
     ...state.children,
-    [child]: { linked: true, bound }
+    [child]: {
+      linked: true,
+      bound,
+      ...(prev?.cut === true ? { cut: true } : {})
+    }
   };
   const own: Record<RequestId, OwnRequest> = {};
   const rejoin: TreeMessage[] = [];
@@ -462,11 +487,12 @@ function letGoOf(
   child: ChildKey,
   asNo: boolean,
   outcome: 'released' | 'unreachable',
-  effects: TreeEffect[]
+  effects: TreeEffect[],
+  released = false
 ): TreeStepResult {
   const link = entry(state.children, child);
-  if (link?.linked !== true) return [state, NO_EFFECTS];
-  if (!reachable(link)) {
+  if (link === undefined) return [state, NO_EFFECTS];
+  if (link.linked && !reachable(link)) {
     effects.push({ type: 'clearTimer', timer: { kind: 'childGiveUp', child } });
   }
   const own: Record<RequestId, OwnRequest> = {};
@@ -486,7 +512,15 @@ function letGoOf(
   let next: TreeState = {
     ...state,
     own,
-    children: { ...state.children, [child]: { ...link, linked: false } }
+    children: {
+      ...state.children,
+      [child]: {
+        ...link,
+        linked: false,
+        cut: true,
+        ...(released ? { released: true } : {})
+      }
+    }
   };
   if (asNo) {
     for (const [req, part] of Object.entries(state.parts)) {
@@ -505,17 +539,25 @@ function letGoOf(
   return progress(next, effects);
 }
 
-/** ParentRelease (`release`) and DeliverUnlinkUp. */
+/**
+ * ParentRelease (`release`) and DeliverUnlinkUp. A release also applies to
+ * a child between pages (its page ended, its next one not linked yet),
+ * which this window has not let go of: its next page is told (T13).
+ */
 function onChildUnlinked(
   state: TreeState,
   child: ChildKey,
   release: boolean
 ): TreeStepResult {
-  if (!linked(state, child)) return [state, NO_EFFECTS];
+  const link = entry(state.children, child);
+  if (link === undefined) return [state, NO_EFFECTS];
+  if (!link.linked && (!release || link.cut === true)) {
+    return [state, NO_EFFECTS];
+  }
   const effects: TreeEffect[] = release
     ? [{ type: 'send', to: 'child', child, message: { op: 'unlink' } }]
     : [];
-  return letGoOf(state, child, release, 'released', effects);
+  return letGoOf(state, child, release, 'released', effects, release);
 }
 
 /** ParentGiveUp: the session to the child's page stayed down too long. */
@@ -541,9 +583,7 @@ function onChildSession(
   if (link === undefined || reachable(link) === up) return [state, NO_EFFECTS];
   const children = {
     ...state.children,
-    [child]: up
-      ? { linked: link.linked, bound: link.bound }
-      : { ...link, reachable: false }
+    [child]: up ? withoutReachable(link) : { ...link, reachable: false }
   };
   const effects: TreeEffect[] = [];
   if (!up) {

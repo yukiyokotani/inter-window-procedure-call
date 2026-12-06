@@ -74,6 +74,13 @@ export type ChildLink = {
   readonly bound: boolean;
   /** The session to the child's page is up (model `link`). */
   readonly reachable?: boolean;
+  /** This window let go of the child while its page lived (model `cut`). */
+  readonly cut?: boolean;
+  /**
+   * This page released the child (model `rel`): its next page, or the
+   * session when it is back, is told so, not taken back (T13).
+   */
+  readonly released?: boolean;
 };
 
 /** This window's part in a request its parent passed down (model `rs`). */

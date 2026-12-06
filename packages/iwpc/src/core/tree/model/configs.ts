@@ -83,13 +83,19 @@ export const TREE_CONFIGS: readonly {
   {
     name: 'TreeRelease.cfg',
     bounds: { ...BASE, releasers: ['a'] },
-    tlc: { states: 81_496, depth: 21 },
+    tlc: { states: 91_588, depth: 22 },
+    fast: false
+  },
+  {
+    name: 'TreeReleaseReload.cfg',
+    bounds: { ...BASE, releasers: ['a'], reloaders: ['a'] },
+    tlc: { states: 130_189, depth: 23 },
     fast: false
   },
   {
     name: 'TreeReleaseLeaf.cfg',
     bounds: { ...BASE, releasers: ['g'], forcing: [false], calls: [] },
-    tlc: { states: 41_019, depth: 20 },
+    tlc: { states: 44_578, depth: 20 },
     fast: false
   },
   {
@@ -131,7 +137,7 @@ export const TREE_CONFIGS: readonly {
       forcing: [true],
       calls: []
     },
-    tlc: { states: 55_168, depth: 18 },
+    tlc: { states: 64_214, depth: 19 },
     fast: false
   }
 ];

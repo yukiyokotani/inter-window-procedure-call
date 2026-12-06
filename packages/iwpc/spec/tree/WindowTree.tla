@@ -59,7 +59,8 @@ CONSTANTS
     MaxDrops,       \* session drops between live pages in a behaviour
     MutantReleaseIgnored,
     MutantDropIsEnd,
-    MutantNoGiveUp
+    MutantNoGiveUp,
+    MutantReleaseForgotten
 
 (* The tree: a root r, its children a (and b), a's child g. *)
 W == IF HasB THEN {"r", "a", "b", "g"} ELSE {"r", "a", "g"}
@@ -95,6 +96,9 @@ VARIABLES
     up,       \* [NonRoot -> Seq] child -> parent messages on the edge
     link,     \* [NonRoot -> {"up","down"}] the edge's session (E4)
     drops,    \* session drops so far
+    rel,      \* [NonRoot -> Nat] the parent page that released the child, plus
+              \* one (0: none): that page tells the child's next page, or the
+              \* session when it is back, that the edge is released (T13)
     phase,    \* [Req -> {"none","asking","closing","aborted","done","dead"}]
     target,   \* [Req -> NonRoot \cup {"-"}]
     opage,    \* [Req -> Nat] the asking page of the target's parent
@@ -116,11 +120,11 @@ VARIABLES
     cut       \* [NonRoot -> BOOLEAN] the parent let go of the child while its
               \* page lived: released it, or gave up on it after a drop
 
-vars == <<st, page, reloads, cv, ep, pv, ec, note, down, up, link, drops,
+vars == <<st, page, reloads, cv, ep, pv, ec, note, down, up, link, drops, rel,
           phase, target, opage, forced, rs, fw, cl, got, cd, closedBy, cause,
           consent, skipped, refusing, early, freed, gaveUp, cut>>
 reqVars == <<phase, target, opage, forced, rs, fw, cl, got>>
-edgeVars == <<link, drops>>
+edgeVars == <<link, drops, rel>>
 ghostVars == <<closedBy, cause, consent, skipped, refusing, early, freed, gaveUp,
                cut>>
 
@@ -154,6 +158,9 @@ Dooms(k, c) ==
 
 (* Requests that end when their target's page is seen to end. *)
 EndsWithPage(k) == ~forced[k] \/ MutantForcedEndsWithPage
+
+(* The page of c's parent that released c still lives. *)
+RelLives(c) == rel[c] = page[Par[c]] + 1 /\ st[Par[c]] = "live"
 
 (* Forced closes first, then the parent's own parts, each in request     *)
 (* order (the order the requests reached the parent).                    *)
@@ -253,6 +260,7 @@ TypeOK ==
     /\ cause \in [W -> 0..MaxRequests]
     /\ freed \in [NonRoot -> BOOLEAN] /\ gaveUp \in [NonRoot -> BOOLEAN]
     /\ cut \in [NonRoot -> BOOLEAN]
+    /\ rel \in [NonRoot -> Nat]
 
 Init ==
     /\ st = [w \in W |-> IF w = "r" THEN "live" ELSE "unborn"]
@@ -263,6 +271,7 @@ Init ==
     /\ note = [c \in NonRoot |-> "none"]
     /\ down = [c \in NonRoot |-> << >>] /\ up = [c \in NonRoot |-> << >>]
     /\ link = [c \in NonRoot |-> "up"] /\ drops = 0
+    /\ rel = [c \in NonRoot |-> 0]
     /\ phase = [k \in Req |-> "none"] /\ target = [k \in Req |-> "-"]
     /\ opage = [k \in Req |-> 0] /\ forced = [k \in Req |-> FALSE]
     /\ rs = [k \in Req |-> [w \in W |-> "idle"]]
@@ -288,7 +297,7 @@ Open(w) ==
     /\ st' = [st EXCEPT ![w] = "live"]
     /\ cv' = [cv EXCEPT ![w] = "up"] /\ ep' = [ep EXCEPT ![w] = page[Par[w]]]
     /\ pv' = [pv EXCEPT ![w] = TRUE] /\ ec' = [ec EXCEPT ![w] = page[w]]
-    /\ link' = [link EXCEPT ![w] = "up"] /\ UNCHANGED drops
+    /\ link' = [link EXCEPT ![w] = "up"] /\ UNCHANGED <<drops, rel>>
     /\ UNCHANGED <<page, reloads, note, down, up, cd>>
     /\ UNCHANGED reqVars /\ UNCHANGED ghostVars
 
@@ -437,12 +446,23 @@ ParentDetect(c) ==
     /\ ParentLoses(c) /\ UNCHANGED cut
 
 (* A child waiting for its parent connects to the parent's current page: *)
-(* after its own reload, or (policy "keep") after its parent's.          *)
-Readopt(c) ==
-    /\ cv[c] = "waiting" /\ st[c] = "live" /\ st[Par[c]] = "live"
+(* after its own reload, or (policy "keep") after its parent's. A page    *)
+(* that released the child tells its next page so, and does not take it   *)
+(* back (T13).                                                            *)
+ReadoptReleased(c) ==
+    /\ cv' = [cv EXCEPT ![c] = "up"] /\ ep' = [ep EXCEPT ![c] = page[Par[c]]]
+    /\ ec' = [ec EXCEPT ![c] = page[c]]
+    /\ link' = [link EXCEPT ![c] = "up"] /\ UNCHANGED <<drops, rel>>
+    /\ down' = [down EXCEPT ![c] = << Msg(0, "unlink") >>]
+    /\ up' = [up EXCEPT ![c] = << >>]
+    /\ cd' = [cd EXCEPT ![c] = IF @ = "pending" THEN "settled" ELSE @]
+    /\ UNCHANGED <<st, page, reloads, note, pv>>
+    /\ UNCHANGED reqVars /\ UNCHANGED ghostVars
+
+ReadoptBound(c) ==
     /\ cv' = [cv EXCEPT ![c] = "up"] /\ ep' = [ep EXCEPT ![c] = page[Par[c]]]
     /\ pv' = [pv EXCEPT ![c] = TRUE] /\ ec' = [ec EXCEPT ![c] = page[c]]
-    /\ link' = [link EXCEPT ![c] = "up"] /\ UNCHANGED drops
+    /\ link' = [link EXCEPT ![c] = "up"] /\ UNCHANGED <<drops, rel>>
     /\ down' = [down EXCEPT ![c] = Rejoin(Par[c], c)]
     /\ up' = [up EXCEPT ![c] = << >>]
     /\ cd' = [cd EXCEPT ![c] = IF @ = "pending" THEN "settled" ELSE @]
@@ -461,6 +481,12 @@ Readopt(c) ==
     /\ UNCHANGED <<st, page, reloads, note>>
     /\ UNCHANGED <<target, opage, forced, rs, cl>>
     /\ UNCHANGED ghostVars
+
+Readopt(c) ==
+    /\ cv[c] = "waiting" /\ st[c] = "live" /\ st[Par[c]] = "live"
+    /\ IF RelLives(c) /\ ~MutantReleaseForgotten
+       THEN ReadoptReleased(c)
+       ELSE ReadoptBound(c)
 
 (* Nobody came back in time: a bound child must close, an unbound one is *)
 (* a root from now on.                                                    *)
@@ -704,14 +730,20 @@ Unbind(c, asNo) ==
                    IF target[k] = c /\ phase[k] \in {"asking", "closing"}
                    THEN "released" ELSE phase[k]]
 
+(* Also while the child is between pages (its page ended, its next one   *)
+(* not connected yet): the page that released it remembers, and tells     *)
+(* the next page (Readopt) or the session when it is back (Reconnect).    *)
 ParentRelease(c) ==
-    /\ c \in Releasers /\ pv[c] /\ st[Par[c]] = "live"
+    /\ c \in Releasers /\ st[Par[c]] = "live"
+    /\ \/ pv[c]
+       \/ ~pv[c] /\ ~cut[c] /\ st[c] # "unborn" /\ ep[c] = page[Par[c]]
     /\ Unbind(c, TRUE)
     /\ down' = [down EXCEPT ![c] = Append(@, Msg(0, "unlink"))]
+    /\ rel' = [rel EXCEPT ![c] = page[Par[c]] + 1]
     /\ UNCHANGED <<st, page, reloads, cv, ep, ec, note>>
     /\ UNCHANGED <<target, opage, forced, fw, cl>>
     /\ UNCHANGED <<closedBy, cause, skipped, refusing, early, freed, gaveUp>>
-    /\ UNCHANGED edgeVars
+    /\ UNCHANGED <<link, drops>>
 
 (* The child becomes a root: it lets go of its parts in requests and of   *)
 (* its parent.                                                             *)
@@ -771,6 +803,7 @@ DeliverUnlinkUp(c) ==
 Drop(c) ==
     /\ drops < MaxDrops /\ SessionUp(c)
     /\ drops' = drops + 1 /\ link' = [link EXCEPT ![c] = "down"]
+    /\ UNCHANGED rel
     /\ down' = [down EXCEPT ![c] = << >>] /\ up' = [up EXCEPT ![c] = << >>]
     /\ cd' = [cd EXCEPT ![c] = IF @ = "pending" THEN "settled" ELSE @]
     /\ cv' = IF MutantDropIsEnd /\ c \in Bound
@@ -788,9 +821,10 @@ Reconnect(c) ==
     /\ link' = [link EXCEPT ![c] = "up"]
     /\ down' = [down EXCEPT ![c] =
                   IF pv[c] THEN Resync(p, c)
+                  ELSE IF MutantReleaseForgotten THEN Doomed(c, 1)
                   ELSE Doomed(c, 1) \o << Msg(0, "unlink") >>]
     /\ up' = [up EXCEPT ![c] = Answers(c, 1)]
-    /\ UNCHANGED <<st, page, reloads, cv, ep, pv, ec, note, cd, drops>>
+    /\ UNCHANGED <<st, page, reloads, cv, ep, pv, ec, note, cd, drops, rel>>
     /\ UNCHANGED reqVars /\ UNCHANGED ghostVars
 
 (* The session stayed down past the child's timer: it concludes as if its *)
@@ -938,7 +972,21 @@ ForcedCloseCloses ==
 
 (* P11. A released child is never lost by its former parent: neither that *)
 (* page's end, nor its reload, nor a cascade above it closes the child.  *)
-ReleaseRespected == \A c \in NonRoot : freed[c] => cv[c] # "lost"
+(* Before it has read the release, it is not lost while the page that    *)
+(* released it lives, unless it gave up on a session that stayed down.   *)
+ReleaseRespected ==
+    \A c \in NonRoot :
+        /\ freed[c] => cv[c] # "lost"
+        /\ RelLives(c) /\ ~gaveUp[c] => cv[c] # "lost"
+
+(* P14. A release by a page that lives on reaches the child: it reads it  *)
+(* (across its own reloads and session drops), or gives up on a session   *)
+(* that stayed down, or is a root or closed for another reason.           *)
+ReleaseReaches ==
+    \A c \in NonRoot :
+        [](RelLives(c) /\ st[c] = "live"
+             => <>(freed[c] \/ gaveUp[c] \/ cv[c] = "none" \/ st[c] # "live"
+                   \/ ~RelLives(c)))
 
 (* P12. A session drop is not a page end: a bound child is lost only when *)
 (* its parent's page ended, or when it gave up on a parent it could not   *)
