@@ -148,6 +148,42 @@ for (const noopener of [false, true]) {
   });
 }
 
+test.describe('popup on another site (#82 finding 11)', () => {
+  // `127.0.0.1` and `localhost` are different sites. WebKit reports a
+  // popup closed once it navigates to another site; one opened there from
+  // the start must stay connected.
+  test('connects, stays connected, survives a reload', async ({ page }) => {
+    await parentPage(page);
+    const childUrl = new URL('/child.html', page.url());
+    childUrl.hostname = 'localhost';
+    childUrl.searchParams.set('parentOrigin', new URL(page.url()).origin);
+    const [popup, state] = await Promise.all([
+      page.context().waitForEvent('page'),
+      page.evaluate(
+        ([url, origin]) =>
+          (window as unknown as ParentWindow).t.open({
+            noopener: false,
+            url,
+            origin
+          }),
+        [childUrl.href, childUrl.origin] as const
+      )
+    ]);
+    expect(state).toBe('connected');
+    await expect(popup.locator('body[data-state="connected"]')).toBeAttached();
+    // Several of the parent's 250 ms `closed` polls.
+    await page.waitForTimeout(1_500);
+    expect(await callChild(page, 'still there')).toBe('still there');
+    expect(await callParent(popup, 2, 3)).toBe(5);
+    await popup.reload();
+    await expect(popup.locator('body[data-state="connected"]')).toBeAttached();
+    expect(await callChild(page, 'after reload')).toBe('after reload');
+    expect(
+      await page.evaluate(() => (window as unknown as ParentWindow).t.states)
+    ).toEqual(['reconnecting', 'connected']);
+  });
+});
+
 test.describe('iframe (attach)', () => {
   test.beforeEach(async ({ page }) => parentPage(page));
 

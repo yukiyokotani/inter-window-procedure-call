@@ -8,7 +8,12 @@ export interface ParentTest {
   first: Peer<typeof childApi> | null;
   /** `state[:reason]` for every state change of the child peer. */
   states: string[];
-  open(options: { noopener: boolean }): Promise<string>;
+  /** `url` and `origin` open a child on another origin (default: this one). */
+  open(options: {
+    noopener: boolean;
+    url?: string;
+    origin?: string;
+  }): Promise<string>;
   attach(src: string, origin?: string): Promise<string>;
   /** Starts a call that never settles; its error name lands in `pending`. */
   hang(): void;
@@ -44,12 +49,13 @@ const t: ParentTest = {
   first: null,
   states: [],
   pending: null,
-  async open({ noopener }) {
-    const peer = await iwpc.open('/child.html', {
+  async open({ noopener, url, origin }) {
+    const peer = await iwpc.open(url ?? '/child.html', {
       remote: childApi,
       noopener,
       width: 400,
-      height: 300
+      height: 300,
+      ...(origin === undefined ? {} : { origin })
     });
     return adopt(peer);
   },

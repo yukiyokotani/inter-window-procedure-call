@@ -475,7 +475,9 @@ reload and navigation; a `BroadcastChannel` post from `pagehide` is lost
 in WebKit about 1 time in 6 to 12 on close or navigation; a Web Lock held
 for a page's life is granted to a waiter within about 20 ms of close,
 reload, navigation and (Chromium) crash; WebKit severs a window reference
-when either side navigates to another site (it reads `closed: true`).
+when either side navigates to another site (it reads `closed: true`), and
+Chromium and WebKit give the page reached that way no `opener`; a popup
+opened on another site from the start keeps both (#82 finding 11).
 
 ### Terms
 
