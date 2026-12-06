@@ -73,8 +73,7 @@ async function detection(parent: Page, id: string, since: number) {
 for (const mode of MODES) {
   test.describe(`${mode.name}: a child whose thread hangs`, () => {
     test('heartbeat ends the session, the pending call rejects, the same peer recovers', async ({
-      page,
-      browserName
+      page
     }, info) => {
       await labParent(page);
       const child = await openChild(page, 'c', {
@@ -86,18 +85,34 @@ for (const mode of MODES) {
       expect((await call(page, 'c', 'echo', { v: 1 })).ok).toBe(true);
 
       const since = await labNow(page);
-      // Only Chromium puts a noopener child in its own process; elsewhere the
-      // parent's thread is blocked as long as the child's.
-      const own = browserName === 'chromium' && mode.open.noopener;
-      const pending = call(page, 'c', 'sleep', { ms: own ? 60_000 : 8_000 });
+      // Whether the parent shares the child's thread depends on the engine
+      // and the platform (WebKit gives a noopener child its own on Linux,
+      // not on macOS), so measure it: the longest gap between the parent's
+      // own 50 ms ticks while the child hangs.
+      await page.evaluate(() => {
+        const w = window as unknown as { gap: number };
+        let last = performance.now();
+        w.gap = 0;
+        setInterval(() => {
+          const now = performance.now();
+          w.gap = Math.max(w.gap, now - last);
+          last = now;
+        }, 50);
+      });
+      const pending = call(page, 'c', 'sleep', { ms: 8_000 });
       void hang(child, 7_000);
       const result = await pending;
       const lost = await detection(page, 'c', since);
+      const gap = await page.evaluate(
+        () => (window as unknown as { gap: number }).gap
+      );
+      const own = gap < 1_000;
       measure(info, `${mode.name}: child hung 7 s, hb 1000/3000`, {
         detectedAfterMs: lost?.ms,
         state: lost?.state,
         pendingCallRejectedAfterMs: result.ms,
-        pendingCall: result.ok ? 'ok' : result.error
+        pendingCall: result.ok ? 'ok' : result.error,
+        parentLongestTickGapMs: Math.round(gap)
       });
       if (own) {
         // Heartbeat timeout counts from the last answer, so detection is
