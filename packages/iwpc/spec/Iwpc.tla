@@ -60,7 +60,8 @@ CONSTANTS
     MutantSharedIdSpace,    \* $/connect ids and call ids are drawn from one space
     MutantTimeoutNoCancel,  \* a call's timeout sends no $/cancel
     MutantSilentHeartbeat,  \* a heartbeat timeout ends the session without telling the other side
-    MutantReconnectGivesUp  \* a reconnecting child closes when its handshake timer fires
+    MutantReconnectGivesUp, \* a reconnecting child closes when its handshake timer fires
+    MutantNoReady           \* the parent is connected as soon as it accepts a $/connect (no $/ready)
 
 ASSUME
     /\ MaxEpoch \in Nat \ {0}
@@ -128,15 +129,16 @@ VARIABLES
     loud,       \* [Roles -> BOOLEAN]  the peer sent something while closed
     faults,     \* session messages lost or duplicated so far
     firstPage,  \* (PinChild) epoch of the first child page this parent page accepted
-    quit        \* the live child page closed itself while reconnecting (its handshake timer)
+    quit,       \* the live child page closed itself while reconnecting (its handshake timer)
+    lostOn      \* <<link, type>> of every session message lost (a fault)
 
 vars == <<epoch, pageAlive, pepoch, frozen, freezes, st, link, calls, issued,
           handlers, seen, attempt, sends, accepted, pinned, open, nextLink, hs,
           hsBack, held, chan, nextUid, aborts, answers, runs, loud, faults, firstPage,
-          quit>>
+          quit, lostOn>>
 
 \* Variables no peer action touches (the pages, the fault budget, the ghost pin).
-envVars == <<epoch, pageAlive, pepoch, frozen, freezes, faults, firstPage, quit>>
+envVars == <<epoch, pageAlive, pepoch, frozen, freezes, faults, firstPage, quit, lostOn>>
 
 -----------------------------------------------------------------------------
 (* Helpers *)
@@ -189,6 +191,17 @@ Readable(r, g) == MutantSharedChannel \/ g = link[r]
 
 \* The other side is not on r's link: no $/ping answer will ever come.
 PeerAway(r) == ~(st[Other(r)] = "connected" /\ link[Other(r)] = link[r])
+
+\* The parent has offered link[parent] with a $/connect result and waits for
+\* the child's $/ready on it (rule R20).  It is not connected until then.
+Offered == st["parent"] \in {"connecting", "reconnecting"} /\ link["parent"] # 0
+
+\* A $/ready from the child is next on the parent's offered link g.
+ReadyNext(g) ==
+    /\ chan[g]["parent"] # <<>>
+    /\ Head(chan[g]["parent"]).t = "ready"
+    /\ g = link["parent"]
+    /\ Offered
 Acceptable(r, g) == Readable(r, g) /\ st[r] = "connected"
 
 \* A message on link g reaches r only once r holds g's port: the parent
@@ -268,6 +281,7 @@ Init ==
     /\ faults = 0
     /\ firstPage = 0
     /\ quit = FALSE
+    /\ lostOn = {}
 
 -----------------------------------------------------------------------------
 (* step() events: caller side *)
@@ -443,12 +457,24 @@ RecvBye(r, g) ==
     /\ UNCHANGED <<envVars, issued, accepted, pinned, nextLink, hs, hsBack, held,
                    nextUid, answers, runs, loud>>
 
+\* inbound $/ready (parent) on the link it offered: the child has taken the
+\* link, the session is confirmed and the parent is connected (R20).
+RecvReady(g) ==
+    /\ Runs("parent")
+    /\ ReadyNext(g)
+    /\ st' = [st EXCEPT !["parent"] = "connected"]
+    /\ chan' = Pop(chan, g, "parent")
+    /\ UNCHANGED <<envVars, link, calls, issued, handlers, seen, attempt, sends,
+                   accepted, pinned, open, nextLink, hs, hsBack, held, nextUid,
+                   aborts, answers, runs, loud>>
+
 \* any session message on a transport that is not current, or while not
 \* connected: dropped (rule R2).
 RecvStale(r, g) ==
     /\ Runs(r)
     /\ HasMsg(r, g)
     /\ ~Acceptable(r, g)
+    /\ ~(r = "parent" /\ ReadyNext(g))
     /\ chan' = Pop(chan, g, r)
     /\ UNCHANGED <<envVars, st, link, calls, issued, handlers, seen, attempt,
                    sends, accepted, pinned, open, nextLink, hs, hsBack, held, nextUid,
@@ -460,7 +486,7 @@ RecvStale(r, g) ==
 Dispose(r) ==
     /\ Runs(r)
     /\ st[r] # "closed"
-    /\ LET bye == IF st[r] = "connected"
+    /\ LET bye == IF link[r] # 0
                   THEN Post(chan, link[r], Other(r), Msg("bye", NoId, 0, link[r]))
                   ELSE chan
        IN chan' = bye
@@ -522,14 +548,14 @@ Suspend(r) ==
     /\ IF MutantFreezeKeepsSession
        THEN /\ open' = open \ {link[r]}
             /\ UNCHANGED <<st, link, calls, handlers, seen, aborts, chan, attempt, sends>>
-       ELSE IF st[r] = "connected"
+       ELSE IF link[r] # 0
             THEN /\ chan' = Post(chan, link[r], Other(r), Msg("byeS", NoId, 0, link[r]))
                  /\ EndSession(r, "lost")
-                 /\ st' = [st EXCEPT ![r] = "reconnecting"]
+                 /\ st' = [st EXCEPT ![r] = IF @ = "connected" THEN "reconnecting" ELSE @]
                  /\ UNCHANGED <<attempt, sends>>
             ELSE UNCHANGED <<st, link, calls, handlers, seen, aborts, open, chan,
                              attempt, sends>>
-    /\ UNCHANGED <<epoch, pageAlive, pepoch, faults, firstPage, quit, issued, accepted,
+    /\ UNCHANGED <<epoch, pageAlive, pepoch, faults, lostOn, firstPage, quit, issued, accepted,
                    pinned, nextLink, hs, hsBack, held, nextUid, answers, runs, loud>>
 
 \* resume: pageshow with `persisted` (environment Restore).  A child that is
@@ -544,7 +570,7 @@ Resume(r) ==
           /\ ~MutantFreezeKeepsSession
        THEN NextAttempt(st["child"])
        ELSE UNCHANGED <<st, attempt, sends>>
-    /\ UNCHANGED <<epoch, pageAlive, pepoch, freezes, faults, firstPage, quit, link,
+    /\ UNCHANGED <<epoch, pageAlive, pepoch, freezes, faults, lostOn, firstPage, quit, link,
                    calls, issued, handlers, seen, accepted, pinned, open,
                    nextLink, hs, hsBack, held, chan, nextUid, aborts, answers, runs,
                    loud>>
@@ -577,7 +603,7 @@ ChildHandshakeTimeout ==
             /\ UNCHANGED <<attempt, sends>>
        ELSE /\ NextAttempt("reconnecting")
             /\ UNCHANGED quit
-    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, faults, firstPage,
+    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, faults, lostOn, firstPage,
                    link, calls, issued, handlers, seen, accepted, pinned, open,
                    nextLink, hs, hsBack, held, chan, nextUid, aborts, answers, runs,
                    loud>>
@@ -588,8 +614,14 @@ ParentHandshakeTimeout ==
     /\ Runs("parent")
     /\ st["parent"] = "connecting"
     /\ st' = [st EXCEPT !["parent"] = "closed"]
-    /\ UNCHANGED <<envVars, link, calls, issued, handlers, seen, attempt, sends,
-                   accepted, pinned, open, nextLink, hs, hsBack, held, chan, nextUid,
+    \* A link it offered and the child may have taken gets a final $/bye (R20).
+    /\ chan' = IF link["parent"] # 0
+               THEN Post(chan, link["parent"], "child", Msg("bye", NoId, 0, link["parent"]))
+               ELSE chan
+    /\ open' = open \ {link["parent"]}
+    /\ link' = [link EXCEPT !["parent"] = 0]
+    /\ UNCHANGED <<envVars, calls, issued, handlers, seen, attempt, sends,
+                   accepted, pinned, nextLink, hs, hsBack, held, nextUid,
                    aborts, answers, runs, loud>>
 
 \* A pinned parent serves only the child page it accepted first (R14).
@@ -608,6 +640,12 @@ RecvConnect(e) ==
            g == nextLink
            reaches == pageAlive /\ ~frozen["child"]
        IN /\ hs' = [hs EXCEPT ![e] = Tail(@)]
+          \* The link it leaves gets a suspended $/bye: a child still on it
+          \* reconnects even if the result that would heal it is lost (R20).
+          /\ chan' = IF link["parent"] # 0 /\ ~MutantNoReady
+                     THEN Post(chan, link["parent"], "child",
+                               Msg("byeS", NoId, 0, link["parent"]))
+                     ELSE chan
           /\ calls' = [calls EXCEPT !["parent"] = RejectAll("parent", "lost")]
           /\ aborts' = AbortAll("parent")
           /\ handlers' = [handlers EXCEPT !["parent"] = {}]
@@ -615,15 +653,17 @@ RecvConnect(e) ==
           /\ open' = (IF MutantKeepOldLink THEN open ELSE open \ {link["parent"]})
                      \cup (IF reaches THEN {g} ELSE {})
           /\ link' = [link EXCEPT !["parent"] = g]
-          /\ st' = [st EXCEPT !["parent"] = "connected"]
+          /\ st' = [st EXCEPT !["parent"] =
+                       IF MutantNoReady THEN "connected"
+                       ELSE IF @ = "connected" THEN "reconnecting" ELSE @]
           /\ accepted' = cid
           /\ pinned' = IF PinChild /\ pinned = 0 THEN cid[1] ELSE pinned
           /\ firstPage' = IF PinChild /\ firstPage = 0 THEN cid[1] ELSE firstPage
           /\ nextLink' = nextLink + 1
           /\ hsBack' = IF reaches THEN Append(hsBack, [cid |-> cid, link |-> g])
                        ELSE hsBack
-    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, faults, quit, issued,
-                   attempt, sends, held, chan, nextUid, answers, runs, loud>>
+    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, faults, lostOn, quit, issued,
+                   attempt, sends, held, nextUid, answers, runs, loud>>
 
 \* inbound $/connect (parent), ignored: a retry of the attempt it already
 \* accepted, another page than the pinned one, or the parent is closed.  No
@@ -655,8 +695,12 @@ RecvConnectResult ==
     /\ link' = [link EXCEPT !["child"] = Head(hsBack).link]
     /\ held' = held \cup {Head(hsBack).link}
     /\ hsBack' = Tail(hsBack)
+    \* Its first message on the link confirms the session to the parent (R20).
+    /\ chan' = IF MutantNoReady THEN chan
+               ELSE Post(chan, Head(hsBack).link, "parent",
+                         Msg("ready", NoId, 0, Head(hsBack).link))
     /\ UNCHANGED <<envVars, calls, issued, handlers, seen, attempt, sends,
-                   accepted, pinned, open, nextLink, hs, chan, nextUid, aborts,
+                   accepted, pinned, open, nextLink, hs, nextUid, aborts,
                    answers, runs, loud>>
 
 \* inbound $/connect result (child) while connected: the parent (or a new
@@ -713,7 +757,7 @@ ChildReload ==
     /\ hsBack' = <<>>
     /\ held' = {}
     /\ quit' = FALSE
-    /\ UNCHANGED <<pageAlive, pepoch, freezes, faults, firstPage, accepted,
+    /\ UNCHANGED <<pageAlive, pepoch, freezes, faults, lostOn, firstPage, accepted,
                    pinned, nextLink, hs, nextUid, aborts, answers, runs, loud>>
 
 \* The child page vanishes for good without a word (crash, killed, window
@@ -731,7 +775,7 @@ ChildGone ==
     /\ hsBack' = <<>>
     /\ held' = {}
     /\ chan' = [g \in Links |-> [chan[g] EXCEPT !["child"] = <<>>]]
-    /\ UNCHANGED <<epoch, pepoch, freezes, faults, firstPage, quit, issued, attempt,
+    /\ UNCHANGED <<epoch, pepoch, freezes, faults, lostOn, firstPage, quit, issued, attempt,
                    sends, accepted, pinned, nextLink, hs, nextUid, aborts,
                    answers, runs, loud>>
 
@@ -743,7 +787,7 @@ ChildGone ==
 \* in flight to it, on its links and on the handshake path, is lost.
 ParentReload ==
     /\ pepoch < MaxParentEpoch
-    /\ LET bye == IF st["parent"] = "connected" /\ ~frozen["parent"]
+    /\ LET bye == IF link["parent"] # 0 /\ ~frozen["parent"]
                   THEN Post(chan, link["parent"], "child",
                             Msg("bye", NoId, 0, link["parent"]))
                   ELSE chan
@@ -762,7 +806,7 @@ ParentReload ==
     /\ open' = {}
     /\ hs' = [e \in Epochs |-> <<>>]
     /\ loud' = [loud EXCEPT !["parent"] = FALSE]
-    /\ UNCHANGED <<epoch, pageAlive, freezes, faults, quit, attempt, sends, nextLink,
+    /\ UNCHANGED <<epoch, pageAlive, freezes, faults, lostOn, quit, attempt, sends, nextLink,
                    hsBack, held, nextUid, aborts, answers, runs>>
 
 \* A posted $/connect is lost because the parent is not listening: not yet
@@ -782,6 +826,7 @@ LoseMessage(g, r) ==
     /\ HasMsg(r, g)
     /\ chan' = Pop(chan, g, r)
     /\ faults' = faults + 1
+    /\ lostOn' = lostOn \cup {<<g, Head(chan[g][r]).t>>}
     /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, firstPage, quit, st, link,
                    calls, issued, handlers, seen, attempt, sends, accepted,
                    pinned, open, nextLink, hs, hsBack, held, nextUid, aborts, answers,
@@ -795,9 +840,22 @@ DuplicateMessage(g, r) ==
     /\ Head(chan[g][r]).t \in {"req", "res", "cancel"}
     /\ chan' = [chan EXCEPT ![g][r] = <<Head(@)>> \o @]
     /\ faults' = faults + 1
-    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, firstPage, quit, st, link,
+    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, firstPage, quit, lostOn, st, link,
                    calls, issued, handlers, seen, attempt, sends, accepted,
                    pinned, open, nextLink, hs, hsBack, held, nextUid, aborts, answers,
+                   runs, loud>>
+
+\* Fault: a $/connect result is lost on its way to the child (a dropped
+\* BroadcastChannel message, a custom transport that throws or drops).
+\* Unlike LoseMessage it excuses nothing: the handshake must converge.
+LoseResult ==
+    /\ faults < MaxFaults
+    /\ hsBack # <<>>
+    /\ hsBack' = Tail(hsBack)
+    /\ faults' = faults + 1
+    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, firstPage, quit, lostOn,
+                   st, link, calls, issued, handlers, seen, attempt, sends, accepted,
+                   pinned, open, nextLink, hs, held, chan, nextUid, aborts, answers,
                    runs, loud>>
 
 -----------------------------------------------------------------------------
@@ -809,6 +867,7 @@ Deliver(r) ==
         \/ RecvCancel(r, g)
         \/ RecvBye(r, g)
         \/ RecvStale(r, g)
+        \/ r = "parent" /\ RecvReady(g)
 
 Handshake ==
     \/ \E e \in Epochs : RecvConnect(e) \/ RecvConnectDuplicate(e)
@@ -837,6 +896,7 @@ Next ==
     \/ ParentReload
     \/ \E e \in Epochs : ConnectLost(e)
     \/ \E g \in Links, r \in Roles : LoseMessage(g, r) \/ DuplicateMessage(g, r)
+    \/ LoseResult
 
 (***************************************************************************)
 (* Fairness: what the protocol may rely on.  Messages in flight are        *)
@@ -883,6 +943,7 @@ TypeOK ==
     /\ nextUid \in 1..(MaxUid + 1)
     /\ faults \in 0..MaxFaults
     /\ quit \in BOOLEAN
+    /\ lostOn \subseteq Links \X {"req", "res", "cancel", "bye", "byeS", "ready"}
 
 \* Every call settles at most once, and a settled call has settled exactly once.
 SettleOnce ==
@@ -906,14 +967,22 @@ GaveUp(u) ==
 \* A handler for call u runs and its signal has not been aborted.
 Unaborted(u) == \E r \in Roles : \E h \in handlers[r] : h.uid = u /\ ~h.aborted
 
+\* The handler for call u runs on a page that is frozen.
+CalleeFrozen(u) == \E r \in Roles : frozen[r] /\ \E h \in handlers[r] : h.uid = u
+
+\* A $/cancel was lost on the session of the handler for call u.
+CancelLost(u) ==
+    \E r \in Roles : \E h \in handlers[r] : h.uid = u /\ <<h.sess, "cancel">> \in lostOn
+
 \* Once the caller gives up on a call, the callee's handler for it is
-\* eventually aborted (or ends, or its page goes away or into the cache),
-\* when no message is lost (rule R17).
+\* eventually aborted (or ends), unless its page goes away or into the
+\* back/forward cache, or the $/cancel for it is lost (rule R17).  The
+\* caller's own page freezing excuses nothing: it ends its session with a
+\* suspended $/bye, which aborts the handler.
 GiveUpReachesHandler ==
-    MaxFaults = 0 =>
-        \A u \in Uids :
-            (GaveUp(u) /\ Unaborted(u))
-                ~> (~Unaborted(u) \/ ~pageAlive \/ frozen["parent"] \/ frozen["child"])
+    \A u \in Uids :
+        (GaveUp(u) /\ Unaborted(u))
+            ~> (~Unaborted(u) \/ ~pageAlive \/ CalleeFrozen(u) \/ CancelLost(u))
 
 \* Every call that is pending eventually settles (or its page is gone).
 EventualSettle ==
@@ -944,14 +1013,28 @@ Converged ==
     /\ st["child"] = "connected"
     /\ link["parent"] = link["child"]
 
-\* Eventually, for good, both sides are connected on the same link, or one
-\* side has closed (the child not of its own accord while reconnecting),
-\* or the child page is gone, or a page stays in the back/forward cache (a
-\* page frozen for good is as gone as a vanished one).
+\* A session message of type in ts was lost on a current link of either
+\* side, and the heartbeat, which is sure to notice, is not on both sides.
+LostOnSession(ts) ==
+    /\ \E p \in lostOn : p[1] \in {link["parent"], link["child"]} /\ p[2] \in ts
+    /\ Heartbeat # Roles
+AnyType == {"req", "res", "cancel", "bye", "byeS", "ready"}
+
+\* Eventually, for good, both sides are connected on the same link, or the
+\* side that is not connected is not left behind: the parent has closed and
+\* the child is not connected, or the child has closed (not of its own
+\* accord while reconnecting) and the parent is not connected; or the child
+\* page is gone, or a page stays in the back/forward cache (a page frozen
+\* for good is as gone as a vanished one).  A side left connected across
+\* from a closed one is excused only by a lost session message, and a
+\* session the parent never confirmed only by a lost $/ready (R20), both
+\* only without the heartbeat on both sides.
 HandshakeConverges ==
     <>[](\/ Converged
-         \/ st["parent"] = "closed"
+         \/ LostOnSession({"ready"})
+         \/ st["parent"] = "closed" /\ (st["child"] # "connected" \/ LostOnSession(AnyType))
          \/ st["child"] = "closed" /\ ~quit
+            /\ (st["parent"] # "connected" \/ LostOnSession(AnyType))
          \/ ~pageAlive
          \/ frozen["parent"]
          \/ frozen["child"])

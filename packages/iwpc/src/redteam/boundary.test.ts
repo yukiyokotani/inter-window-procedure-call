@@ -79,6 +79,7 @@ async function hostileChild(handlers: Partial<Handlers<typeof api>> = {}) {
     method: '$/connect',
     params: { protocol: 1, epoch: 'evil' }
   });
+  raw.send({ jsonrpc: '2.0', method: '$/ready' });
   await peer;
   inbox.length = 0;
   const response = async (id: string) => {

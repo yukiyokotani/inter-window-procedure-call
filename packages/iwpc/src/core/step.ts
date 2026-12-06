@@ -19,6 +19,7 @@ import type {
   CallRef,
   ChildState,
   Connected,
+  Connection,
   HandlerOutcome,
   HandlerRef,
   Inbound,
@@ -276,17 +277,18 @@ function onResponse(
     return [state, [protocolError('nullIdFailure', message)]];
   }
   if (session.ping !== null && id === session.ping) {
-    const next = withSession(state, { ...session, ping: null });
     if (message.kind === 'success' && message.result === null) {
       const heartbeat = state.heartbeat;
       return [
-        next,
+        withSession(state, { ...session, ping: null }),
         heartbeat === null
           ? NO_EFFECTS
           : [arm(HEARTBEAT_TIMEOUT, heartbeat.timeout)]
       ];
     }
-    return [next, [protocolError('invalidPong', message)]];
+    // An invalid answer is no answer: the ping stays out, no new one is
+    // sent, and the heartbeat timeout runs on (#82, finding 3).
+    return [state, [protocolError('invalidPong', message)]];
   }
   const call = session.pending.find((c) => c.id === id);
   // An unknown, late or duplicate id is ignored (NoStaleDelivery).
@@ -494,9 +496,18 @@ function onReceived(
     }
     return [state, effects];
   }
+  const message = inbound.message;
+  // RecvReady: the child took the transport this parent offered (R20).
+  if (
+    state.role === 'parent' &&
+    offeredOf(conn) === transport &&
+    message.kind === 'notification' &&
+    message.method === ReservedMethod.Ready
+  ) {
+    return onReady(state, transport);
+  }
   // RecvStale
   if (!acceptable) return [state, NO_EFFECTS];
-  const message = inbound.message;
   switch (message.kind) {
     case 'request':
       return onRequest(state, conn, message);
@@ -530,6 +541,26 @@ function onReceived(
       exhaustive(message);
       return [state, NO_EFFECTS];
   }
+}
+
+/**
+ * `RecvReady(g)`: the parent's offered transport is now its session, and
+ * the parent is connected (R20).
+ */
+function onReady(state: ParentState, transport: TransportId): StepResult {
+  const was = state.conn.status;
+  const next: ParentState = {
+    ...state,
+    conn: { status: 'connected', session: newSession(transport) }
+  };
+  return [
+    next,
+    [
+      ...(was === 'connecting' ? [clear(HANDSHAKE)] : []),
+      ...startSessionTimers(next),
+      stateChanged('connected')
+    ]
+  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -616,10 +647,17 @@ function onSuspend(state: PeerState): StepResult {
     case 'connecting':
     case 'reconnecting':
       // The parent waits as it is; its handshake timer (if any) fires after
-      // the page is restored.
-      if (state.role === 'parent' || state.suspended) {
-        return [state, NO_EFFECTS];
+      // the page is restored. A transport it offered is given up, with a
+      // suspended `$/bye` in case the child already took it (R13, R20).
+      if (state.role === 'parent') {
+        const offered = conn.offered;
+        if (offered === undefined) return [state, NO_EFFECTS];
+        return [
+          { ...state, conn: { status: conn.status } },
+          withdraw(offered, true)
+        ];
       }
+      if (state.suspended) return [state, NO_EFFECTS];
       return [{ ...state, suspended: true }, clearAttemptTimers(state)];
     default:
       exhaustive(conn);
@@ -652,6 +690,9 @@ function onDispose(state: PeerState): StepResult {
       break;
     case 'connecting':
     case 'reconnecting':
+      if (conn.offered !== undefined) {
+        effects.push(...withdraw(conn.offered, false));
+      }
       effects.push(...clearAttemptTimers(state));
       break;
     default:
@@ -776,6 +817,10 @@ function onHandshakeTimeout(state: PeerState): StepResult {
   }
   const effects: PeerEffect[] =
     state.role === 'child' ? [clear(CONNECT_RETRY)] : [];
+  // A parent tells the child it offered a transport to, if the child took
+  // it, that there is no session after all (R20).
+  const offered = offeredOf(state.conn);
+  if (offered !== undefined) effects.push(...withdraw(offered, false));
   effects.push(stateChanged('closed', 'handshakeTimeout'));
   return [closed(state), effects];
 }
@@ -806,19 +851,31 @@ function onParentHandshake(state: ParentState, inbound: Inbound): StepResult {
   ) {
     return [state, NO_EFFECTS];
   }
-  // RecvConnect: end the session (R8), open a new transport (R1), reply.
+  // RecvConnect: end the session (R8), open a new transport (R1), reply,
+  // and wait for the child's `$/ready` on it (R20). The transport it leaves
+  // gets a suspended `$/bye`, so that a child still on it reconnects even if
+  // the result that would heal it (R7) is lost.
   const conn = state.conn;
   const effects: PeerEffect[] = [];
+  let status: 'connecting' | 'reconnecting';
   switch (conn.status) {
     case 'connected':
       effects.push(
-        ...endSession(conn, 'connectionLost', state.heartbeat !== null)
+        send(
+          conn.session.transport,
+          notification(ReservedMethod.Bye, { suspended: true })
+        ),
+        ...endSession(conn, 'connectionLost', state.heartbeat !== null),
+        stateChanged('reconnecting')
       );
+      status = 'reconnecting';
       break;
     case 'connecting':
-      effects.push(clear(HANDSHAKE));
-      break;
     case 'reconnecting':
+      if (conn.offered !== undefined) {
+        effects.push(...withdraw(conn.offered, true));
+      }
+      status = conn.status;
       break;
     default:
       exhaustive(conn);
@@ -841,10 +898,8 @@ function onParentHandshake(state: ParentState, inbound: Inbound): StepResult {
     accepted: message.id,
     pinned: state.pin ? (state.pinned ?? childEpoch) : null,
     nextTransport: transport + 1,
-    conn: { status: 'connected', session: newSession(transport) }
+    conn: { status, offered: transport }
   };
-  effects.push(...startSessionTimers(next));
-  if (conn.status !== 'connected') effects.push(stateChanged('connected'));
   return [next, effects];
 }
 
@@ -884,6 +939,8 @@ function onChildHandshake(
       [
         ...clearAttemptTimers(state),
         { type: 'openTransport', transport: offered, connectId: message.id },
+        // Confirms the session to the parent (R20).
+        send(offered, notification(ReservedMethod.Ready)),
         ...startSessionTimers(next),
         stateChanged('connected')
       ]
@@ -962,6 +1019,26 @@ function onHeartbeat(state: PeerState): StepResult {
 
 // ---------------------------------------------------------------------------
 // Helpers
+
+/** The transport a (re)connecting parent offered and waits on, if any. */
+function offeredOf(conn: Connection): TransportId | undefined {
+  return conn.status === 'connecting' || conn.status === 'reconnecting'
+    ? conn.offered
+    : undefined;
+}
+
+/** Give up an offered transport: a `$/bye` on it, then close it (R20). */
+function withdraw(transport: TransportId, suspended: boolean): PeerEffect[] {
+  return [
+    send(
+      transport,
+      suspended
+        ? notification(ReservedMethod.Bye, { suspended: true })
+        : notification(ReservedMethod.Bye)
+    ),
+    { type: 'closeTransport', transport }
+  ];
+}
 
 function isHandshaking(state: PeerState): boolean {
   return (

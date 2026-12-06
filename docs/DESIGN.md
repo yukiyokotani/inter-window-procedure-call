@@ -123,6 +123,7 @@ Reserved methods use the `$/` prefix; user contracts may not define them.
 | method      | kind         | direction       | purpose                                                                                     |
 | ----------- | ------------ | --------------- | ------------------------------------------------------------------------------------------- |
 | `$/connect` | request      | child → parent  | handshake; params `{ protocol: 1, epoch: string }`, result `{ protocol: 1, epoch: string }` |
+| `$/ready`   | notification | child → parent  | the child's first message on the session transport a `$/connect` result offered (R20)       |
 | `$/cancel`  | notification | caller → callee | params `{ id }`; callee aborts the handler's `AbortSignal`                                  |
 | `$/ping`    | request      | either          | liveness probe; result `null`                                                               |
 | `$/bye`     | notification | either          | graceful close (sent on `pagehide` and `dispose`)                                           |
@@ -196,7 +197,9 @@ initiates, because only the child knows when its own page is ready.
 `targetOrigin`. The parent accepts it only if `event.source` is the window it
 opened / attached and `event.origin` is the allowed origin. The parent replies
 with the `$/connect` result and transfers one end of a new `MessageChannel`.
-All later traffic uses the port.
+All later traffic uses the port. The child's first message on it is
+`$/ready`; the parent counts as connected (and `open()` / `attach()` /
+`connect()` resolve) only once that arrives (R20).
 
 The result goes to whatever page the child window shows when it arrives,
 which may be a page the window navigated to after posting `$/connect` (and
@@ -212,6 +215,20 @@ the first page's secret: a `$/connect` with another secret is dropped
 before the core sees it, so a page that learned the first page's epoch from
 a result cannot pass for it (#82, finding 7). An unwrapped `$/connect` is
 not from an iwpc child and is ignored.
+
+The proof sits below the core and adds no state to the model: a session
+transport whose proof fails or does not come within `PROOF_TIMEOUT` is,
+for `step`, a transport that closed (`TransportClosed`), at most 10 s
+after it was offered. It does not replace `$/ready` (R20). The proof is
+the window adapter's, so the broadcast and custom transports have none,
+and before R20 a parent was `connected` at accept: for a child that gave
+up (#82, finding 2) the proof's timeout turned "connected forever" into
+`reconnecting` after 10 s, with `open()` already resolved. Since the
+proof and `$/ready` travel in that order on the same port, a parent now
+becomes connected only after both, and a transport it offered but whose
+proof failed is closed while it is still `connecting` or `reconnecting`,
+which `step` ignores (its handshake timer, or a newer `$/connect`, ends
+the wait).
 
 **Broadcast handshake (`noopener`).** The parent generates a connection id and
 adds it to the child URL as the `__iwpc` query parameter. Both sides open the
@@ -300,6 +317,19 @@ authoritative; its README gives the counterexample behind each rule.
   applies. A parent that was unresponsive for longer than the handshake
   timeout is found again once it runs (#37).
 
+- **R20** The parent is connected only once the child confirms: after
+  accepting a `$/connect` it stays `connecting` (or `reconnecting`) on the
+  transport it offered, its handshake timer running, until the child's
+  `$/ready` arrives on it. A parent that gives up an offered transport (its
+  handshake timeout, dispose, `pagehide`, a freeze, a newer `$/connect`)
+  sends `$/bye` on it, suspended for a freeze or a newer `$/connect`; a
+  connected parent that accepts a newer `$/connect` sends a suspended
+  `$/bye` on the session it ends. Without this a child that gave up (its
+  handshake timer, `dispose()`) or never got the result left the parent
+  `connected` to nobody (#82, findings 2 and 4). A lost `$/ready` (only a
+  lossy custom transport loses one) leaves the child connected and the
+  parent waiting; the heartbeat on the child notices.
+
 **Reload.** A reloaded child has a new `epoch` and sends `$/connect` again.
 The parent keeps the same `Peer` object, rejects every pending outbound call
 with `IwpcConnectionLostError`, aborts every in-flight inbound handler, and
@@ -329,13 +359,16 @@ parent–child pair is therefore the modelled system on its own
 (`heartbeat: { interval, timeout }`): a ping goes out every `interval` unless
 one is unanswered; the session is lost when no valid answer (exactly `null`)
 came for `timeout`, counted from the session start and from the last valid
-answer. `timeout` must therefore exceed `interval` (`RangeError` otherwise); a
+answer. Any other answer (an error, a result other than `null`) is reported
+as a protocol error and counts as none: the ping stays unanswered, so no new
+one is sent and the timeout runs on (#82, finding 3). `timeout` must therefore exceed `interval` (`RangeError` otherwise); a
 slow answer can end a healthy session, which the model allows: the side that
 gives up says so with a suspended `$/bye`, and both reconnect (R18). The shell
 lets the timeout count only once a ping has gone unanswered for
 `timeout - interval`, and lets a timeout that fires late (the page was
 throttled, frozen or busy) wait once more so that answers queued behind it
-are read first (#36); both are a timer firing late, which the model allows.
+are read first (#36); both are a timer firing late, which the model allows,
+and each happens at most once per period, so the timeout counts in the end.
 Regardless of
 how a peer disappears, every call ends through its own timeout at the latest
 (default 30 s).
@@ -384,7 +417,7 @@ Properties the model must establish (the verification work refines these):
 - **ClosedIsQuiet** — after `closed`: nothing is sent, no handler starts, no
   call is pending, no timer is armed.
 - **HandshakeConverges** — both sides reach `connected` in the same epoch or
-  the initiator fails; duplicate/late `$/connect` never yields two live
+  one side closes and the other is not left `connected` (R20); duplicate/late `$/connect` never yields two live
   transports for one peer; a reload converges to the new epoch; a heartbeat
   on one side only brings both sides back (R18), and a reconnecting child
   does not give up on its own (R19).
@@ -397,7 +430,7 @@ Properties the model must establish (the verification work refines these):
   page it accepted.
 - **GiveUpReachesHandler** (liveness) — once a caller gives up on a call
   (timeout or abort), the callee's handler for it is eventually aborted,
-  when no message is lost.
+  unless its `$/cancel` is lost or the callee's page is gone or frozen.
 - **IdSpaces** — no call of a child page has the id of one of its
   `$/connect` attempts.
 

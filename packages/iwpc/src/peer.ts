@@ -218,6 +218,8 @@ class PeerShell<R extends ContractDefinition> {
   #pingSent: { readonly id: unknown; readonly at: number } | undefined;
   /** The heartbeat timeout already waited once for a late wake-up (#36). */
   #heartbeatWaited = false;
+  /** The heartbeat timeout of this period has waited for a tick that had not run. */
+  #heartbeatIdleWaited = false;
   readonly #calls = new Map<CallRef, PendingCallEntry>();
   /** Results being validated: each ends its call with this error on close. */
   readonly #validating = new Set<(error: unknown) => void>();
@@ -371,8 +373,11 @@ class PeerShell<R extends ContractDefinition> {
         try {
           this.#config.handshake.post(effect.message, session);
         } catch {
-          // The handshake path is lossy in the model (a `$/connect` or its
-          // result may be lost); retries and timeouts cover it.
+          // The handshake path is lossy in the model (`ConnectLost`,
+          // `LoseResult`). A parent is connected only once the child's
+          // `$/ready` arrives (R20), so a result lost here leaves it
+          // waiting, not connected to nobody; retries and the handshake
+          // timeouts cover the rest (#82, finding 4).
         }
         return;
       }
@@ -401,6 +406,7 @@ class PeerShell<R extends ContractDefinition> {
         // every valid answer: a new period, with its own grace.
         if (effect.timer.kind === 'heartbeatTimeout') {
           this.#heartbeatWaited = false;
+          this.#heartbeatIdleWaited = false;
         }
         this.#armTimer(effect.timer, effect.ms);
         return;
@@ -535,6 +541,11 @@ class PeerShell<R extends ContractDefinition> {
    * - A timeout that fires late (by `interval` or more: this page was
    *   frozen, throttled or busy) waits once more, so that an answer already
    *   queued behind it is read first.
+   *
+   * Each wait happens at most once per period (a valid answer starts a new
+   * one), so the timeout always counts in the end. An invalid answer to a
+   * `$/ping` leaves it out (`step`), so it does not reset the wait (#82,
+   * finding 3).
    */
   #heartbeatGrace(due: number): number {
     const state = this.#state;
@@ -544,8 +555,12 @@ class PeerShell<R extends ContractDefinition> {
     const need = heartbeat.timeout - heartbeat.interval;
     const ping = state.conn.session.ping;
     const sent = this.#pingSent;
-    // No ping out: the tick has not run since the last answer.
-    if (ping === null || sent === undefined || sent.id !== ping) return need;
+    // No ping out: the tick has not run since the last answer. Once.
+    if (ping === null || sent === undefined || sent.id !== ping) {
+      if (this.#heartbeatIdleWaited) return 0;
+      this.#heartbeatIdleWaited = true;
+      return need;
+    }
     const left = sent.at + need - now;
     if (left > 0) return left;
     if (!this.#heartbeatWaited && now - due >= heartbeat.interval) {

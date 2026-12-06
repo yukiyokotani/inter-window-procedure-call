@@ -37,49 +37,50 @@ const CONFIGS: readonly {
   {
     name: 'Iwpc.cfg',
     bounds: BASE,
-    tlc: { states: 120_390, depth: 28 },
+    tlc: { states: 281_866, depth: 31 },
     fast: false
   },
   {
     name: 'IwpcChildCalls.cfg',
-    bounds: { ...BASE, parentCalls: 0, childCalls: 1 },
-    tlc: { states: 270_368, depth: 33 },
+    bounds: { ...BASE, maxSends: 1, parentCalls: 0, childCalls: 1 },
+    tlc: { states: 24_392, depth: 28 },
     fast: false
   },
   {
     name: 'IwpcCalls.cfg',
     bounds: { ...BASE, maxAttempts: 1, maxSends: 1, childCalls: 1 },
-    tlc: { states: 494_996, depth: 28 },
+    tlc: { states: 594_946, depth: 30 },
     fast: false
   },
   {
     name: 'IwpcHeartbeat.cfg',
     bounds: { ...BASE, maxSends: 1, heartbeat: true },
-    tlc: { states: 282_143, depth: 28 },
+    tlc: { states: 439_403, depth: 32 },
     fast: false
   },
   {
     name: 'IwpcHeartbeatParent.cfg',
     bounds: { ...BASE, maxSends: 1, heartbeat: 'parent' },
-    tlc: { states: 92_832, depth: 27 },
+    tlc: { states: 85_660, depth: 31 },
     fast: false
   },
   {
     name: 'IwpcHeartbeatChild.cfg',
     bounds: {
       ...BASE,
+      maxEpoch: 1,
       maxSends: 1,
       parentCalls: 0,
       childCalls: 1,
       heartbeat: 'child'
     },
-    tlc: { states: 402_093, depth: 32 },
+    tlc: { states: 4_532, depth: 19 },
     fast: false
   },
   {
     name: 'IwpcFaults.cfg',
-    bounds: { ...BASE, maxFaults: 1 },
-    tlc: { states: 316_237, depth: 29 },
+    bounds: { ...BASE, maxSends: 1, maxFaults: 1 },
+    tlc: { states: 53_713, depth: 23 },
     fast: false
   },
   {
@@ -91,13 +92,13 @@ const CONFIGS: readonly {
       childCalls: 1,
       maxFaults: 1
     },
-    tlc: { states: 51_172, depth: 27 },
+    tlc: { states: 131_818, depth: 29 },
     fast: true
   },
   {
     name: 'IwpcParentReload.cfg',
     bounds: { ...BASE, maxEpoch: 1, maxParentEpoch: 2 },
-    tlc: { states: 38_120, depth: 27 },
+    tlc: { states: 19_812, depth: 27 },
     fast: true
   },
   {
@@ -109,7 +110,7 @@ const CONFIGS: readonly {
       maxSends: 1,
       heartbeat: true
     },
-    tlc: { states: 28_438, depth: 23 },
+    tlc: { states: 29_362, depth: 25 },
     fast: true
   },
   {
@@ -121,7 +122,7 @@ const CONFIGS: readonly {
       maxSends: 1,
       maxFreezes: 2
     },
-    tlc: { states: 100_109, depth: 24 },
+    tlc: { states: 161_327, depth: 26 },
     fast: false
   },
   {
@@ -135,13 +136,26 @@ const CONFIGS: readonly {
       childCalls: 1,
       maxFreezes: 2
     },
-    tlc: { states: 87_879, depth: 24 },
+    tlc: { states: 200_805, depth: 26 },
+    fast: false
+  },
+  {
+    name: 'IwpcCombined.cfg',
+    bounds: {
+      ...BASE,
+      maxEpoch: 1,
+      maxSends: 1,
+      maxFaults: 1,
+      maxFreezes: 1,
+      heartbeat: true
+    },
+    tlc: { states: 119_106, depth: 22 },
     fast: false
   },
   {
     name: 'IwpcPinned.cfg',
     bounds: { ...BASE, maxSends: 1, maxFreezes: 1, pin: true },
-    tlc: { states: 36_032, depth: 21 },
+    tlc: { states: 43_764, depth: 23 },
     fast: true
   }
 ];
@@ -209,6 +223,30 @@ const DEEP_CONFIGS: readonly {
     explorer: true
   },
   {
+    name: 'deep/IwpcDeepChildCalls.cfg',
+    bounds: { ...BASE, parentCalls: 0, childCalls: 1 },
+    tlc: { states: 875_593, depth: 37 },
+    explorer: true
+  },
+  {
+    name: 'deep/IwpcDeepFaults.cfg',
+    bounds: { ...BASE, maxFaults: 1 },
+    tlc: { states: 1_411_831, depth: 32 },
+    explorer: true
+  },
+  {
+    name: 'deep/IwpcDeepHeartbeatChildOnly.cfg',
+    bounds: {
+      ...BASE,
+      maxSends: 1,
+      parentCalls: 0,
+      childCalls: 1,
+      heartbeat: 'child'
+    },
+    tlc: { states: 1_221_442, depth: 36 },
+    explorer: true
+  },
+  {
     name: 'deep/IwpcDeepBfcache.cfg',
     bounds: {
       ...BASE,
@@ -262,10 +300,10 @@ describe('explorer on the spec configs', () => {
       // TLC's counts for IwpcHeartbeat / IwpcHeartbeatChild with
       // `HeartbeatTimeout(r)` guarded by `PeerAway(r)`, as it was before
       // "spec: let the heartbeat timeout fire spuriously while connected"
-      // (recounted for R18 and R19).
+      // (recounted for R18, R19 and R20).
       for (const [name, states] of [
-        ['IwpcHeartbeat.cfg', 75_443],
-        ['IwpcHeartbeatChild.cfg', 13_950]
+        ['IwpcHeartbeat.cfg', 148_697],
+        ['IwpcHeartbeatChild.cfg', 3_938]
       ] as const) {
         const config = CONFIGS.find((c) => c.name === name);
         if (config === undefined) throw new Error(name);

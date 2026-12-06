@@ -43,9 +43,16 @@ const t: ChildTest = {
   parent,
   add: async (a, b) => (await parent).call.add({ a, b })
 };
-void parent.then((peer) => {
-  peer.onStateChange((state) => t.states.push(state));
-  document.body.dataset['state'] = 'connected';
-});
+// A refused child (the cross-origin test) fails its own handshake a moment
+// after the parent gives up; that is expected, not an uncaught error.
+void parent.then(
+  (peer) => {
+    peer.onStateChange((state) => t.states.push(state));
+    document.body.dataset['state'] = 'connected';
+  },
+  () => {
+    document.body.dataset['state'] = 'failed';
+  }
+);
 
 (window as unknown as { t: ChildTest }).t = t;

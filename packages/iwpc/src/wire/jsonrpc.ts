@@ -51,6 +51,11 @@ export const ReservedMethod = {
   Cancel: '$/cancel',
   Ping: '$/ping',
   Bye: '$/bye',
+  /**
+   * The child's first message on the transport a `$/connect` result offered
+   * it: the parent is connected only once it arrives (R20).
+   */
+  Ready: '$/ready',
   /** A window-tree message (`src/core/tree`), as a notification. */
   Tree: '$/tree'
 } as const;
