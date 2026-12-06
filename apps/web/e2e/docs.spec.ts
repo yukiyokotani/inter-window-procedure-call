@@ -149,7 +149,7 @@ test('the landing page links to the verification page', async ({ page }) => {
   await page.goto('/');
   await page
     .locator('#verification')
-    .getByRole('link', { name: /Properties, state counts and limits/ })
+    .getByRole('link', { name: /Properties, state counts/ })
     .click();
   await expect(page).toHaveURL(/\/docs\/verification\/$/);
 });
