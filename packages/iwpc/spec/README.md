@@ -518,7 +518,7 @@ answer to a close request is fair (its handler or its timeout answers).
 | `TreeKeepChildReload.cfg`                 | no  | a, g  | keep          | a                | 1 on a        | both   | g        | none      | 0     | 46,268          | 23    | 14 s     |
 | `TreeTwoRequests.cfg`                     | no  | a, g  | close         | none             | 2, on a and g | asked  | none     | none      | 0     | 54,399          | 25    | 30 s     |
 | `TreeRelease.cfg`                         | no  | a, g  | close         | r                | 1 on a        | both   | a        | a         | 0     | 81,496          | 21    | 44 s     |
-| `TreeReleaseLeaf.cfg`                     | no  | a, g  | close         | r                | 1 on a        | asked  | none     | g         | 0     | 41,019          | 20    | TIME_RL  |
+| `TreeReleaseLeaf.cfg`                     | no  | a, g  | close         | r                | 1 on a        | asked  | none     | g         | 0     | 41,019          | 20    | 16 s     |
 | `TreeDrops.cfg`                           | no  | a, g  | close         | r                | 1 on a        | asked  | none     | none      | 1     | 107,964         | 22    | 85 s     |
 | `TreeDropsForced.cfg`                     | no  | a, g  | close         | r                | 1 on a        | forced | none     | none      | 1     | 20,417          | 17    | 17 s     |
 | `TreeDropsUnbound.cfg`                    | no  | g     | close         | r                | 1 on a        | both   | none     | none      | 1     | 126,027         | 22    | 71 s     |
