@@ -81,30 +81,7 @@ export function SiteNav() {
 export function SiteFooter() {
   return (
     <footer className='flex flex-col items-center gap-2 border-t border-border pt-8 text-center text-xs text-balance wrap-phrase text-muted-foreground'>
-      <span>
-        {tr(
-          <>
-            MIT licensed. v1 is a rewrite without backward compatibility; see{' '}
-            <a
-              className='underline underline-offset-4'
-              href={href('/docs/migration/')}
-            >
-              Migrating from 0.x
-            </a>
-            .
-          </>,
-          <>
-            MIT ライセンス。v1 は後方互換性のない書き直しです。
-            <a
-              className='underline underline-offset-4'
-              href={href('/docs/migration/')}
-            >
-              0.x からの移行
-            </a>
-            を参照してください。
-          </>
-        )}
-      </span>
+      <span>{tr('MIT licensed.', 'MIT ライセンス。')}</span>
       <span>
         {tr(
           'Built with Vite, React, Tailwind CSS, and shadcn/ui.',

@@ -381,26 +381,48 @@ function English() {
       <NotProven>
         <ul>
           <li>
-            <strong>More reloads, calls and faults than the bounds.</strong> The
-            model is one connection between two windows, so the bounds are not a
-            number of windows. They count what happens on that connection. On
-            every pull request that is up to {spec.bounds.MaxEpoch} loads of the
-            child page or {spec.bounds.MaxParentEpoch} of the parent page,{' '}
-            {spec.bounds.MaxAttempts} handshake attempts per page,{' '}
-            {spec.bounds.ParentCalls} call from the parent and{' '}
-            {spec.bounds.ChildCalls} from each child page,{' '}
-            {spec.bounds.MaxFaults} lost or duplicated message, and{' '}
-            {spec.bounds.MaxFreezes} freezes into the back/forward cache. No
-            single configuration has all of these at once. These are the
-            smallest numbers at which each kind of interleaving occurs: one
-            reload gives an old page whose messages can reach the new one, a
-            second handshake attempt gives a duplicate <code>$/connect</code>,
-            one call in each direction gives calls that cross. That is a
-            judgment about where the errors are, not a proof for larger numbers.
-            Larger numbers are covered by the nightly configurations (up to{' '}
-            {spec.deepBounds.MaxEpoch} child page loads and{' '}
-            {spec.deepBounds.ParentCalls} concurrent calls from the parent) and
-            by a load test in real browsers:{' '}
+            <strong>Higher counts than the bounds.</strong> The model is one
+            connection between two windows. The bounds are not a number of
+            windows: they count what happens on that connection. No single
+            configuration has all of them at once.
+            <ul>
+              <li>
+                <strong>Page loads</strong>: up to {spec.bounds.MaxEpoch} of the
+                child or {spec.bounds.MaxParentEpoch} of the parent, which is
+                one reload. One reload gives a current page and an earlier one,
+                and the rules of the protocol only tell those two apart. A
+                nightly configuration checks {spec.deepBounds.MaxEpoch} loads.
+              </li>
+              <li>
+                <strong>Calls</strong>: {spec.bounds.ParentCalls} from the
+                parent and {spec.bounds.ChildCalls} from each child page. One in
+                each direction is enough for calls to cross, and for a call to
+                be in flight when a session ends. {spec.deepBounds.ParentCalls}{' '}
+                concurrent calls from one side take millions of states, so that
+                case runs only at night.
+              </li>
+              <li>
+                <strong>Faults</strong>: {spec.bounds.MaxFaults} lost or
+                duplicated message in a run. This is where the model stops, not
+                a judgment that one is enough: two faults in one run are not
+                checked.
+              </li>
+              <li>
+                <strong>Freezes</strong>: {spec.bounds.MaxFreezes} into the
+                back/forward cache in a run, so that each page can be frozen
+                once, or one page twice.
+              </li>
+              <li>
+                <strong>Handshake attempts</strong>: up to{' '}
+                {spec.bounds.MaxAttempts} per page. A second attempt is what
+                produces a duplicate <code>$/connect</code>. The back/forward
+                cache configurations have one more, because a restored page
+                connects again.
+              </li>
+            </ul>
+            These reasons are judgments about where errors can occur, not proofs
+            for higher counts. Higher counts are covered by the nightly
+            configurations and by a load test in real browsers:{' '}
             {count.format(spec.load.concurrentCalls)} concurrent calls, and{' '}
             {spec.load.reloads} reloads of the child while the parent keeps
             calling.
@@ -720,23 +742,45 @@ function Japanese() {
       <NotProven>
         <ul>
           <li>
-            <strong>上限より多い回数のリロード、呼び出し、障害。</strong>
+            <strong>上限より多い回数。</strong>
             モデルが扱うのは 2 つのウィンドウ間の接続 1
-            つです。上限はウィンドウの数ではなく、その接続の上で起こる出来事の回数です。プルリクエストごとの検査では、子ページの読み込みが{' '}
-            {spec.bounds.MaxEpoch} 回または親ページの読み込みが{' '}
-            {spec.bounds.MaxParentEpoch}{' '}
-            回まで、ページごとのハンドシェイクの試行が {spec.bounds.MaxAttempts}{' '}
-            回まで、親からの呼び出しが {spec.bounds.ParentCalls}{' '}
-            回と子ページごとの呼び出しが {spec.bounds.ChildCalls}{' '}
-            回、メッセージの消失または重複が {spec.bounds.MaxFaults}{' '}
-            回、back/forward cache への凍結が {spec.bounds.MaxFreezes}{' '}
-            回までです。これらすべてを同時に含む構成はありません。この回数は、それぞれの種類の競合が起こる最小の値として選んでいます。リロードが
-            1 回あれば古いページのメッセージが新しいページに届く状況が、試行が 2
-            回あれば <code>$/connect</code> の重複が、双方向に 1
-            回ずつ呼び出しがあれば呼び出しの行き違いが起こります。これは誤りが現れる場所についての判断であり、より多い回数についての証明ではありません。より多い回数は、毎晩実行する構成（子ページの読み込み{' '}
-            {spec.deepBounds.MaxEpoch} 回まで、親からの同時呼び出し{' '}
-            {spec.deepBounds.ParentCalls}{' '}
-            回まで）と、実際のブラウザーでの負荷テスト（同時{' '}
+            つです。上限はウィンドウの数ではなく、その接続の上で起こる出来事の回数です。すべての上限を同時に含む構成はありません。
+            <ul>
+              <li>
+                <strong>ページの読み込み</strong>：子が {spec.bounds.MaxEpoch}{' '}
+                回、または親が {spec.bounds.MaxParentEpoch} 回まで。リロード 1
+                回にあたります。プロトコルの規則が区別するのは「現在のページ」と「それより前のページ」だけで、リロード
+                1 回でその両方がそろいます。毎晩の検査では{' '}
+                {spec.deepBounds.MaxEpoch} 回まで確認しています。
+              </li>
+              <li>
+                <strong>呼び出し</strong>：親から {spec.bounds.ParentCalls}{' '}
+                回、子ページごとに {spec.bounds.ChildCalls} 回。双方向に 1
+                回ずつあれば、呼び出しの行き違いと、呼び出しの途中でセッションが終わる状況が起こります。片側からの同時{' '}
+                {spec.deepBounds.ParentCalls}{' '}
+                回は状態数が数百万になるため、毎晩の検査だけで確認しています。
+              </li>
+              <li>
+                <strong>障害</strong>：1
+                回の実行につき、メッセージの消失または重複が{' '}
+                {spec.bounds.MaxFaults} 回。これは「1
+                回で十分」という判断ではなく、モデルで扱う範囲をここまでとしたものです。2
+                回以上の障害が重なる場合は検査していません。
+              </li>
+              <li>
+                <strong>凍結</strong>：1 回の実行につき、back/forward cache
+                への凍結が {spec.bounds.MaxFreezes} 回まで。両方のページが 1
+                回ずつ、または片方が 2 回凍結される場合を含みます。
+              </li>
+              <li>
+                <strong>ハンドシェイクの試行</strong>：ページごとに{' '}
+                {spec.bounds.MaxAttempts} 回まで。試行が 2 回あれば{' '}
+                <code>$/connect</code> の重複が起こります。back/forward cache
+                の構成では、復元されたページが接続し直すため 1
+                回多くしています。
+              </li>
+            </ul>
+            これらの理由は、誤りが起こりうる場所についての判断であり、より多い回数についての証明ではありません。より多い回数は、毎晩実行する構成と、実際のブラウザーでの負荷テスト（同時{' '}
             {count.format(spec.load.concurrentCalls)}{' '}
             件の呼び出し、親が呼び出しを続ける間の子の {spec.load.reloads}{' '}
             回のリロード）で確認しています。

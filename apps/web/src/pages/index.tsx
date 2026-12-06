@@ -13,7 +13,7 @@ import {
   CardHeader,
   CardTitle
 } from '@/components/ui/card';
-import { href, lang, text, tr } from '@/lib/i18n';
+import { href, text, tr } from '@/lib/i18n';
 import { mount } from '@/mount';
 import type { Text } from '@/site';
 
@@ -273,7 +273,6 @@ function Concept() {
   );
 }
 
-const count = new Intl.NumberFormat(lang === 'ja' ? 'ja-JP' : 'en-US');
 const pageLoads = Math.max(spec.bounds.MaxEpoch, spec.bounds.MaxParentEpoch);
 const calls = Math.max(spec.bounds.ParentCalls, spec.bounds.ChildCalls);
 
@@ -404,52 +403,43 @@ function Verification() {
           {tr(
             <>
               <li>
-                More reloads, calls and faults than the model has. The model is
-                one connection between two windows, with up to {pageLoads} page
-                loads of the child or of the parent, {calls} call in each
-                direction and {spec.bounds.MaxFaults} lost or duplicated
-                message; one reload is enough for messages of an old page to
-                reach a new one. Larger numbers are covered by a nightly check
-                with higher bounds and by load tests in real browsers (
-                {count.format(spec.load.concurrentCalls)} concurrent calls).
+                Higher counts than the model has. The model is one connection
+                between two windows, with up to {pageLoads - 1} reload, {calls}{' '}
+                call in each direction and {spec.bounds.MaxFaults} lost or
+                duplicated message. A nightly check with higher bounds and load
+                tests in real browsers cover more.
               </li>
               <li>
                 Browser behaviour. Playwright tests in Chromium, Firefox and
-                WebKit confirm that the browsers behave as the model assumes.
+                WebKit cover it.
               </li>
               <li>
                 Payloads, schema validation and origin checks. Unit tests and
-                tests in real browsers cover them, without a TLA+ model.
+                tests in real browsers cover them.
               </li>
               <li>
                 The match between the code and the model. A test explores the
                 state machine of the implementation over the same configurations
-                and requires the same number of states and the same depth as the
-                model, and it requires every mutant to be caught. This is a
-                test, not a proof.
+                and requires the same state count and depth as the model. This
+                is a test, not a proof.
               </li>
             </>,
             <>
               <li>
-                モデルより多い回数のリロード、呼び出し、障害。モデルが扱うのは 2
-                つのウィンドウ間の接続 1 つで、子または親のページ読み込みが{' '}
-                {pageLoads} 回まで、呼び出しが双方向に各 {calls}{' '}
-                回、メッセージの消失または重複が {spec.bounds.MaxFaults}{' '}
-                回までです（リロードが 1
-                回あれば、古いページのメッセージが新しいページに届く状況が起こります）。これより多い回数は、上限を上げた毎晩の検査と、実際のブラウザーでの負荷テスト（同時{' '}
-                {count.format(spec.load.concurrentCalls)}{' '}
-                件の呼び出し）で確認しています。
+                モデルより多い回数。モデルが扱うのは 2 つのウィンドウ間の接続 1
+                つで、リロード {pageLoads - 1} 回、双方向の呼び出し各 {calls}{' '}
+                回、メッセージの消失または重複 {spec.bounds.MaxFaults}{' '}
+                回までです。それより多い回数は、上限を上げた毎晩の検査と、実際のブラウザーでの負荷テストで確認しています。
               </li>
               <li>
-                ブラウザーの挙動。ブラウザーがモデルの想定どおりに動くことを、Chromium、Firefox、WebKit
-                での Playwright テストで確認しています。
+                ブラウザーの挙動。Chromium、Firefox、WebKit での Playwright
+                テストで確認しています。
               </li>
               <li>
-                ペイロード、スキーマ検証、オリジンの確認。TLA+
-                でのモデル化はせず、単体テストと実際のブラウザーでのテストで確認しています。
+                ペイロード、スキーマ検証、オリジンの確認。単体テストと、実際のブラウザーでのテストで確認しています。
               </li>
               <li>
-                コードとモデルの一致。実装の状態機械を同じ構成で探索し、状態数と深さがモデルと同じになること、ミュータントがすべて検出されることをテストで確認しています。これはテストであり、証明ではありません。
+                コードとモデルの一致。実装の状態機械を同じ構成で探索し、状態数と深さがモデルと同じになることをテストで確認しています。これはテストであり、証明ではありません。
               </li>
             </>
           )}
