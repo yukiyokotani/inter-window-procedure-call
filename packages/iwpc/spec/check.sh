@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Model-check the iwpc v1 protocol (Iwpc.tla) with TLC.
+# Model-check the iwpc v1 protocol (Iwpc.tla) and the window tree
+# (tree/WindowTree.tla) with TLC.
 #
-#   ./check.sh                 every config in this folder must pass
-#   ./check.sh --mutants       every mutant in mutants/ must be caught
+#   ./check.sh                 every config here and in tree/ must pass
+#   ./check.sh --mutants       every mutant in mutants/ and tree/mutants/ must be caught
 #   ./check.sh --all           both of the above
-#   ./check.sh --deep          the larger bounds in deep/ (minutes each; nightly)
+#   ./check.sh --deep          the larger bounds in deep/ and tree/deep/ (nightly)
 #   ./check.sh Iwpc.cfg ...    only the named configs (main, deep or mutant)
 #
 # TLC comes from a pinned tla2tools.jar release, downloaded once into
@@ -65,16 +66,20 @@ mkdir -p "${cache}/out" "${cache}/states"
 
 # run_tlc <cfg path relative to spec/> -> sets $out (output file), returns TLC's exit code
 run_tlc() {
-  local cfg="$1" name
+  local cfg="$1" name dir="$here" module=Iwpc.tla
   name="$(echo "${cfg%.cfg}" | tr '/' '-')"
   out="${cache}/out/${name}.out"
+  # Configs under tree/ check the companion module tree/WindowTree.tla.
+  if [[ "$cfg" == tree/* ]]; then
+    dir="${here}/tree"; module=WindowTree.tla; cfg="${cfg#tree/}"
+  fi
   local start end
   start=$(date +%s)
   set +e
-  (cd "$here" && "$JAVA" -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
+  (cd "$dir" && "$JAVA" -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
       -workers auto -deadlock -cleanup \
       -metadir "${cache}/states/${name}" \
-      -config "$cfg" Iwpc.tla) >"$out" 2>&1
+      -config "$cfg" "$module") >"$out" 2>&1
   local code=$?
   set -e
   end=$(date +%s)
@@ -130,17 +135,20 @@ esac
 
 if [[ "$mode" == "" || "$mode" == "--all" ]]; then
   for cfg in $(cd "$here" && ls ./*.cfg | sed 's|^\./||'); do check_pass "$cfg"; done
+  for cfg in $(cd "$here" && ls tree/*.cfg); do check_pass "$cfg"; done
 fi
 if [[ "$mode" == "--deep" ]]; then
   for cfg in $(cd "$here" && ls deep/*.cfg); do check_pass "$cfg"; done
+  for cfg in $(cd "$here" && ls tree/deep/*.cfg); do check_pass "$cfg"; done
 fi
 if [[ "$mode" == "--mutants" || "$mode" == "--all" ]]; then
   for cfg in $(cd "$here" && ls mutants/*.cfg); do check_mutant "$cfg"; done
+  for cfg in $(cd "$here" && ls tree/mutants/*.cfg); do check_mutant "$cfg"; done
 fi
 if [[ -n "$mode" && "$mode" != --* ]]; then
   for cfg in "$@"; do
     case "$cfg" in
-      mutants/*) check_mutant "$cfg" ;;
+      mutants/*|tree/mutants/*) check_mutant "$cfg" ;;
       *) check_pass "$cfg" ;;
     esac
   done

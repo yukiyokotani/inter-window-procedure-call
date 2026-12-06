@@ -7,10 +7,10 @@ lifecycles. It comes **before** the code: `packages/iwpc/src/core/` (the pure
 disagree, the model is right until someone shows otherwise.
 
 ```sh
-./check.sh             # every config must pass
-./check.sh --mutants   # every mutant must be caught
+./check.sh             # every config must pass (Iwpc.tla and tree/)
+./check.sh --mutants   # every mutant must be caught (mutants/, tree/mutants/)
 ./check.sh --all       # both
-./check.sh --deep      # the larger bounds in deep/ (slow; nightly in CI)
+./check.sh --deep      # the larger bounds in deep/ and tree/deep/ (slow; nightly in CI)
 ./check.sh IwpcCalls.cfg mutants/SettleOnce.cfg   # just these
 ```
 
@@ -407,6 +407,67 @@ reports their consequences as the events above them.
 | freeze / restore                              | environment: `Suspend(r)` / `Resume(r)` above, page frozen in between                 | a frozen page takes no step; messages to it wait or are lost                                                                              |
 | `ConnectLost(e)`                              | environment: parent not listening yet                                                 |                                                                                                                                           |
 | `LoseMessage(g, r)`, `DuplicateMessage(g, r)` | environment: faults                                                                   |                                                                                                                                           |
+
+## The window tree (`tree/WindowTree.tla`)
+
+A companion module for the window tree of #73: bound lifetimes, the cascade
+when a window ends for good, the two-phase close request with refusal,
+forced close, windows that vanish without a word, and a parent's reload
+under both reload policies. Its rules (T1–T12) and why each exists are in
+`docs/DESIGN.md` ("Window tree"). Not implemented yet: there is no `step`
+for it, so no explorer conformance; that comes with the code.
+
+The tree is a root `r`, its children `a` (and `b` when `HasB`), and `a`'s
+child `g`. Each edge is one iwpc session, abstracted to what `Iwpc.tla`
+proves about it (E1 ordered delivery and nothing read after the end is
+noticed; E2 each side eventually notices the other page's end, without
+telling a reload from a close; E3 a call settles when answered or when its
+session's end is noticed). A separate module because one edge in
+`Iwpc.tla` is 10^5 to 5·10^5 states and three edges in one module would
+be their product; here each config is under 10^5.
+
+Environment: the user opens windows (once each), calls, asks or forces a
+close of a child, reloads (`Reloaders`) and closes or crashes windows
+(`Enders`); a page's goodbye to each child may be lost. None of the user's
+steps is fair. The protocol's steps (noticing, delivering, answering,
+re-adopting, the orphan timer, the cascade) are weakly fair; a window's
+answer to a close request is fair (its handler or its timeout answers).
+
+| config                    | b   | bound | reload policy | reloaders | requests      | forced | calls to | distinct states | depth | TLC time |
+| ------------------------- | --- | ----- | ------------- | --------- | ------------- | ------ | -------- | --------------- | ----- | -------- |
+| `TreeClose.cfg`           | no  | a, g  | close         | r         | 1 on a        | both   | a        | 31,824          | 22    | 7 s      |
+| `TreeKeep.cfg`            | no  | a, g  | keep          | r         | 1 on a        | both   | a        | 50,634          | 25    | 10 s     |
+| `TreeSiblings.cfg`        | yes | a, g  | close         | r         | 1 on a        | asked  | b        | 63,617          | 24    | 18 s     |
+| `TreeUnbound.cfg`         | no  | a     | close         | r         | 1 on a        | both   | g        | 6,982           | 17    | 2 s      |
+| `TreeChildReload.cfg`     | no  | a, g  | close         | a         | 1 on a        | both   | g        | 41,090          | 22    | 9 s      |
+| `TreeKeepChildReload.cfg` | no  | a, g  | keep          | a         | 1 on a        | both   | g        | 70,201          | 25    | 14 s     |
+| `TreeTwoRequests.cfg`     | no  | a, g  | close         | none      | 2, on a and g | asked  | none     | 86,711          | 23    | 26 s     |
+| DEEPROWS                  |
+
+`Enders` is r, a, g except where a config's comment says otherwise; one
+reload at most (`MaxReloads = 1`).
+
+| property             | kind      | mutant (`tree/mutants/`)                                                                  | counterexample                                                                                             |
+| -------------------- | --------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| RefusalClosesNothing | invariant | `MutantPartialClose`: after a refusal, those who said yes close                           | 13 states: the root's page ends mid-request, a refuses, g (still asked) says yes and the release closes it |
+| NoUnaskedClose       | invariant | `MutantOpenWhileHeld`: a window being asked opens a child                                 | 12 states: a accepts, opens g, says yes; the commit closes a and the binding closes g, never asked         |
+| ClosingSetOnly       | invariant | `MutantCloseUnbound`: the close goes to unbound children too                              | 7 states: a forced close of a closes its unbound child g                                                   |
+| LeavesFirst          | invariant | `MutantTopDown`: close before the children told to close                                  | 6 states: a closes while g, told to close, is still open                                                   |
+| CascadeCloses        | liveness  | `MutantTrustGoodbye`: a bound child closes only when told                                 | 9 states: the root closes, its goodbye is lost, bound a stays open                                         |
+| CallsSettle          | liveness  | `MutantDropCalls`: forget a child that reported `closed` without rejecting the call to it | 10 states: the root's call to a stays pending after a closes                                               |
+| RequestCompletes     | liveness  | `MutantGoneBlocks`: wait for an answer from a child that is gone                          | 8 states: g closes while asked; a waits for ever                                                           |
+| HeldReleased         | liveness  | `MutantKeepHeld`: keep the holds of a parent page that ended                              | 12 states: the root reloads mid-request; a stays held for ever                                             |
+| OrphanResolves       | liveness  | `MutantNoOrphanTimer`: no timer for a waiting child                                       | 7 states (keep): the root closes, its goodbye is lost, a waits for a tab that never comes back             |
+
+Two rules were added in advance and then checked by removing them: without
+T7 (a refusal whose page ended is void) `RefusalClosesNothing` fails in six
+of the seven configs; without T5 (a child re-joining a window in a request
+is asked) `RequestCompletes` fails in `TreeKeepChildReload`. TLC found
+two more on the first run, both now in T11: a forced close racing its
+target's reload, re-adopted before the parent noticed the old page's end,
+and a second request on a window that a first request closed; each left a
+request open for ever (`RequestCompletes`, `TreeChildReload` and
+`TreeTwoRequests`).
 
 ## What this does not cover
 
