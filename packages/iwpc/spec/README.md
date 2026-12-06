@@ -433,16 +433,17 @@ steps is fair. The protocol's steps (noticing, delivering, answering,
 re-adopting, the orphan timer, the cascade) are weakly fair; a window's
 answer to a close request is fair (its handler or its timeout answers).
 
-| config                    | b   | bound | reload policy | reloaders | requests      | forced | calls to | distinct states | depth | TLC time |
-| ------------------------- | --- | ----- | ------------- | --------- | ------------- | ------ | -------- | --------------- | ----- | -------- |
-| `TreeClose.cfg`           | no  | a, g  | close         | r         | 1 on a        | both   | a        | 31,824          | 22    | 7 s      |
-| `TreeKeep.cfg`            | no  | a, g  | keep          | r         | 1 on a        | both   | a        | 50,634          | 25    | 10 s     |
-| `TreeSiblings.cfg`        | yes | a, g  | close         | r         | 1 on a        | asked  | b        | 63,617          | 24    | 18 s     |
-| `TreeUnbound.cfg`         | no  | a     | close         | r         | 1 on a        | both   | g        | 6,982           | 17    | 2 s      |
-| `TreeChildReload.cfg`     | no  | a, g  | close         | a         | 1 on a        | both   | g        | 41,090          | 22    | 9 s      |
-| `TreeKeepChildReload.cfg` | no  | a, g  | keep          | a         | 1 on a        | both   | g        | 70,201          | 25    | 14 s     |
-| `TreeTwoRequests.cfg`     | no  | a, g  | close         | none      | 2, on a and g | asked  | none     | 86,711          | 23    | 26 s     |
-| DEEPROWS                  |
+| config                                | b   | bound | reload policy | reloaders        | requests      | forced | calls to | distinct states | depth | TLC time |
+| ------------------------------------- | --- | ----- | ------------- | ---------------- | ------------- | ------ | -------- | --------------- | ----- | -------- |
+| `TreeClose.cfg`                       | no  | a, g  | close         | r                | 1 on a        | both   | a        | 31,824          | 22    | 7 s      |
+| `TreeKeep.cfg`                        | no  | a, g  | keep          | r                | 1 on a        | both   | a        | 50,634          | 25    | 10 s     |
+| `TreeSiblings.cfg`                    | yes | a, g  | close         | r                | 1 on a        | asked  | b        | 63,617          | 24    | 18 s     |
+| `TreeUnbound.cfg`                     | no  | a     | close         | r                | 1 on a        | both   | g        | 6,982           | 17    | 2 s      |
+| `TreeChildReload.cfg`                 | no  | a, g  | close         | a                | 1 on a        | both   | g        | 41,090          | 22    | 9 s      |
+| `TreeKeepChildReload.cfg`             | no  | a, g  | keep          | a                | 1 on a        | both   | g        | 70,201          | 25    | 14 s     |
+| `TreeTwoRequests.cfg`                 | no  | a, g  | close         | none             | 2, on a and g | asked  | none     | 86,711          | 23    | 26 s     |
+| `deep/TreeDeepReloads.cfg` (nightly)  | no  | a, g  | keep          | r, a (2 reloads) | 1 on a        | both   | a, g     | 1,439,231       | 31    | 464 s    |
+| `deep/TreeDeepRequests.cfg` (nightly) | no  | a, g  | keep          | r                | 2, on a and g | asked  | none     | 1,554,476       | 34    | 545 s    |
 
 `Enders` is r, a, g except where a config's comment says otherwise; one
 reload at most (`MaxReloads = 1`).
