@@ -112,12 +112,14 @@ while the action it fires is enabled.
   drops them; timers eventually fire.
 - Nothing is assumed of the user, the page or handlers: a handler may never
   settle, the user may never abort or dispose.
-- A dead link is noticed only with the heartbeat on (`Heartbeat = TRUE`).
+- A dead link is noticed only by a side that runs the heartbeat
+  (`Heartbeat`, a set of roles: both, one or none).
   Browsers do not reliably report a `MessagePort` closing, and nobody is told
   when a `BroadcastChannel` peer goes away.
 - The heartbeat timeout may fire at any time while connected: spuriously,
   when an answer is merely slow, and for certain when the other side is not
-  on the link. Fairness assumes only the second.
+  on the link. Fairness assumes only the second. The side whose timeout
+  fires posts a suspended `$/bye` on the session it ends (R18).
 - A reloaded parent page is a new peer (new epoch, nothing accepted). It
   reaches the old child only if it attaches to the same window again (a
   named popup re-acquired with `window.open('', name)`); a `noopener` child's
@@ -205,6 +207,12 @@ good runs nothing, exactly like a vanished one. Without freezes
 also violates it (`mutants/FrozenSessionConverges.cfg`): the browser closes
 the frozen page's port, nobody is told without the heartbeat, and both sides
 stay `connected` with nothing getting through.
+
+A closed child counts only if it did not close itself while reconnecting
+(the ghost `quit`, R19): a user's `dispose()` and a child that closes on its
+own look the same in every other variable. Two more mutants violate the
+property: `MutantSilentHeartbeat` (`mutants/HeartbeatConverges.cfg`, R18)
+and `MutantReconnectGivesUp` (`mutants/ReconnectConverges.cfg`, R19).
 
 ## Protocol rules this model adds to the draft design
 
@@ -321,6 +329,25 @@ stay `connected` with nothing getting through.
   running handlers without bound (#43). The property needs no lost message
   (`MaxFaults = 0`): a lost `$/cancel` leaves the handler to the end of the
   session, as before.
+- **R18. A heartbeat timeout tells the other side.** The side whose
+  heartbeat timeout fires posts `$/bye` with `suspended: true` on the session
+  it ends; the other side ends it too and the two reconnect. _Why:_ TLC
+  (`mutants/HeartbeatConverges.cfg`, HandshakeConverges, 10 states, with
+  the heartbeat on the parent only): the parent's timeout fires while the
+  child is merely slow; the parent waits in `reconnecting`, the child stays
+  `connected` on a link nobody reads, and no fair action ever moves either
+  (#35: a hung or throttled child, measured in all three engines). With
+  both sides running a heartbeat the child's own timeout used to hide this.
+- **R19. A reconnecting child keeps trying.** When its handshake timer fires
+  while `reconnecting`, the child starts a new attempt (new id) instead of
+  closing; only the first connection fails with `IwpcHandshakeError`.
+  _Why:_ TLC (`mutants/ReconnectConverges.cfg`, HandshakeConverges, 10
+  states): the child's heartbeat ends the session and it tells the parent
+  (R18); before the parent's result arrives its handshake timer fires and it
+  closes for good while the parent waits. In the browser a parent tab that is
+  unresponsive for `heartbeat.timeout + handshakeTimeout` cost its child the
+  peer (#37). `maxAttempts` still bounds the attempts (unbounded by
+  default).
 - **R11. A handler's signal aborts at most once.** Session end aborts only
   handlers whose signal has not fired; `$/cancel` for an unknown, finished or
   already-aborted id is a no-op. (The design states the goal; the model shows
@@ -351,9 +378,9 @@ reports their consequences as the events above them.
 | `RecvStale(r, g)`                             | `received` from a non-current transport or while not connected                        | drop (R2)                                                                                                                                 |
 | `Dispose(r)`                                  | `dispose`                                                                             | send `$/bye`, reject all `IwpcDisposedError`, abort handlers, close                                                                       |
 | `TransportClosed(r)`                          | `transportClosed`                                                                     | end session; parent `reconnecting`, child new attempt (R10)                                                                               |
-| `HeartbeatTimeout(r)`                         | `timer` `heartbeatTimeout` (also spurious: slow answer)                               | as `transportClosed`                                                                                                                      |
+| `HeartbeatTimeout(r)`                         | `timer` `heartbeatTimeout` (also spurious: slow answer)                               | send `$/bye` `{ suspended: true }` (R18), then as `transportClosed`                                                                       |
 | `ConnectRetry`                                | `timer` `connectRetry` (child)                                                        | post `$/connect` for the current attempt (R3)                                                                                             |
-| `ChildHandshakeTimeout`                       | `timer` `handshake` (child)                                                           | `closed`, `IwpcHandshakeError`                                                                                                            |
+| `ChildHandshakeTimeout`                       | `timer` `handshake` (child)                                                           | `connecting`: `closed`, `IwpcHandshakeError`; `reconnecting`: a new attempt (R19)                                                         |
 | `ParentHandshakeTimeout`                      | `timer` `handshake` (parent)                                                          | `closed`, `IwpcHandshakeError` (R4)                                                                                                       |
 | `RecvConnect(e)`                              | `handshakeReceived` `$/connect` (parent), new id                                      | end session, open new transport, reply (R8)                                                                                               |
 | `RecvConnectDuplicate(e)`                     | `handshakeReceived` `$/connect` (parent), last id, closed, or not the pinned page     | ignore (R3, R14)                                                                                                                          |

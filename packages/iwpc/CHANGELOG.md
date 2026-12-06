@@ -62,6 +62,13 @@ windows); the API, the wire format and the guarantees are new, and there is
   every failure through its promise.
 - A custom transport whose `close()` throws no longer leaves its peer
   `connected`: the peer closes and the error is rethrown asynchronously.
+- A heartbeat timeout tells the other side (`$/bye` with `suspended: true`),
+  so a heartbeat on one side only no longer leaves the other side
+  `connected` to a peer that waits for it (#35).
+- A child that is reconnecting no longer closes when its handshake timeout
+  fires: it starts a new attempt and finds a parent that was unresponsive
+  for a while (#37). The first connection still fails after
+  `handshakeTimeout`.
 - The model covers parent reloads, the back/forward cache, duplicated
   requests and pinned (sandboxed) parents; the bus and several children per
   parent are checked by exhaustive and differential tests.

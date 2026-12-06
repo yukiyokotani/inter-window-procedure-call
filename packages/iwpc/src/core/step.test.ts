@@ -268,6 +268,31 @@ describe('initial state and handshake', () => {
     expect(armedTimers(state)).toEqual([]);
   });
 
+  test('a reconnecting child starts a new attempt on its handshake timeout (R19)', () => {
+    const lost = run(connectedChild({ maxAttempts: 3 }), {
+      type: 'transportClosed',
+      transport: 7
+    })[0];
+    expect(status(lost)).toBe('reconnecting');
+    const timeout: PeerEvent = { type: 'timer', timer: { kind: 'handshake' } };
+    const [again, effects] = step(lost, timeout);
+    expect(status(again)).toBe('reconnecting');
+    expect(again.role === 'child' && again.attempt).toBe(3);
+    expect(effects).toEqual([
+      { type: 'clearTimer', timer: { kind: 'connectRetry' } },
+      { type: 'armTimer', timer: { kind: 'handshake' }, ms: 5000 },
+      { type: 'armTimer', timer: { kind: 'connectRetry' }, ms: 0 }
+    ]);
+    // With no attempt left it closes, as any other attempt does.
+    const [last, lastEffects] = step(again, timeout);
+    expect(status(last)).toBe('closed');
+    expect(lastEffects).toEqual([
+      { type: 'clearTimer', timer: { kind: 'connectRetry' } },
+      { type: 'stateChanged', status: 'closed', reason: 'attemptsExhausted' }
+    ]);
+    expect(armedTimers(last)).toEqual([]);
+  });
+
   test('handshake timeout closes with its reason', () => {
     const [state, effects] = step(child(), {
       type: 'timer',
@@ -671,15 +696,26 @@ describe('heartbeat', () => {
     });
   });
 
-  test('the timeout ends the session: parent waits, child reconnects (R10)', () => {
+  test('the timeout ends the session: parent waits, child reconnects (R10), each tells the other (R18)', () => {
     const timeout: PeerEvent = {
       type: 'timer',
       timer: { kind: 'heartbeatTimeout' }
     };
-    expect(status(step(connectedParent(HB), timeout)[0])).toBe('reconnecting');
+    const [parentState, parentEffects] = step(connectedParent(HB), timeout);
+    expect(status(parentState)).toBe('reconnecting');
+    expect(parentEffects[0]).toEqual({
+      type: 'send',
+      transport: 1,
+      message: notification('$/bye', { suspended: true })
+    });
     const [state, effects] = step(connectedChild({ heartbeat: HB }), timeout);
     expect(status(state)).toBe('reconnecting');
     expect(effects).toEqual([
+      {
+        type: 'send',
+        transport: 7,
+        message: notification('$/bye', { suspended: true })
+      },
       { type: 'clearTimer', timer: { kind: 'heartbeat' } },
       { type: 'clearTimer', timer: { kind: 'heartbeatTimeout' } },
       { type: 'closeTransport', transport: 7 },

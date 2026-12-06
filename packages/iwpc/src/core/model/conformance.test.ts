@@ -59,6 +59,12 @@ const CONFIGS: readonly {
     fast: true
   },
   {
+    name: 'IwpcHeartbeatParent.cfg',
+    bounds: { ...BASE, maxSends: 1, heartbeat: 'parent' },
+    tlc: { states: 92_832, depth: 27 },
+    fast: false
+  },
+  {
     name: 'IwpcHeartbeatChild.cfg',
     bounds: {
       ...BASE,

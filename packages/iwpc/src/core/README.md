@@ -30,12 +30,16 @@ a behaviour the model forbids.
 - **`maxAttempts`** (child, default unlimited) is the model's `MaxAttempts`
   bound made an option: a session lost with no attempt left closes the
   child (`attemptsExhausted`), exactly the model's `NewAttempt` else-branch.
+  A handshake timeout while `reconnecting` is a new attempt too (R19); only
+  the first connection's closes the child (`handshakeTimeout`).
 - **Heartbeat.** `heartbeat` fires every `interval` and sends `$/ping` unless
   one is unanswered. `heartbeatTimeout` runs for the whole session and is
   re-armed by each answer that is exactly `null`; any other answer is a
   protocol error and does not count. When it fires the session is lost
-  (`HeartbeatTimeout`). It can fire while the peer is fine but slow: the
-  model now allows that (see "Model change").
+  (`HeartbeatTimeout`) and a `$/bye` with `{ suspended: true }` goes out on
+  it, so that a peer that is merely slow, or runs no heartbeat, reconnects
+  too (R18). It can fire while the peer is fine but slow: the model now
+  allows that (see "Model change").
 - **`$/ping` requests** are answered `null` at once, outside the handler
   table (no handler, no cancel).
 - **Error objects** follow the design's table. Handler outcomes become

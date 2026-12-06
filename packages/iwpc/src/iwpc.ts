@@ -37,7 +37,11 @@ export interface IwpcOptions<
   readonly serve?: Implementation<S> | undefined;
   /** Default call timeout in ms (per call: `{ timeout }`). Default 30 000. */
   readonly timeout?: number | undefined;
-  /** Default handshake timeout in ms (R4). Default 10 000. */
+  /**
+   * Default handshake timeout in ms (R4): how long the first connection may
+   * take. A child that is reconnecting starts a new attempt each time it
+   * passes (R19). Default 10 000.
+   */
   readonly handshakeTimeout?: number | undefined;
   /** Inbound messages that were dropped, and why. */
   readonly onProtocolError?: ((error: IwpcProtocolError) => void) | undefined;
@@ -53,7 +57,8 @@ export interface ConnectionOptions<R extends ContractDefinition> {
   /**
    * `$/ping` every `interval` ms; the session is lost when no valid answer
    * came for `timeout` ms (counted from the session start and from the last
-   * valid answer), so `timeout` must exceed `interval`. Off by default.
+   * valid answer), so `timeout` must exceed `interval`. The side that gives
+   * up tells the other (R18), so one side is enough. Off by default.
    */
   readonly heartbeat?: HeartbeatOptions | undefined;
   /** Aborting before the peer connects closes it; the promise rejects with `IwpcAbortError`. */
