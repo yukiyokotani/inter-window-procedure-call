@@ -75,6 +75,20 @@ windows); the API, the wire format and the guarantees are new, and there is
   scalar params are refused with a `TypeError` before sending. `implement`
   rejects extra
   handlers at compile time, and notification handlers may return a value.
+- The window tree: an application's windows form a tree. `open()` children
+  are bound to their parent's lifetime by default (`lifetime`), `attach()`
+  children are detached; `onParentReload: 'close' | 'keep'` with
+  `keptWindows` and `adopt()` for the next page; `closeWindow()` on a child's
+  peer asks the child's bound subtree first (`onCloseRequest`,
+  `addCloseGuard`, `closeRequestTimeout`), or forces it; `children`,
+  `onChildrenChange`, `path`, `tree()`. `peer.close()` on either side
+  releases the edge: the child becomes a root and no window closes, and
+  `dispose()` with the page alive does the same for every edge. A session
+  that drops between two live pages (a hang past the heartbeat timeout) is
+  not a page end: the edge resumes when the session comes back, and each
+  side gives up after `adoptTimeout`. The rules are specified in TLA+
+  (`spec/tree/WindowTree.tla`) and the state machine is explored against the
+  model.
 - The React hooks accept inline contracts, options and listeners (no
   `useMemo` needed): `useParent` reads its options once per `iwpc`, `useBus`
   is keyed on `iwpc` and `name`, `usePeerState` subscribes once per peer.

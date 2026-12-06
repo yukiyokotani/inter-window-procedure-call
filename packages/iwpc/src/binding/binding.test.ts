@@ -354,7 +354,7 @@ describe('parentSource', () => {
     });
 
     it('a real parent that goes away: the child connects anew, and fails when nothing answers', async () => {
-      const { parentIwpc, host, child } = openNoopenerParent();
+      const { host, child } = openNoopenerParent();
       const iwpc = createIwpc(host);
       const source = parentSource(iwpc, {
         remote: parentApi,
@@ -369,8 +369,10 @@ describe('parentSource', () => {
       await child;
       states.length = 0;
 
-      // The parent page reloads: its `pagehide` disposes its instance.
-      parentIwpc.dispose();
+      // The parent page reloads: its `pagehide` ends its instance. (An
+      // explicit `dispose()` with the page alive would release the child
+      // instead, and it would not look for a parent again.)
+      window.dispatchEvent(new Event('pagehide'));
       await vi.waitFor(() => expect(first?.state).toBe('closed'));
       await vi.waitFor(() => expect(states[0]).toBe('connecting'));
       expect(source.get().peer).toBeNull();

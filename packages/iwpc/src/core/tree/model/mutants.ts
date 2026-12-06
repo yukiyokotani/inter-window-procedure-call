@@ -166,6 +166,18 @@ const goneBlocks: TreeStep = (state, event): TreeStepResult => {
   return [{ ...next, parts }, kept];
 };
 
+/** MutantReleaseIgnored: a child reads its release but keeps its parent. */
+const releaseIgnored: TreeStep = (state, event) => {
+  if (
+    event.type === 'received' &&
+    event.from === 'parent' &&
+    event.message.op === 'unlink'
+  ) {
+    return [state, []];
+  }
+  return treeStep(state, event);
+};
+
 export const TREE_MUTANTS: readonly TreeMutant[] = [
   {
     name: 'MutantPartialClose',
@@ -232,5 +244,23 @@ export const TREE_MUTANTS: readonly TreeMutant[] = [
     property: 'ForcedCloseCloses',
     bounds: { ...BASE, reloaders: ['a'], maxReloads: 1, forcing: [true] },
     options: { step: forcedEndsWithPage }
+  },
+  {
+    name: 'MutantReleaseIgnored',
+    property: 'ReleaseRespected',
+    bounds: { ...BASE, maxReloads: 1, maxRequests: 0, releasers: ['a'] },
+    options: { step: releaseIgnored }
+  },
+  {
+    name: 'MutantDropIsEnd',
+    property: 'NoCloseWhileReachable',
+    bounds: { ...BASE, maxReloads: 1, maxRequests: 0, maxDrops: 1 },
+    options: { shell: ['dropIsEnd'] }
+  },
+  {
+    name: 'MutantNoGiveUp',
+    property: 'EdgeConverges',
+    bounds: { ...BASE, maxReloads: 1, maxRequests: 0, maxDrops: 1 },
+    options: { shell: ['noGiveUp'] }
   }
 ];

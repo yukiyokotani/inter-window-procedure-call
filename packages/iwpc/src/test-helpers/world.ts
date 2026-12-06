@@ -31,6 +31,15 @@ class Target {
   }
 }
 
+/**
+ * Sees every message posted on a session port (`MessageChannel`) or a
+ * `BroadcastChannel` (a `noopener` session): returns
+ * the messages to deliver in its place (none drops it, two duplicate it).
+ * For tests of what is sent, and of a hostile or broken other side.
+ */
+export type PortTap = (data: unknown) => readonly unknown[];
+let portTap: PortTap | undefined;
+
 class FakePort extends Target {
   other: FakePort | undefined;
   #started = false;
@@ -44,8 +53,10 @@ class FakePort extends Target {
   postMessage(data: unknown): void {
     const other = this.other;
     if (this.#closed || other === undefined) return;
-    const copy = structuredClone(data);
-    setTimeout(() => other.receive(copy), 0);
+    for (const message of portTap === undefined ? [data] : portTap(data)) {
+      const copy = structuredClone(message);
+      setTimeout(() => other.receive(copy), 0);
+    }
   }
   receive(data: unknown): void {
     if (this.#closed) return;
@@ -80,12 +91,15 @@ class FakeBroadcastChannel extends Target {
   }
   postMessage(data: unknown): void {
     if (this.#closed) return;
+    const messages = portTap === undefined ? [data] : portTap(data);
     for (const other of channels.get(this.#name) ?? []) {
       if (other === this) continue;
-      const copy = structuredClone(data);
-      setTimeout(() => {
-        if (!other.#closed) other.dispatch('message', { data: copy });
-      }, 0);
+      for (const message of messages) {
+        const copy = structuredClone(message);
+        setTimeout(() => {
+          if (!other.#closed) other.dispatch('message', { data: copy });
+        }, 0);
+      }
     }
   }
   close(): void {
@@ -108,6 +122,30 @@ class FakeStorage {
   copy(): FakeStorage {
     const next = new FakeStorage();
     for (const [k, v] of this.#items) next.setItem(k, v);
+    return next;
+  }
+}
+
+/**
+ * A tab's session storage, one area per origin, as browsers keep it: the
+ * frames of a tab share it (a same-origin `iframe` reads its embedder's
+ * area), a popup opened without `noopener` starts with a copy of its
+ * opener's, a duplicated tab with a copy of the original's.
+ */
+class TabStorage {
+  readonly #areas = new Map<string, FakeStorage>();
+  area(origin: string): FakeStorage {
+    let area = this.#areas.get(origin);
+    if (area === undefined) {
+      area = new FakeStorage();
+      this.#areas.set(origin, area);
+    }
+    return area;
+  }
+  copy(): TabStorage {
+    const next = new TabStorage();
+    for (const [origin, area] of this.#areas)
+      next.#areas.set(origin, area.copy());
     return next;
   }
 }
@@ -231,6 +269,8 @@ export class FakeLockManager {
 }
 
 export interface FakeFrame {
+  readonly localName: 'iframe';
+  readonly shadowRoot: null;
   readonly contentWindow: unknown;
   remove(): void;
 }
@@ -244,6 +284,8 @@ export class FakeWindow extends Target {
   readonly origin: string;
   readonly opener: unknown;
   readonly parent: unknown;
+  /** The window this frame is in (undefined for a tab or popup). */
+  readonly parentWindow: FakeWindow | undefined;
   readonly name: string;
   /** Opened by script: it may close itself. */
   readonly scripted: boolean;
@@ -251,7 +293,8 @@ export class FakeWindow extends Target {
   /** Gone without `pagehide` (a crash): nothing more runs. */
   crashed = false;
   url: string;
-  sessionStorage: FakeStorage;
+  /** The tab's session storage (shared with its frames). */
+  readonly tabStorage: TabStorage;
   readonly frames: FakeWindow[] = [];
   readonly #views = new Map<FakeWindow, object>();
   /** Pages loaded in this window, counting reloads. */
@@ -268,7 +311,7 @@ export class FakeWindow extends Target {
       opener?: FakeWindow;
       parent?: FakeWindow;
       scripted?: boolean;
-      storage?: FakeStorage;
+      storage?: TabStorage;
       name?: string;
       /** Its storage partition, when not its origin's own (a third-party frame). */
       partition?: string;
@@ -280,20 +323,32 @@ export class FakeWindow extends Target {
     this.origin = new URL(url).origin;
     this.opener = init.opener === undefined ? null : init.opener.refFor(this);
     this.parent = init.parent === undefined ? this : init.parent.refFor(this);
+    this.parentWindow = init.parent;
     this.scripted = init.scripted ?? init.opener !== undefined;
-    this.sessionStorage = init.storage ?? new FakeStorage();
+    this.tabStorage =
+      init.parent?.tabStorage ??
+      init.storage ??
+      init.opener?.tabStorage.copy() ??
+      new TabStorage();
     this.name = init.name ?? '';
     this.#partition = init.partition;
     const locks = world.locksFor(this.origin, init.partition);
     if (locks !== undefined) this.navigator.locks = locks.view(this);
   }
 
+  get sessionStorage(): FakeStorage {
+    return this.tabStorage.area(this.origin);
+  }
+
   get location(): { href: string; origin: string } {
     return { href: this.url, origin: this.origin };
   }
 
-  get document(): { querySelectorAll(selector: string): FakeFrame[] } {
-    return { querySelectorAll: () => [...this.frameElements] };
+  get document(): {
+    readonly nodeType: 9;
+    querySelectorAll(selector: string): FakeFrame[];
+  } {
+    return { nodeType: 9, querySelectorAll: () => [...this.frameElements] };
   }
 
   /**
@@ -425,6 +480,8 @@ export class FakeWindow extends Target {
     this.world.windows.push(child);
     this.frames.push(child);
     const element: FakeFrame = {
+      localName: 'iframe',
+      shadowRoot: null,
       contentWindow: child.refFor(this),
       remove: () => {
         const i = this.frameElements.indexOf(element);
@@ -441,7 +498,7 @@ export class FakeWindow extends Target {
   /** A duplicated tab: a copy of `sessionStorage`, no opener. */
   duplicate(): FakeWindow {
     const copy = new FakeWindow(this.world, this.url, {
-      storage: this.sessionStorage.copy()
+      storage: this.tabStorage.copy()
     });
     this.world.windows.push(copy);
     copy.load();
@@ -460,6 +517,13 @@ function viewOf(target: FakeWindow, viewer: FakeWindow): object {
     },
     get closed() {
       return target.closed;
+    },
+    /** `window.frames`, readable across origins. */
+    get frames() {
+      return target.frames.map((f) => f.refFor(viewer));
+    },
+    get parent() {
+      return (target.parentWindow ?? target).refFor(viewer);
     },
     get location() {
       if (target.origin !== viewer.origin) throw new Error('cross-origin');
@@ -508,9 +572,15 @@ export class World {
     return w;
   }
 
+  /** Taps every session port message from now on (see {@link PortTap}). */
+  tap(tap: PortTap | undefined): void {
+    portTap = tap;
+  }
+
   dispose(): void {
     vi.unstubAllGlobals();
     channels.clear();
+    portTap = undefined;
   }
 }
 

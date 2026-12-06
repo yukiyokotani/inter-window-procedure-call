@@ -192,7 +192,11 @@ test('a forced close asks nothing and closes the closing set', async ({
   await closed(leaf.page).toBe(true);
 });
 
-test('a forced close follows the window to its new page', async ({
+// Which page carries it out is a race here: the old page, the new one, or
+// this page through its window reference (T11). That the new page does when
+// the old one never saw the request is checked on fake windows
+// (`shell.test.ts`, "a forced close lost with the old page").
+test('a forced close crossing the window’s reload closes it', async ({
   context,
   page
 }) => {
@@ -313,4 +317,115 @@ test('tree() reports the subtree', async ({ context, page }) => {
       }
     ]
   });
+});
+
+test.describe('release (T13)', () => {
+  test('peer.close() releases a bound child: it stays open as a root, listed by neither side', async ({
+    context,
+    page
+  }) => {
+    await root(page);
+    const child = await open(context, page, CHILD);
+    expect(await on(page, (t, id) => t.lifetimeOf(id), child.id)).toBe('bound');
+    await on(page, (t, id) => t.release(id), child.id);
+    await expect
+      .poll(() => on(child.page, (t) => t.path()))
+      .toEqual([child.id]);
+    expect(await on(page, (t) => t.children())).toEqual([]);
+    expect(await on(page, (t, id) => t.lifetimeOf(id), child.id)).toBeNull();
+    expect(await on(child.page, (t) => t.tree())).toMatchObject({
+      windowId: child.id,
+      lifetime: 'root'
+    });
+    // Its former parent's end no longer reaches it.
+    await page.close();
+    await child.page.waitForTimeout(1_000);
+    expect(child.page.isClosed()).toBe(false);
+  });
+
+  test('a child that closes its parent peer detaches and becomes a root', async ({
+    context,
+    page
+  }) => {
+    await root(page);
+    const child = await open(context, page, CHILD);
+    await on(child.page, (t) => t.leaveParent());
+    await expect.poll(() => on(page, (t) => t.children())).toEqual([]);
+    expect(await on(child.page, (t) => t.path())).toEqual([child.id]);
+    await page.close();
+    await child.page.waitForTimeout(1_000);
+    expect(child.page.isClosed()).toBe(false);
+  });
+
+  test('dispose() with the page alive releases: the child outlives the next page', async ({
+    context,
+    page
+  }) => {
+    await root(page);
+    const child = await open(context, page, CHILD);
+    await on(page, (t) => t.dispose());
+    await expect
+      .poll(() => on(child.page, (t) => t.path()))
+      .toEqual([child.id]);
+    await page.reload();
+    await child.page.waitForTimeout(1_000);
+    expect(child.page.isClosed()).toBe(false);
+  });
+
+  test('a release crossing a close request: the request resolves released, the child stays', async ({
+    context,
+    page
+  }) => {
+    await root(page);
+    // The release goes out right behind the ask, before the child's
+    // refusal can come back.
+    const child = await open(context, page, CHILD);
+    await on(child.page, (t) => {
+      t.refuse = true;
+    });
+    const result = page.evaluate((id) => {
+      const t = (window as unknown as { t: TreePage }).t;
+      const pending = t.closeChild(id);
+      t.release(id);
+      return pending;
+    }, child.id);
+    expect(await result).toEqual({ closed: false, reason: 'released' });
+    await expect
+      .poll(() => on(child.page, (t) => t.path()))
+      .toEqual([child.id]);
+    expect(child.page.isClosed()).toBe(false);
+  });
+});
+
+test('every window has its own id: popup, noopener popup, iframe and nested', async ({
+  context,
+  page
+}) => {
+  await root(page);
+  const rootId = await on(page, (t) => t.windowId);
+  const popup = await open(context, page, CHILD);
+  const noopener = await open(context, page, CHILD, { noopener: true });
+  const frame = await on(page, (t) => t.frame('/tree.html?parent=1'));
+  // A frame in the popup, and a popup of the popup.
+  const nestedFrame = await on(popup.page, (t) =>
+    t.frame('/tree.html?parent=1')
+  );
+  const nestedPopup = await open(context, popup.page, CHILD);
+  const ids = [
+    rootId,
+    popup.id,
+    noopener.id,
+    frame,
+    nestedFrame,
+    nestedPopup.id
+  ];
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const id of ids) expect(id).not.toBe('');
+  // Each window says the same about itself.
+  expect(await on(popup.page, (t) => t.windowId)).toBe(popup.id);
+  expect(await on(nestedPopup.page, (t) => t.windowId)).toBe(nestedPopup.id);
+  // A reload keeps the tab's id (the tree finds it again).
+  await popup.page.reload();
+  await expect(popup.page.locator('body[data-ready]')).toBeAttached();
+  expect(await on(popup.page, (t) => t.windowId)).toBe(popup.id);
 });
