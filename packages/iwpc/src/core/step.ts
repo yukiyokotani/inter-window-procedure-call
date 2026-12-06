@@ -102,6 +102,8 @@ export function step(state: PeerState, event: PeerEvent): StepResult {
       );
     case 'notify':
       return onNotify(state, event.method, event.params);
+    case 'treeSend':
+      return onTreeSend(state, event.params);
     case 'abort':
       return onAbort(state, event.ref);
     case 'sendFailed':
@@ -184,6 +186,25 @@ function onNotify(
   return [
     state,
     [send(state.conn.session.transport, notification(method, params))]
+  ];
+}
+
+/**
+ * A window-tree message (`WindowTree.tla`, not `Iwpc.tla`): like a
+ * notification, sent on the current session only. The tree model assumes
+ * of the session only what `Iwpc.tla` proves: in-order delivery and nothing
+ * read after the end is noticed (E1).
+ */
+function onTreeSend(state: PeerState, params: JsonRpcParams): StepResult {
+  if (state.conn.status !== 'connected') return [state, NO_EFFECTS];
+  return [
+    state,
+    [
+      send(
+        state.conn.session.transport,
+        notification(ReservedMethod.Tree, params)
+      )
+    ]
   ];
 }
 
@@ -486,6 +507,8 @@ function onReceived(
           return onCancel(state, conn, message);
         case ReservedMethod.Bye:
           return onBye(state, conn, read(message.params, 'suspended') === true);
+        case ReservedMethod.Tree:
+          return [state, [{ type: 'deliverTree', params: message.params }]];
         default:
           if (isReservedMethod(message.method)) {
             return [state, [protocolError('unexpectedMethod', message)]];

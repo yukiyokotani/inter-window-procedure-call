@@ -50,7 +50,9 @@ export const ReservedMethod = {
   Connect: '$/connect',
   Cancel: '$/cancel',
   Ping: '$/ping',
-  Bye: '$/bye'
+  Bye: '$/bye',
+  /** A window-tree message (`src/core/tree`), as a notification. */
+  Tree: '$/tree'
 } as const;
 
 export type ReservedMethodName =

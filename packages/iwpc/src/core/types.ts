@@ -224,6 +224,11 @@ export type PeerEvent =
       readonly method: string;
       readonly params?: JsonRpcParams | undefined;
     }
+  /**
+   * Send a window-tree message as a `$/tree` notification on the current
+   * session (dropped when not connected; the tree treats the edge as down).
+   */
+  | { readonly type: 'treeSend'; readonly params: JsonRpcParams }
   /** The call's `AbortSignal` fired. */
   | { readonly type: 'abort'; readonly ref: CallRef }
   /**
@@ -389,6 +394,11 @@ export type PeerEffect =
       readonly method: string;
       readonly params: JsonRpcParams | undefined;
     }
+  /**
+   * A `$/tree` notification on the current session, in order with the
+   * session's other messages: hand it to the window tree.
+   */
+  | { readonly type: 'deliverTree'; readonly params: JsonRpcParams | undefined }
   /** For `onProtocolError`. Never changes state. */
   | {
       readonly type: 'protocolError';

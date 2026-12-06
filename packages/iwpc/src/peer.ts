@@ -419,6 +419,11 @@ class PeerShell<R extends ContractDefinition> {
       case 'deliverNotification':
         this.#deliverNotification(effect.method, effect.params);
         return;
+      case 'deliverTree':
+        // Nothing in this release sends `$/tree`; the window tree's shell
+        // consumes it (#73). Until then a `$/tree` message is ignored, as a
+        // newer peer's would be.
+        return;
       case 'protocolError':
         this.#reportProtocolError(
           new IwpcProtocolError(
