@@ -35,9 +35,9 @@ import { minifySync } from 'vite';
 const ENTRIES = {
   // Measured 2026-12 (B, minified and gzipped), with the window tree and
   // its binding hooks:
-  // index 26863, testing 822, react 1711, vue 1607, solid 1635,
-  // svelte 1582, angular 1659.
-  index: { allowed: [], limit: 29_500 },
+  // index 28189, testing 822, react 1708, vue 1611, solid 1639,
+  // svelte 1586, angular 1663.
+  index: { allowed: [], limit: 31_000 },
   testing: { allowed: [], limit: 900 },
   react: { allowed: ['react'], limit: 1_880 },
   vue: { allowed: ['vue'], limit: 1_770 },

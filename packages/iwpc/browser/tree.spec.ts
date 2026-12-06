@@ -429,3 +429,86 @@ test('every window has its own id: popup, noopener popup, iframe and nested', as
   await expect(popup.page.locator('body[data-ready]')).toBeAttached();
   expect(await on(popup.page, (t) => t.windowId)).toBe(popup.id);
 });
+
+test.describe('window identity without the hand-over (#92 round 2)', () => {
+  test('a child whose page ends without pagehide (a crash) and is reloaded keeps its id and stays bound', async ({
+    context,
+    page
+  }) => {
+    await root(page);
+    const child = await open(context, page, CHILD, { adoptTimeout: 3_000 });
+    await on(child.page, (t) => t.silence());
+    await child.page.reload();
+    await expect(child.page.locator('body[data-ready]')).toBeAttached();
+    expect(await on(child.page, (t) => t.windowId)).toBe(child.id);
+    await child.page.waitForTimeout(4_000);
+    expect(child.page.isClosed()).toBe(false);
+    await expect.poll(() => on(page, (t) => t.children())).toEqual([child.id]);
+    await page.close();
+    await closed(child.page).toBe(true);
+  });
+
+  test('React StrictMode on a reloaded child: the second instance is the same window, still bound', async ({
+    context,
+    page
+  }) => {
+    await root(page);
+    const child = await open(context, page, `${CHILD}&strict=1`, {
+      adoptTimeout: 3_000
+    });
+    await child.page.reload();
+    await expect(child.page.locator('body[data-ready]')).toBeAttached();
+    expect(await on(child.page, (t) => t.windowId)).toBe(child.id);
+    await child.page.waitForTimeout(4_000);
+    expect(child.page.isClosed()).toBe(false);
+    await page.close();
+    await closed(child.page).toBe(true);
+  });
+
+  test('a hand-over left by a page without iwpc: a popup’s copy is a new window, the tab’s next page the same one', async ({
+    context,
+    page
+  }) => {
+    await root(page);
+    const id = await on(page, (t) => t.windowId);
+    await page.goto('/plain.html');
+    const [popup] = await Promise.all([
+      context.waitForEvent('page'),
+      page.evaluate(() => {
+        window.open('/tree.html');
+      })
+    ]);
+    await expect(popup.locator('body[data-ready]')).toBeAttached();
+    expect(await on(popup, (t) => t.windowId)).not.toBe(id);
+    await root(page);
+    expect(await on(page, (t) => t.windowId)).toBe(id);
+  });
+
+  test('an iframe keeps its id across reloads; a new iframe in its place, or one inserted before it, does not take it', async ({
+    page
+  }) => {
+    await root(page);
+    const first = await on(page, (t) => t.frame('/tree.html?parent=1'));
+    await on(page, (t) => t.reloadFrame(0));
+    await expect.poll(() => on(page, (t) => t.frameIds())).toEqual([first]);
+    await on(page, (t) => t.removeFrame(0));
+    const second = await on(page, (t) => t.frame('/tree.html?parent=1'));
+    expect(second).not.toBe(first);
+    const inserted = await page.evaluate(() =>
+      (window as unknown as { t: TreePage }).t.frameBefore(
+        0,
+        '/tree.html?parent=1'
+      )
+    );
+    expect([first, second]).not.toContain(inserted);
+    await on(page, (t) => t.reloadFrame(1));
+    await on(page, (t) => t.reloadFrame(0));
+    await expect
+      .poll(() => on(page, (t) => t.frameIds()))
+      .toEqual([inserted, second]);
+    // Both are still this window's children.
+    await expect
+      .poll(async () => (await on(page, (t) => t.children())).sort())
+      .toEqual([inserted, second].sort());
+  });
+});

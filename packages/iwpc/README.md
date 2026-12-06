@@ -40,7 +40,7 @@ There are no runtime dependencies. You bring a schema library (`valibot`, `zod` 
 | `@silurus/iwpc/angular` | Injection functions returning signals: `injectIwpc`, `injectParent`, `injectPeerState`, `injectBus`, `injectBusListener`. Angular 20+. |
 | `@silurus/iwpc/testing` | `createMemoryTransportPair`: an in-memory pipe for testing code that uses iwpc without windows.                                        |
 
-Size, minified and gzipped (measured on the built files in CI, which fails above measured + 10%): the core entry is 26.9 kB. On top of it a binding adds 1.6 to 1.7 kB (React 1.7, Vue 1.6, Solid 1.6, Svelte 1.6, Angular 1.7) and `@silurus/iwpc/testing` 0.8 kB. The published files are not minified and keep their comments; your bundler does that.
+Size, minified and gzipped (measured on the built files in CI, which fails above measured + 10%): the core entry is 28.2 kB. On top of it a binding adds 1.6 to 1.7 kB (React 1.7, Vue 1.6, Solid 1.6, Svelte 1.6, Angular 1.7) and `@silurus/iwpc/testing` 0.8 kB. The published files are not minified and keep their comments; your bundler does that.
 
 ## 30-second example
 

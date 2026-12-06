@@ -178,6 +178,41 @@ const releaseIgnored: TreeStep = (state, event) => {
   return treeStep(state, event);
 };
 
+/**
+ * MutantReleaseForgotten: a page that released a child between the child's
+ * pages takes the next page back, and after a drop says nothing.
+ */
+const releaseForgotten: TreeStep = (state, event) => {
+  if (event.type === 'childLinked') {
+    const link = state.children[event.child];
+    if (link?.released === true) {
+      const { released: _released, ...rest } = link;
+      const children = { ...state.children, [event.child]: rest };
+      return treeStep({ ...state, children }, event);
+    }
+  }
+  if (
+    event.type === 'childSession' &&
+    event.up &&
+    state.children[event.child]?.linked === false
+  ) {
+    const [next, effects] = treeStep(state, event);
+    return [
+      next,
+      effects.filter(
+        (e) =>
+          !(
+            e.type === 'send' &&
+            e.to === 'child' &&
+            e.child === event.child &&
+            e.message.op === 'unlink'
+          )
+      )
+    ];
+  }
+  return treeStep(state, event);
+};
+
 export const TREE_MUTANTS: readonly TreeMutant[] = [
   {
     name: 'MutantPartialClose',
@@ -250,6 +285,19 @@ export const TREE_MUTANTS: readonly TreeMutant[] = [
     property: 'ReleaseRespected',
     bounds: { ...BASE, maxReloads: 1, maxRequests: 0, releasers: ['a'] },
     options: { step: releaseIgnored }
+  },
+  {
+    name: 'MutantReleaseForgotten',
+    property: 'ReleaseReaches',
+    bounds: {
+      ...BASE,
+      reloaders: ['a'],
+      maxReloads: 1,
+      enders: [],
+      maxRequests: 0,
+      releasers: ['a']
+    },
+    options: { step: releaseForgotten }
   },
   {
     name: 'MutantDropIsEnd',

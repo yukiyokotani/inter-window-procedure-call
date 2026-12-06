@@ -144,9 +144,13 @@ export interface PeerTreeApi {
   closeWindow(options?: CloseWindowOptions): Promise<CloseResult>;
   /**
    * `peer.close()` on a tree edge: the edge ends before the peer closes
-   * (`unlink` goes out before `$/bye`); no window closes (T13).
+   * (`unlink` goes out before `$/bye`); no window closes (T13). `close`
+   * closes the peer once the release has run, even when it was asked for
+   * while the tree was taking a step. A release while the session is down
+   * keeps the peer until the next session carries it (at most the child's
+   * adopt timeout); the tree then closes the peer itself.
    */
-  release(): void;
+  release(close: () => void): void;
 }
 
 export interface PeerConfig<R extends ContractDefinition> {
@@ -1231,8 +1235,9 @@ class PeerShell<R extends ContractDefinition> {
         };
       },
       close: (): void => {
-        treeApi()?.release();
-        this.dispose();
+        const api = treeApi();
+        if (api === undefined) this.dispose();
+        else api.release(() => this.dispose());
       },
       get windowId(): WindowId | undefined {
         return treeApi()?.windowId();
