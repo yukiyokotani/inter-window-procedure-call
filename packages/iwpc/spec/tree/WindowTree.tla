@@ -135,15 +135,21 @@ Dooms(k, c) ==
 (* Requests that end when their target's page is seen to end. *)
 EndsWithPage(k) == ~forced[k] \/ MutantForcedEndsWithPage
 
-RECURSIVE Rejoin(_, _, _)
-Rejoin(p, c, i) ==
+(* Forced closes first, then the parent's own parts, each in request     *)
+(* order (the order the requests reached the parent).                    *)
+RECURSIVE Doomed(_, _), Parts(_, _, _)
+Doomed(c, i) ==
     IF i > MaxRequests THEN << >>
-    ELSE (IF Dooms(i, c) THEN << Msg(i, "close") >>
-          ELSE IF rs[i][p] \in {"asked", "accepted"} /\ c \in Bound
+    ELSE (IF Dooms(i, c) THEN << Msg(i, "close") >> ELSE << >>)
+         \o Doomed(c, i + 1)
+Parts(p, c, i) ==
+    IF i > MaxRequests THEN << >>
+    ELSE (IF rs[i][p] \in {"asked", "accepted"} /\ c \in Bound
           THEN << Msg(i, "ask") >>
           ELSE IF rs[i][p] = "closing" /\ c \in cl[i][p]
                THEN << Msg(i, "close") >> ELSE << >>)
-         \o Rejoin(p, c, i + 1)
+         \o Parts(p, c, i + 1)
+Rejoin(p, c) == Doomed(c, 1) \o Parts(p, c, 1)
 
 (* A window takes part in a close request: it opens no new children. *)
 Held(w) == \E k \in Req : rs[k][w] \in Active \cup {"closing"}
@@ -153,6 +159,32 @@ Linked(c) == cv[c] = "up" /\ st[c] = "live" /\ st[Par[c]] = "live"
              /\ ep[c] = page[Par[c]] /\ pv[c] /\ ec[c] = page[c]
 
 BoundLinked(w) == {c \in Kids(w) \cap Bound : pv[c]}
+
+(* w and every child it asked agree, given the next values of rs, pv and *)
+(* got. A child that is gone or disconnected counts as yes: it is closing *)
+(* anyway, or between pages (R-T3).                                       *)
+Ready(k, w, rs1, pv1, got1) ==
+    /\ rs1[k][w] = "accepted"
+    /\ \A d \in fw[k][w] : got1[k][d] = "yes" \/ (~pv1[d] /\ ~MutantGoneBlocks)
+
+RECURSIVE Yeses(_, _, _, _, _)
+Yeses(w, rs1, pv1, got1, i) ==
+    IF i > MaxRequests THEN << >>
+    ELSE (IF Ready(i, w, rs1, pv1, got1) THEN << Msg(i, "yes") >> ELSE << >>)
+         \o Yeses(w, rs1, pv1, got1, i + 1)
+
+(* AnswerYes: w says yes to its parent in the same step that made it     *)
+(* ready, in request order (sets rs', up' and consent').                  *)
+AnswerYes(w, rs1, pv1, got1, up1) ==
+    /\ rs' = [k \in Req |->
+                IF Ready(k, w, rs1, pv1, got1)
+                THEN [rs1[k] EXCEPT ![w] = "yes"] ELSE rs1[k]]
+    /\ up' = IF w \in NonRoot
+             THEN [up1 EXCEPT ![w] = @ \o Yeses(w, rs1, pv1, got1, 1)]
+             ELSE up1
+    /\ consent' = [k \in Req |->
+                     IF Ready(k, w, rs1, pv1, got1)
+                     THEN consent[k] \cup {w} ELSE consent[k]]
 
 TypeOK ==
     /\ st \in [W -> {"unborn", "live", "reloading", "gone"}]
@@ -305,13 +337,20 @@ ChildDetect(c) ==
     /\ note' = [note EXCEPT ![c] = "none"]
     /\ rs' = [k \in Req |->
                 IF k \in releasing THEN [rs[k] EXCEPT ![c] = "idle"] ELSE rs[k]]
+    \* A part let go leaves nothing behind.
+    /\ fw' = [k \in Req |->
+                IF k \in releasing THEN [fw[k] EXCEPT ![c] = {}] ELSE fw[k]]
+    /\ got' = [k \in Req |->
+                 IF k \in releasing
+                 THEN [d \in NonRoot |-> IF d \in Kids(c) THEN "none" ELSE got[k][d]]
+                 ELSE got[k]]
     /\ down' = [d \in NonRoot |->
                   IF d = c THEN << >>
                   ELSE IF Par[d] = c /\ pv[d]
                        THEN down[d] \o Releases(c, d, releasing, 1)
                        ELSE down[d]]
     /\ UNCHANGED <<st, page, reloads, ep, pv, ec, up, cd>>
-    /\ UNCHANGED <<phase, target, opage, forced, fw, cl, got>>
+    /\ UNCHANGED <<phase, target, opage, forced, cl>>
     /\ UNCHANGED ghostVars
 
 (* The parent notices its child's page ended: the child is no longer     *)
@@ -320,15 +359,15 @@ ChildDetect(c) ==
 ParentDetect(c) ==
     /\ pv[c] /\ (st[c] # "live" \/ ec[c] # page[c])
     /\ pv' = [pv EXCEPT ![c] = FALSE]
-    /\ up' = [up EXCEPT ![c] = << >>]
+    /\ AnswerYes(Par[c], rs, pv', got, [up EXCEPT ![c] = << >>])
     /\ cd' = [cd EXCEPT ![c] = IF @ = "pending" THEN "settled" ELSE @]
     /\ phase' = [k \in Req |->
                    IF target[k] = c /\ phase[k] \in {"asking", "closing"}
                       /\ EndsWithPage(k)
                    THEN "done" ELSE phase[k]]
     /\ UNCHANGED <<st, page, reloads, cv, ep, ec, note, down>>
-    /\ UNCHANGED <<target, opage, forced, rs, fw, cl, got>>
-    /\ UNCHANGED ghostVars
+    /\ UNCHANGED <<target, opage, forced, fw, cl, got>>
+    /\ UNCHANGED <<closedBy, cause, skipped, refusing, early>>
 
 (* A child waiting for its parent connects to the parent's current page: *)
 (* after its own reload, or (policy "keep") after its parent's.          *)
@@ -336,7 +375,7 @@ Readopt(c) ==
     /\ cv[c] = "waiting" /\ st[c] = "live" /\ st[Par[c]] = "live"
     /\ cv' = [cv EXCEPT ![c] = "up"] /\ ep' = [ep EXCEPT ![c] = page[Par[c]]]
     /\ pv' = [pv EXCEPT ![c] = TRUE] /\ ec' = [ec EXCEPT ![c] = page[c]]
-    /\ down' = [down EXCEPT ![c] = Rejoin(Par[c], c, 1)]
+    /\ down' = [down EXCEPT ![c] = Rejoin(Par[c], c)]
     /\ up' = [up EXCEPT ![c] = << >>]
     /\ cd' = [cd EXCEPT ![c] = IF @ = "pending" THEN "settled" ELSE @]
     /\ fw' = [k \in Req |->
@@ -417,13 +456,13 @@ DeliverDown(c) ==
               /\ fw' = [fw EXCEPT ![k][c] = kids]
               /\ skipped' = [skipped EXCEPT ![k] = @ \cup between]
               /\ down' = [SendDown(kids, Msg(k, "ask")) EXCEPT ![c] = Tail(down[c])]
-              /\ UNCHANGED <<cl, st, closedBy, cause, early>> /\ up' = up
+              /\ UNCHANGED <<cl, st, closedBy, cause, early, got>> /\ up' = up
               /\ UNCHANGED <<pv, cd, note, page>>
          [] m.m = "close" ->
               /\ rs' = [rs EXCEPT ![k][c] = "closing"]
               /\ cl' = [cl EXCEPT ![k][c] = closeTo]
               /\ down' = [SendDown(closeTo, Msg(k, "close")) EXCEPT ![c] = Tail(down[c])]
-              /\ UNCHANGED <<fw, skipped, st, closedBy, cause, early>> /\ up' = up
+              /\ UNCHANGED <<fw, skipped, st, closedBy, cause, early, got>> /\ up' = up
               /\ UNCHANGED <<pv, cd, note, page>>
          [] m.m = "release" /\ MutantPartialClose /\ rs[k][c] = "yes" ->
               \* The mutant closes those that said yes after a refusal.
@@ -432,43 +471,38 @@ DeliverDown(c) ==
               /\ down' = [SendDown({d \in fw[k][c] : got[k][d] = "yes" /\ pv[d]},
                                    Msg(k, "release"))
                           EXCEPT ![c] = Tail(down[c])]
-              /\ UNCHANGED <<fw, skipped, st, closedBy, cause, early>> /\ up' = up
+              /\ UNCHANGED <<fw, skipped, st, closedBy, cause, early, got>> /\ up' = up
               /\ UNCHANGED <<pv, cd, note, page>>
          [] m.m = "release" /\ ~(MutantPartialClose /\ rs[k][c] = "yes") ->
-              /\ rs' = [rs EXCEPT ![k][c] = IF @ \in Active THEN "idle" ELSE @]
-              /\ down' = [SendDown({d \in fw[k][c] : pv[d]}, Msg(k, "release"))
-                          EXCEPT ![c] = Tail(down[c])]
-              /\ UNCHANGED <<fw, cl, skipped, st, closedBy, cause, early>> /\ up' = up
+              \* Only an active part lets go (a closing window closes anyway),
+              \* and it leaves nothing behind.
+              /\ IF rs[k][c] \in Active
+                 THEN /\ rs' = [rs EXCEPT ![k][c] = "idle"]
+                      /\ fw' = [fw EXCEPT ![k][c] = {}]
+                      /\ got' = [got EXCEPT ![k] =
+                                   [d \in NonRoot |->
+                                      IF d \in Kids(c) THEN "none" ELSE @[d]]]
+                      /\ down' = [SendDown({d \in fw[k][c] : pv[d]}, Msg(k, "release"))
+                                  EXCEPT ![c] = Tail(down[c])]
+                 ELSE /\ down' = rest /\ UNCHANGED <<rs, fw, got>>
+              /\ UNCHANGED <<cl, skipped, st, closedBy, cause, early>> /\ up' = up
               /\ UNCHANGED <<pv, cd, note, page>>
-    /\ UNCHANGED <<reloads, cv, ep, ec, phase, target, opage, forced, got>>
+    /\ UNCHANGED <<reloads, cv, ep, ec, phase, target, opage, forced>>
     /\ UNCHANGED <<consent, refusing>>
 
 (* The window's own answer (its onCloseRequest, or a timeout that says no). *)
 Decide(k, w, yes) ==
     /\ rs[k][w] = "asked" /\ st[w] = "live"
     /\ IF yes
-       THEN /\ rs' = [rs EXCEPT ![k][w] = "accepted"]
-            /\ UNCHANGED <<up, refusing>>
+       THEN /\ AnswerYes(w, [rs EXCEPT ![k][w] = "accepted"], pv, got, up)
+            /\ UNCHANGED refusing
        ELSE /\ rs' = [rs EXCEPT ![k][w] = "no"]
             /\ up' = [up EXCEPT ![w] = Append(@, Msg(k, "no"))]
             /\ refusing' = [refusing EXCEPT ![k] = @ \cup {w}]
+            /\ UNCHANGED consent
     /\ UNCHANGED <<st, page, reloads, cv, ep, pv, ec, note, down, cd>>
     /\ UNCHANGED <<phase, target, opage, forced, fw, cl, got>>
-    /\ UNCHANGED <<closedBy, cause, consent, skipped, early>>
-
-(* w and every child it asked agree: w says yes to its parent. A child  *)
-(* that is gone or disconnected counts as yes: it is closing anyway, or  *)
-(* between pages (R-T3).                                                 *)
-AnswerYes(k, w) ==
-    /\ rs[k][w] = "accepted" /\ st[w] = "live"
-    /\ \A d \in fw[k][w] :
-         got[k][d] = "yes" \/ (~pv[d] /\ ~MutantGoneBlocks)
-    /\ rs' = [rs EXCEPT ![k][w] = "yes"]
-    /\ up' = [up EXCEPT ![w] = Append(@, Msg(k, "yes"))]
-    /\ consent' = [consent EXCEPT ![k] = @ \cup {w}]
-    /\ UNCHANGED <<st, page, reloads, cv, ep, pv, ec, note, down, cd>>
-    /\ UNCHANGED <<phase, target, opage, forced, fw, cl, got>>
-    /\ UNCHANGED <<closedBy, cause, skipped, refusing, early>>
+    /\ UNCHANGED <<closedBy, cause, skipped, early>>
 
 (* A window told to close for k closes once every child it told is gone *)
 (* or disconnected (leaves first), and tells its parent.                *)
@@ -493,26 +527,36 @@ DeliverUp(c) ==
         origin == target[k] = c
     IN
     /\ up[c] # << >> /\ st[p] = "live" /\ pv[c]
+    \* The asking window reads its target's answer; a window passing the
+    \* request down records its children's answers while it waits for them.
     /\ CASE m.m = "yes" ->
-              /\ got' = [got EXCEPT ![k][c] = "yes"]
-              /\ IF origin /\ phase[k] = "asking"
-                 THEN /\ phase' = [phase EXCEPT ![k] = "closing"]
-                      /\ down' = [down EXCEPT ![c] = Append(@, Msg(k, "close"))]
-                 ELSE UNCHANGED <<phase, down>>
-              /\ up' = rest /\ UNCHANGED <<pv, cd, rs>>
-         [] m.m = "no" ->
-              /\ got' = [got EXCEPT ![k][c] = "no"]
               /\ IF origin
-                 THEN /\ phase' = [phase EXCEPT ![k] =
-                                     IF @ = "asking" THEN "aborted" ELSE @]
-                      /\ down' = [down EXCEPT ![c] = Append(@, Msg(k, "release"))]
-                      /\ up' = rest /\ UNCHANGED rs
+                 THEN /\ IF phase[k] = "asking"
+                         THEN /\ phase' = [phase EXCEPT ![k] = "closing"]
+                              /\ down' = [down EXCEPT ![c] = Append(@, Msg(k, "close"))]
+                         ELSE UNCHANGED <<phase, down>>
+                      /\ up' = rest /\ UNCHANGED <<got, rs, consent>>
                  ELSE IF rs[k][p] \in {"asked", "accepted"}
-                      THEN /\ rs' = [rs EXCEPT ![k][p] = "no"]
+                      THEN /\ got' = [got EXCEPT ![k][c] = "yes"]
+                           /\ AnswerYes(p, rs, pv, got', rest)
+                           /\ UNCHANGED <<phase, down>>
+                      ELSE /\ up' = rest
+                           /\ UNCHANGED <<got, rs, phase, down, consent>>
+              /\ UNCHANGED <<pv, cd>>
+         [] m.m = "no" ->
+              /\ IF origin
+                 THEN /\ IF phase[k] = "asking"
+                         THEN /\ phase' = [phase EXCEPT ![k] = "aborted"]
+                              /\ down' = [down EXCEPT ![c] = Append(@, Msg(k, "release"))]
+                         ELSE UNCHANGED <<phase, down>>
+                      /\ up' = rest /\ UNCHANGED <<got, rs>>
+                 ELSE IF rs[k][p] \in {"asked", "accepted"}
+                      THEN /\ got' = [got EXCEPT ![k][c] = "no"]
+                           /\ rs' = [rs EXCEPT ![k][p] = "no"]
                            /\ up' = [rest EXCEPT ![p] = Append(@, Msg(k, "no"))]
                            /\ UNCHANGED <<phase, down>>
-                      ELSE /\ up' = rest /\ UNCHANGED <<rs, phase, down>>
-              /\ UNCHANGED <<pv, cd>>
+                      ELSE /\ up' = rest /\ UNCHANGED <<got, rs, phase, down>>
+              /\ UNCHANGED <<pv, cd, consent>>
          [] m.m = "closed" ->
               /\ pv' = [pv EXCEPT ![c] = FALSE]
               /\ cd' = IF MutantDropCalls THEN cd
@@ -521,9 +565,11 @@ DeliverUp(c) ==
               /\ phase' = [j \in Req |->
                              IF target[j] = c /\ phase[j] \in {"asking", "closing"}
                              THEN "done" ELSE phase[j]]
-              /\ up' = rest /\ UNCHANGED <<got, rs, down>>
+              /\ AnswerYes(p, rs, pv', got, rest)
+              /\ UNCHANGED <<got, down>>
     /\ UNCHANGED <<st, page, reloads, cv, ep, ec, note>>
-    /\ UNCHANGED <<target, opage, forced, fw, cl>> /\ UNCHANGED ghostVars
+    /\ UNCHANGED <<target, opage, forced, fw, cl>>
+    /\ UNCHANGED <<closedBy, cause, skipped, refusing, early>>
 
 (* A forced close whose target's page ended and has not come back: the   *)
 (* parent stops waiting and reports the window closed; should the window  *)
@@ -546,7 +592,7 @@ Next ==
                           \/ DeliverDown(c) \/ DeliverUp(c)
     \/ \E k \in Req, t \in NonRoot, f \in BOOLEAN : Request(k, t, f)
     \/ \E k \in Req, w \in W, y \in BOOLEAN : Decide(k, w, y)
-    \/ \E k \in Req, w \in W : AnswerYes(k, w) \/ CloseLeaf(k, w)
+    \/ \E k \in Req, w \in W : CloseLeaf(k, w)
     \/ \E k \in Req : ForcedGiveUp(k)
 
 (* The protocol's own steps are weakly fair; the user's are not (a user  *)
@@ -561,7 +607,7 @@ Fairness ==
          /\ WF_vars(DeliverUp(c)) /\ WF_vars(Respond(c))
     /\ \A k \in Req, w \in W :
          /\ WF_vars(\E y \in BOOLEAN : Decide(k, w, y))
-         /\ WF_vars(AnswerYes(k, w)) /\ WF_vars(CloseLeaf(k, w))
+         /\ WF_vars(CloseLeaf(k, w))
     /\ \A k \in Req : WF_vars(ForcedGiveUp(k))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
