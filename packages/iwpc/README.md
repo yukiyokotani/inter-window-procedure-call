@@ -271,11 +271,11 @@ export function worker(url: URL) {
 }
 ```
 
-| Mode             | Parent calls                                     | Child calls                                     | Notes                                                                                                                                                                                                         |
-| ---------------- | ------------------------------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Window (default) | `iwpc.open(url, …)` or `iwpc.attach(win, …)`     | `iwpc.parent(…)`                                | The child posts `$/connect` to `window.opener` / `window.parent`; the parent answers and transfers one end of a new `MessageChannel`. All later traffic uses that port. Works cross-origin (name the origin). |
-| `noopener`       | `iwpc.open(url, { noopener: true, … })`          | `iwpc.parent(…)`                                | No window reference exists, so parent and child find each other over a `BroadcastChannel` named by a one-time id the parent puts in the child's URL (`__iwpc`). Same origin only.                             |
-| Custom transport | `iwpc.connect(transport, { role: 'parent', … })` | `iwpc.connect(transport, { role: 'child', … })` | One transport carries one session; when it closes, the peer closes. Implement the small `Transport` interface (`send`, `onMessage`, `onClose`, `close`, `closed`) for a WebSocket, a worker, a test double.   |
+| Mode             | Parent calls                                     | Child calls                                     | Notes                                                                                                                                                                                                                                                                      |
+| ---------------- | ------------------------------------------------ | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Window (default) | `iwpc.open(url, …)` or `iwpc.attach(win, …)`     | `iwpc.parent(…)`                                | The child posts `$/connect` to `window.opener` / `window.parent`; the parent answers and transfers one end of a new `MessageChannel`. All later traffic uses that port. Works cross-origin (name the origin).                                                              |
+| `noopener`       | `iwpc.open(url, { noopener: true, … })`          | `iwpc.parent(…)`                                | No window reference exists, so parent and child find each other over a `BroadcastChannel` named by a one-time id the parent puts in the child's URL (`__iwpc`). Same origin only. One live tab per child: a duplicated tab's `parent()` rejects with `IwpcHandshakeError`. |
+| Custom transport | `iwpc.connect(transport, { role: 'parent', … })` | `iwpc.connect(transport, { role: 'child', … })` | One transport carries one session; when it closes, the peer closes. Implement the small `Transport` interface (`send`, `onMessage`, `onClose`, `close`, `closed`) for a WebSocket, a worker, a test double.                                                                |
 
 Whichever mode, the child always starts the handshake (only the child knows when its page is ready), and the child code is the same: `iwpc.parent()` picks the `noopener` channel named in the URL, else `window.opener`, else `window.parent`.
 
@@ -393,12 +393,14 @@ export async function search(peer: Peer<typeof api>, query: string) {
 - Aborting a call rejects it locally with `IwpcAbortError` **and** sends `$/cancel`, so the remote handler's `ctx.signal` fires and it can stop its work. (In 0.x, abort only abandoned the local promise.) The handler is answered at once (`-32001`, which the caller ignores); whatever it does later is dropped.
 - A call that times out does the same: it rejects with `IwpcTimeoutError` and sends `$/cancel`, so a handler the caller gave up on does not run on until the session ends.
 - `ctx.signal` also aborts when the session ends (the caller reloaded or closed), so handlers can release resources. For a notification handler it aborts only when the session ends.
-- Every call ends: through its response, its `timeout`, its `signal`, or the end of the session, whichever comes first. A peer that vanishes without a trace costs you at most the call's timeout. Turn on a heartbeat (`heartbeat: { interval, timeout }` on a connection) to notice a dead link sooner.
+- Every call ends: through its response, its `timeout`, its `signal`, or the end of the session, whichever comes first. A peer that vanishes without a trace costs you at most the call's timeout. Turn on a heartbeat (`heartbeat: { interval, timeout }` on a connection) to notice a dead link sooner. It may run on one side only: a side whose heartbeat gives up on the session tells the other side, and the two reconnect once both run again. A side that was only slow (a long task, a throttled background tab) is therefore reconnected, not lost: its pending calls reject with `IwpcConnectionLostError`.
 - A handler's `ctx.peer` is the connection the call arrived on, so a window that serves several peers can tell them apart (compare it with the `Peer`s you hold).
 
 ## Reload and reconnect
 
 The `Peer` you hold is the same object across reloads of the other window. When the child reloads, calls that were pending reject with `IwpcConnectionLostError`, handlers that were running are aborted, and the child — which always initiates — connects again with a new session. The parent's peer goes `connected → reconnecting → connected`; you do not reopen anything.
+
+A child that is reconnecting keeps trying, with a new attempt every `handshakeTimeout`, until the parent answers, the parent page says goodbye, or you dispose it: a parent tab that was frozen or busy for a while is found again. Only the first connection gives up after `handshakeTimeout`.
 
 <!-- example: reload.ts -->
 

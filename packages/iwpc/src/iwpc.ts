@@ -2,6 +2,7 @@ import { createBus } from './bus';
 import type { Bus, BusContract } from './bus';
 import {
   CONNECTION_PARAM,
+  connectionClaim,
   childBroadcastHandshake,
   parentBroadcastHandshake
 } from './connect/broadcast';
@@ -60,7 +61,11 @@ export interface IwpcOptions<
   readonly serve?: Implementation<S> | undefined;
   /** Default call timeout in ms (per call: `{ timeout }`). Default 30 000. */
   readonly timeout?: number | undefined;
-  /** Default handshake timeout in ms (R4). Default 10 000. */
+  /**
+   * Default handshake timeout in ms (R4): how long the first connection may
+   * take. A child that is reconnecting starts a new attempt each time it
+   * passes (R19). Default 10 000.
+   */
   readonly handshakeTimeout?: number | undefined;
   /** Inbound messages that were dropped, and why. */
   readonly onProtocolError?: ((error: IwpcProtocolError) => void) | undefined;
@@ -76,7 +81,8 @@ export interface ConnectionOptions<R extends ContractDefinition> {
   /**
    * `$/ping` every `interval` ms; the session is lost when no valid answer
    * came for `timeout` ms (counted from the session start and from the last
-   * valid answer), so `timeout` must exceed `interval`. Off by default.
+   * valid answer), so `timeout` must exceed `interval`. The side that gives
+   * up tells the other (R18), so one side is enough. Off by default.
    */
   readonly heartbeat?: HeartbeatOptions | undefined;
   /** Aborting before the peer connects closes it; the promise rejects with `IwpcAbortError`. */
@@ -281,6 +287,10 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       readonly onClosed?: () => void;
       /** Parent: serve only the first child page (R14). */
       readonly pin?: boolean;
+      /** Runs after the peer is suspended (back/forward cache). */
+      readonly afterSuspend?: () => void;
+      /** Runs before the peer resumes; `false` closes it instead. */
+      readonly beforeResume?: () => Promise<boolean>;
     } = {}
   ): Promise<Peer<R>> {
     if (disposed) {
@@ -315,8 +325,21 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
     const stopWatch = extra.watch?.(handle) ?? (() => {});
     const item: Live = {
       close: () => handle.close(),
-      suspend: () => handle.suspend(),
-      resume: () => handle.resume()
+      suspend: () => {
+        handle.suspend();
+        extra.afterSuspend?.();
+      },
+      resume: () => {
+        const before = extra.beforeResume;
+        if (before === undefined) {
+          handle.resume();
+          return;
+        }
+        before().then(
+          (ok) => (ok ? handle.resume() : handle.close()),
+          () => handle.close()
+        );
+      }
     };
     live.add(item);
     handle.peer.onStateChange((state) => {
@@ -499,14 +522,43 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       } catch (error) {
         return Promise.reject(error);
       }
-      const promise: Promise<Peer<R>> =
-        handshake === null
-          ? Promise.reject(
-              new IwpcHandshakeError(
-                'This window has no opener, no parent frame and no iwpc channel in its URL'
-              )
-            )
-          : start('child', handshake, parentOptions, { onClosed: markOver });
+      const connectionId = noopenerConnectionId(host);
+      let promise: Promise<Peer<R>>;
+      if (handshake === null) {
+        promise = Promise.reject(
+          new IwpcHandshakeError(
+            'This window has no opener, no parent frame and no iwpc channel in its URL'
+          )
+        );
+      } else if (connectionId === null) {
+        promise = start('child', handshake, parentOptions, {
+          onClosed: markOver
+        });
+      } else {
+        // One live page per `noopener` connection (#39).
+        const opened = handshake;
+        const claim = connectionClaim(
+          host,
+          parentOptions.channel ?? DEFAULT_CHANNEL,
+          connectionId
+        );
+        promise = claim.take().then((ok) => {
+          if (!ok) {
+            opened.close();
+            throw new IwpcHandshakeError(
+              'Another tab already holds this noopener connection (a duplicated tab, or its URL opened twice); close it or open a new child from the parent'
+            );
+          }
+          return start('child', opened, parentOptions, {
+            onClosed: () => {
+              claim.release();
+              markOver();
+            },
+            afterSuspend: () => claim.release(),
+            beforeResume: () => claim.take()
+          });
+        });
+      }
       // A rejected handshake is over too (start() also reports it through
       // onClosed; this covers the missing opener).
       promise.catch(markOver);
@@ -544,14 +596,18 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
   };
 }
 
+/** The `noopener` connection id in this page's URL, if any. */
+function noopenerConnectionId(host: Window): string | null {
+  const id = new URL(host.location.href).searchParams.get(CONNECTION_PARAM);
+  return id === null || id === '' ? null : id;
+}
+
 function parentHandshake(
   host: Window,
   options: ParentOptions<ContractDefinition>
 ): Handshake | null {
-  const connectionId = new URL(host.location.href).searchParams.get(
-    CONNECTION_PARAM
-  );
-  if (connectionId !== null && connectionId !== '') {
+  const connectionId = noopenerConnectionId(host);
+  if (connectionId !== null) {
     return childBroadcastHandshake(
       options.channel ?? DEFAULT_CHANNEL,
       connectionId

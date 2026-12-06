@@ -90,6 +90,12 @@ while the action it fires is enabled.
 
 ## Assumptions
 
+- One live child page per connection. Window mode makes it so (the parent
+  talks to one window); in `noopener` mode, where a duplicated tab shares the
+  connection id, the shell enforces it with a Web Lock (#39). Two live pages
+  on one connection would each take the other's `$/connect` result for "the
+  parent moved" (R7) and heal the other away, forever: modelling that needs a
+  second child role, and the rule is to forbid it rather than survive it.
 - The handshake and the session travel on separate channels (`hs`,
   `hsBack` and the links). `iwpc.connect` carries both on one transport and
   tells them apart by id, so the model checks that no call id of a child
@@ -112,12 +118,14 @@ while the action it fires is enabled.
   drops them; timers eventually fire.
 - Nothing is assumed of the user, the page or handlers: a handler may never
   settle, the user may never abort or dispose.
-- A dead link is noticed only with the heartbeat on (`Heartbeat = TRUE`).
+- A dead link is noticed only by a side that runs the heartbeat
+  (`Heartbeat`, a set of roles: both, one or none).
   Browsers do not reliably report a `MessagePort` closing, and nobody is told
   when a `BroadcastChannel` peer goes away.
 - The heartbeat timeout may fire at any time while connected: spuriously,
   when an answer is merely slow, and for certain when the other side is not
-  on the link. Fairness assumes only the second.
+  on the link. Fairness assumes only the second. The side whose timeout
+  fires posts a suspended `$/bye` on the session it ends (R18).
 - A reloaded parent page is a new peer (new epoch, nothing accepted). It
   reaches the old child only if it attaches to the same window again (a
   named popup re-acquired with `window.open('', name)`); a `noopener` child's
@@ -128,24 +136,30 @@ while the action it fires is enabled.
 
 | config                          | MaxEpoch | MaxParentEpoch | MaxAttempts | MaxSends | ParentCalls | ChildCalls | MaxFaults | MaxFreezes | Heartbeat | PinChild | distinct states | depth | TLC time |
 | ------------------------------- | -------- | -------------- | ----------- | -------- | ----------- | ---------- | --------- | ---------- | --------- | -------- | --------------- | ----- | -------- |
-| `Iwpc.cfg`                      | 2        | 1              | 2           | 2        | 1           | 0          | 0         | 0          | off       | off      | 120,390         | 28    | 12 s     |
-| `IwpcChildCalls.cfg`            | 2        | 1              | 2           | 2        | 0           | 1          | 0         | 0          | off       | off      | 270,368         | 33    | 46 s     |
-| `IwpcCalls.cfg`                 | 2        | 1              | 1           | 1        | 1           | 1          | 0         | 0          | off       | off      | 494,996         | 28    | 93 s     |
-| `IwpcHeartbeat.cfg`             | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | on        | off      | 50,224          | 25    | 9 s      |
-| `IwpcHeartbeatChild.cfg`        | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | on        | off      | 193,267         | 29    | 51 s     |
-| `IwpcFaults.cfg`                | 2        | 1              | 2           | 2        | 1           | 0          | 1         | 0          | off       | off      | 316,237         | 29    | 40 s     |
-| `IwpcFaultsChild.cfg`           | 2        | 1              | 2           | 1        | 0           | 1          | 1         | 0          | off       | off      | 51,172          | 27    | 9 s      |
-| `IwpcParentReload.cfg`          | 1        | 2              | 2           | 2        | 1           | 0          | 0         | 0          | off       | off      | 38,120          | 27    | 9 s      |
-| `IwpcParentReloadHeartbeat.cfg` | 1        | 2              | 2           | 1        | 1           | 0          | 0         | 0          | on        | off      | 13,190          | 23    | 5 s      |
-| `IwpcBfcache.cfg`               | 1        | 1              | 3           | 1        | 1           | 0          | 0         | 2          | off       | off      | 67,688          | 24    | 5 s      |
-| `IwpcBfcacheChild.cfg`          | 1        | 1              | 3           | 1        | 0           | 1          | 0         | 2          | off       | off      | 59,158          | 24    | 5 s      |
-| `IwpcPinned.cfg`                | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 1          | off       | on       | 36,032          | 21    | 7 s      |
+| `Iwpc.cfg`                      | 2        | 1              | 2           | 2        | 1           | 0          | 0         | 0          | none      | off      | 120,390         | 28    | 23 s     |
+| `IwpcChildCalls.cfg`            | 2        | 1              | 2           | 2        | 0           | 1          | 0         | 0          | none      | off      | 270,368         | 33    | 143 s    |
+| `IwpcCalls.cfg`                 | 2        | 1              | 1           | 1        | 1           | 1          | 0         | 0          | none      | off      | 494,996         | 28    | 274 s    |
+| `IwpcHeartbeat.cfg`             | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | both      | off      | 282,143         | 28    | 84 s     |
+| `IwpcHeartbeatParent.cfg`       | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | parent    | off      | 92,832          | 27    | 21 s     |
+| `IwpcHeartbeatChild.cfg`        | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | child     | off      | 402,093         | 32    | 91 s     |
+| `IwpcFaults.cfg`                | 2        | 1              | 2           | 2        | 1           | 0          | 1         | 0          | none      | off      | 316,237         | 29    | 59 s     |
+| `IwpcFaultsChild.cfg`           | 2        | 1              | 2           | 1        | 0           | 1          | 1         | 0          | none      | off      | 51,172          | 27    | 8 s      |
+| `IwpcParentReload.cfg`          | 1        | 2              | 2           | 2        | 1           | 0          | 0         | 0          | none      | off      | 38,120          | 27    | 9 s      |
+| `IwpcParentReloadHeartbeat.cfg` | 1        | 2              | 2           | 1        | 1           | 0          | 0         | 0          | both      | off      | 28,438          | 23    | 7 s      |
+| `IwpcBfcache.cfg`               | 1        | 1              | 3           | 1        | 1           | 0          | 0         | 2          | none      | off      | 100,109         | 24    | 14 s     |
+| `IwpcBfcacheChild.cfg`          | 1        | 1              | 3           | 1        | 0           | 1          | 0         | 2          | none      | off      | 87,879          | 24    | 14 s     |
+| `IwpcPinned.cfg`                | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 1          | none      | on       | 36,032          | 21    | 6 s      |
 
 Times are from one `check.sh --all` run on an M-series Mac shared with
 other jobs; on an idle machine they are shorter. The counts went down when
 a child started taking a port only with the handshake result (`held`), which
-removes deliveries the browser cannot make, and up again with R17: a timed-out
-call now puts a `$/cancel` on the link.
+removes deliveries the browser cannot make, up again with R17 (a timed-out
+call puts a `$/cancel` on the link), and again with R19: a reconnecting child
+now starts new attempts instead of closing, and R18 puts a `$/bye` on the
+link. With a heartbeat on both sides and child calls that is 1.4 million
+states (673 s), so `IwpcHeartbeatChild.cfg` runs the heartbeat on the child
+only and the both-sides case is `deep/IwpcDeepHeartbeatChild.cfg`.
+`Heartbeat` lists the roles that run it.
 
 `ParentCalls` counts the parent's calls over the whole run, `ChildCalls` the
 calls of each child page. Calls in both directions with the full handshake
@@ -163,16 +177,18 @@ and on demand. Every one must pass.
 DeepCalls first had two calls on each side: TLC passed 10 million distinct
 states with 5 million still queued after an hour, past the nightly job's
 budget, so the child makes one call. `pnpm test:model:deep` runs the explorer
-on every deep config except DeepBfcache: the explorer keeps every world in
-memory, and 2.9 million states ran out of a 12 GB heap.
+on every deep config except DeepCalls and DeepBfcache: the explorer keeps
+every world in memory, and 2.9 million states ran out of a 12 GB heap
+(DeepParentReload's 2.1 million fit; the four run in about 4 minutes).
 
 | config                                | what it raises                                  | MaxEpoch | MaxParentEpoch | MaxAttempts | MaxSends | ParentCalls | ChildCalls | MaxFaults | MaxFreezes | distinct states | depth | TLC time |
 | ------------------------------------- | ----------------------------------------------- | -------- | -------------- | ----------- | -------- | ----------- | ---------- | --------- | ---------- | --------------- | ----- | -------- |
-| `deep/IwpcDeepEpochs.cfg`             | three child page loads                          | 3        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | 69,850          | 28    | 15 s     |
-| `deep/IwpcDeepCalls.cfg`              | two concurrent parent calls, with a fault       | 1        | 1              | 1           | 1        | 2           | 1          | 1         | 0          | 1,555,195       | 25    | 344 s    |
-| `deep/IwpcDeepParentReload.cfg`       | parent reload with calls both ways              | 1        | 2              | 2           | 2        | 1           | 1          | 0         | 0          | 1,370,227       | 33    | 371 s    |
+| `deep/IwpcDeepEpochs.cfg`             | three child page loads                          | 3        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | 80,017          | 28    | 10 s     |
+| `deep/IwpcDeepCalls.cfg`              | two concurrent parent calls, with a fault       | 1        | 1              | 1           | 1        | 2           | 1          | 1         | 0          | 3,817,725       | 25    | 766 s    |
+| `deep/IwpcDeepParentReload.cfg`       | parent reload with calls both ways              | 1        | 2              | 2           | 2        | 1           | 1          | 0         | 0          | 2,099,067       | 33    | 546 s    |
 | `deep/IwpcDeepParentReloadFaults.cfg` | parent reload with a lost or duplicated message | 1        | 2              | 2           | 2        | 0           | 0          | 1         | 0          | 1,140           | 17    | 1 s      |
-| `deep/IwpcDeepBfcache.cfg`            | two freezes with calls both ways                | 1        | 1              | 3           | 1        | 1           | 1          | 0         | 2          | 2,905,336       | 30    | 664 s    |
+| `deep/IwpcDeepHeartbeatChild.cfg`     | heartbeat on both sides, a child call           | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | 1,442,258       | 33    | 287 s    |
+| `deep/IwpcDeepBfcache.cfg`            | two freezes with calls both ways                | 1        | 1              | 3           | 1        | 1           | 1          | 0         | 2          | 6,935,069       | 30    | 2849 s   |
 
 ## Properties
 
@@ -205,6 +221,12 @@ good runs nothing, exactly like a vanished one. Without freezes
 also violates it (`mutants/FrozenSessionConverges.cfg`): the browser closes
 the frozen page's port, nobody is told without the heartbeat, and both sides
 stay `connected` with nothing getting through.
+
+A closed child counts only if it did not close itself while reconnecting
+(the ghost `quit`, R19): a user's `dispose()` and a child that closes on its
+own look the same in every other variable. Two more mutants violate the
+property: `MutantSilentHeartbeat` (`mutants/HeartbeatConverges.cfg`, R18)
+and `MutantReconnectGivesUp` (`mutants/ReconnectConverges.cfg`, R19).
 
 ## Protocol rules this model adds to the draft design
 
@@ -321,6 +343,25 @@ stay `connected` with nothing getting through.
   running handlers without bound (#43). The property needs no lost message
   (`MaxFaults = 0`): a lost `$/cancel` leaves the handler to the end of the
   session, as before.
+- **R18. A heartbeat timeout tells the other side.** The side whose
+  heartbeat timeout fires posts `$/bye` with `suspended: true` on the session
+  it ends; the other side ends it too and the two reconnect. _Why:_ TLC
+  (`mutants/HeartbeatConverges.cfg`, HandshakeConverges, 10 states, with
+  the heartbeat on the parent only): the parent's timeout fires while the
+  child is merely slow; the parent waits in `reconnecting`, the child stays
+  `connected` on a link nobody reads, and no fair action ever moves either
+  (#35: a hung or throttled child, measured in all three engines). With
+  both sides running a heartbeat the child's own timeout used to hide this.
+- **R19. A reconnecting child keeps trying.** When its handshake timer fires
+  while `reconnecting`, the child starts a new attempt (new id) instead of
+  closing; only the first connection fails with `IwpcHandshakeError`.
+  _Why:_ TLC (`mutants/ReconnectConverges.cfg`, HandshakeConverges, 10
+  states): the child's heartbeat ends the session and it tells the parent
+  (R18); before the parent's result arrives its handshake timer fires and it
+  closes for good while the parent waits. In the browser a parent tab that is
+  unresponsive for `heartbeat.timeout + handshakeTimeout` cost its child the
+  peer (#37). `maxAttempts` still bounds the attempts (unbounded by
+  default).
 - **R11. A handler's signal aborts at most once.** Session end aborts only
   handlers whose signal has not fired; `$/cancel` for an unknown, finished or
   already-aborted id is a no-op. (The design states the goal; the model shows
@@ -351,9 +392,9 @@ reports their consequences as the events above them.
 | `RecvStale(r, g)`                             | `received` from a non-current transport or while not connected                        | drop (R2)                                                                                                                                 |
 | `Dispose(r)`                                  | `dispose`                                                                             | send `$/bye`, reject all `IwpcDisposedError`, abort handlers, close                                                                       |
 | `TransportClosed(r)`                          | `transportClosed`                                                                     | end session; parent `reconnecting`, child new attempt (R10)                                                                               |
-| `HeartbeatTimeout(r)`                         | `timer` `heartbeatTimeout` (also spurious: slow answer)                               | as `transportClosed`                                                                                                                      |
+| `HeartbeatTimeout(r)`                         | `timer` `heartbeatTimeout` (also spurious: slow answer)                               | send `$/bye` `{ suspended: true }` (R18), then as `transportClosed`                                                                       |
 | `ConnectRetry`                                | `timer` `connectRetry` (child)                                                        | post `$/connect` for the current attempt (R3)                                                                                             |
-| `ChildHandshakeTimeout`                       | `timer` `handshake` (child)                                                           | `closed`, `IwpcHandshakeError`                                                                                                            |
+| `ChildHandshakeTimeout`                       | `timer` `handshake` (child)                                                           | `connecting`: `closed`, `IwpcHandshakeError`; `reconnecting`: a new attempt (R19)                                                         |
 | `ParentHandshakeTimeout`                      | `timer` `handshake` (parent)                                                          | `closed`, `IwpcHandshakeError` (R4)                                                                                                       |
 | `RecvConnect(e)`                              | `handshakeReceived` `$/connect` (parent), new id                                      | end session, open new transport, reply (R8)                                                                                               |
 | `RecvConnectDuplicate(e)`                     | `handshakeReceived` `$/connect` (parent), last id, closed, or not the pinned page     | ignore (R3, R14)                                                                                                                          |

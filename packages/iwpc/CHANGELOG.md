@@ -54,6 +54,9 @@ windows); the API, the wire format and the guarantees are new, and there is
   last 1024 request ids of a session).
 - `open()` and `attach()` refuse a window that already has a live peer of the
   same instance.
+- One live tab per `noopener` child: a duplicated child tab's `parent()`
+  rejects with `IwpcHandshakeError` instead of taking the session from the
+  original back and forth (Web Locks; not enforced without them).
 - Works on plain-http pages (no secure context): ids fall back to
   `crypto.getRandomValues` where `crypto.randomUUID` is missing.
 - Every call ends by its deadline or when its peer closes, also while its
@@ -65,6 +68,13 @@ windows); the API, the wire format and the guarantees are new, and there is
 - A `remote`, bus contract or `serve` that did not come from
   `defineContract` / `implement` (JavaScript, or a cast) is checked at run
   time: the entry point fails with a `TypeError` before anything starts.
+- A heartbeat timeout tells the other side (`$/bye` with `suspended: true`),
+  so a heartbeat on one side only no longer leaves the other side
+  `connected` to a peer that waits for it (#35).
+- A child that is reconnecting no longer closes when its handshake timeout
+  fires: it starts a new attempt and finds a parent that was unresponsive
+  for a while (#37). The first connection still fails after
+  `handshakeTimeout`.
 - The model covers parent reloads, the back/forward cache, duplicated
   requests and pinned (sandboxed) parents; the bus and several children per
   parent are checked by exhaustive and differential tests.

@@ -260,6 +260,15 @@ authoritative; its README gives the counterexample behind each rule.
   `$/connect` result from a response by its id.
 - **R17** A call that times out sends `$/cancel`, as an aborted one does: the
   callee's handler is aborted instead of running until the session ends.
+- **R18** A heartbeat timeout sends `$/bye` with `{ suspended: true }` on the
+  session it ends. The other side may only be slow (a long task, a throttled
+  page) and still connected; it ends the session too and the pair
+  reconnects, also when the heartbeat runs on one side only (#35).
+- **R19** A child that is _reconnecting_ starts a new attempt (new id) when
+  its handshake timer fires, instead of closing; only the first connection
+  fails with `IwpcHandshakeError`. `maxAttempts` (unbounded by default) still
+  applies. A parent that was unresponsive for longer than the handshake
+  timeout is found again once it runs (#37).
 
 **Reload.** A reloaded child has a new `epoch` and sends `$/connect` again.
 The parent keeps the same `Peer` object, rejects every pending outbound call
@@ -291,7 +300,8 @@ parent–child pair is therefore the modelled system on its own
 one is unanswered; the session is lost when no valid answer (exactly `null`)
 came for `timeout`, counted from the session start and from the last valid
 answer. `timeout` must therefore exceed `interval` (`RangeError` otherwise); a
-slow answer can end a healthy session, which the model allows. Regardless of
+slow answer can end a healthy session, which the model allows: the side that
+gives up says so with a suspended `$/bye`, and both reconnect (R18). Regardless of
 how a peer disappears, every call ends through its own timeout at the latest
 (default 30 s).
 
@@ -340,7 +350,9 @@ Properties the model must establish (the verification work refines these):
   call is pending, no timer is armed.
 - **HandshakeConverges** — both sides reach `connected` in the same epoch or
   the initiator fails; duplicate/late `$/connect` never yields two live
-  transports for one peer; a reload converges to the new epoch.
+  transports for one peer; a reload converges to the new epoch; a heartbeat
+  on one side only brings both sides back (R18), and a reconnecting child
+  does not give up on its own (R19).
 - **CancelIsSafe** — a cancelled call's later response is ignored; a handler's
   signal aborts at most once; cancelling an unknown/finished id is a no-op.
 - **AnswerOnce**, **RunOnce** — a callee answers each request at most once
@@ -435,6 +447,16 @@ iwpc.dispose(); // also on pagehide: $/bye to every peer
 - **One peer per window.** `open()` / `attach()` reject with
   `IwpcHandshakeError` for a window that already has a live peer of the
   instance.
+- **One live page per `noopener` connection** (#39). The model has one live
+  child page per connection; in window mode the window reference makes that
+  so. A `noopener` connection id is in the child's URL, so a duplicated tab
+  (or the URL opened twice) is a second live page on the same handshake
+  channel, and each would heal the other away (R7) for as long as both are
+  open. `parent()` holds a Web Lock named after the handshake channel for as
+  long as its peer is live, released while the page is in the back/forward
+  cache and taken again on `pageshow` (the peer closes if another page took
+  it meanwhile). A page that cannot take it gets `IwpcHandshakeError` and
+  sends nothing. Without Web Locks (an insecure context) nothing is enforced.
 - **`attach(frame.contentWindow, { sandboxed: true })`** (opaque-origin frames): accepts
   `$/connect` from `event.source === frame.contentWindow` with `event.origin === 'null'`,
   posts with `targetOrigin` `'*'`, and pins the peer to the first child
