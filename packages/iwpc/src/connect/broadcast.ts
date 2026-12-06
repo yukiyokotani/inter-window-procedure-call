@@ -80,8 +80,11 @@ export const LOCK_POLL_INTERVAL = 1_000;
  * `connectionClaim`); the lock goes when the page unloads, crashes or
  * enters the back/forward cache. While `active()` (the peer is
  * `reconnecting`), the parent polls the lock; free on every poll for
- * `grace` ms (a reload takes the lock again well within that), it calls
- * `onGone` once. Polls count, not the clock: a frozen or throttled parent
+ * `grace` ms of one reconnect (a reload takes the lock again well within
+ * that), it calls `onGone` once. `episode` names the current reconnect:
+ * free polls of earlier ones do not count, or a run of quick reloads,
+ * each seen free for one poll between its pages, would add up to a page
+ * gone. Polls count, not the clock: a frozen or throttled parent
  * does not count the time it was not running. Without Web Locks it does
  * nothing. Returns a stop function.
  */
@@ -91,6 +94,8 @@ export function watchConnectionLock(
   connectionId: string,
   watch: {
     readonly active: () => boolean;
+    /** Changes with every new reconnect. */
+    readonly episode?: () => unknown;
     readonly grace: number;
     readonly onGone: () => void;
     readonly interval?: number;
@@ -103,6 +108,7 @@ export function watchConnectionLock(
   let stopped = false;
   let querying = false;
   let free = 0;
+  let seen: unknown;
   const handle = setInterval(() => {
     if (!watch.active()) {
       free = 0;
@@ -117,6 +123,11 @@ export function watchConnectionLock(
         if (!watch.active()) {
           free = 0;
           return;
+        }
+        const episode = watch.episode?.();
+        if (episode !== seen) {
+          seen = episode;
+          free = 0;
         }
         const held = (snapshot.held ?? []).some((lock) => lock.name === name);
         free = held ? 0 : free + interval;
