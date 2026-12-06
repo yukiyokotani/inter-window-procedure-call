@@ -474,6 +474,28 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
   let beacon: ReturnType<typeof setInterval> | undefined;
   /** This page's parent window, as the first `parent()` call found it. */
   let parentRef: Window | null | undefined;
+  /**
+   * Peers of no caller's that carry a release to a child's next session
+   * (`TreeShell`), by window: attaching that window again ends its
+   * remnant first.
+   */
+  const remnants = new Map<Window, PeerHandle<ContractDefinition>>();
+  /**
+   * A prerendered page posts nothing until it is shown: peers start and
+   * bus channels open at activation.
+   */
+  let prerendered = isPrerendering(host);
+  const activation: Promise<void> | undefined = prerendered
+    ? new Promise<void>((resolve) => {
+        const activate = (): void => {
+          host.document.removeEventListener('prerenderingchange', activate);
+          prerendered = false;
+          for (const { item } of buses.values()) item.resume();
+          resolve();
+        };
+        host.document.addEventListener('prerenderingchange', activate);
+      })
+    : undefined;
 
   const tree = new TreeShell({
     host,
@@ -617,6 +639,9 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       readonly join?: (handle: PeerHandle<R>) => Promise<void>;
     } = {}
   ): Promise<Peer<R>> {
+    if (prerendered && activation !== undefined) {
+      return activation.then(() => start(role, handshake, connection, extra));
+    }
     if (disposed) {
       handshake.close();
       extra.onClosed?.();
@@ -740,6 +765,45 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
    * A parent-side peer for `target`. One per window: two would both answer
    * its `$/connect`, and each acceptance ends the other's session (R8).
    */
+  /**
+   * A remnant for a released child (`ChildEdgeOptions.remnant`): a parent
+   * peer for the same child that serves nothing and is no caller's. It
+   * lives until the tree ends it (its next session was told, or the
+   * release is forgotten), or the child's window closes.
+   */
+  function remnantOf(
+    makeHandshake: () => Handshake,
+    target: Window | undefined,
+    pin: boolean
+  ): () => PeerHandle<ContractDefinition> {
+    return () => {
+      const handle = createPeer({
+        role: 'parent',
+        remote: {},
+        handshake: makeHandshake(),
+        timeout: DEFAULT_TIMEOUT,
+        // The tree's own limit ends it; the child's next page may be slow.
+        handshakeTimeout: Infinity,
+        connectRetryInterval: CONNECT_RETRY_INTERVAL,
+        pin,
+        maxConcurrentHandlers: 1,
+        onProtocolError: options.onProtocolError
+      });
+      const stop =
+        target === undefined
+          ? () => {}
+          : watchClosed(target, () => handle.gone('windowClosed'));
+      if (target !== undefined) remnants.set(target, handle);
+      handle.peer.onStateChange((state) => {
+        if (state !== 'closed') return;
+        stop();
+        if (target !== undefined && remnants.get(target) === handle)
+          remnants.delete(target);
+      });
+      return handle;
+    };
+  }
+
   function startFor<R extends ContractDefinition>(
     target: Window,
     origin: string,
@@ -747,6 +811,8 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
     edge: ChildEdgeOptions,
     pin = false
   ): Promise<Peer<R>> {
+    // A window attached again: what was kept of its release is over.
+    remnants.get(target)?.close();
     if (attached.has(target)) {
       return Promise.reject(
         new IwpcHandshakeError(
@@ -763,11 +829,19 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       return Promise.reject(error);
     }
     attached.add(target);
+    const withRemnant: ChildEdgeOptions = {
+      ...edge,
+      remnant: remnantOf(
+        () => parentWindowHandshake(host, target, origin),
+        target,
+        pin
+      )
+    };
     return start('parent', handshake, connection, {
       watch: (handle) => watchClosed(target, () => handle.gone('windowClosed')),
       onClosed: () => attached.delete(target),
       pin,
-      join: (handle) => joinChild(handle, edge)
+      join: (handle) => joinChild(handle, withRemnant)
     });
   }
 
@@ -886,15 +960,22 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
         const connectionId = createEpoch();
         const channel = openOptions.channel ?? DEFAULT_CHANNEL;
         href.searchParams.set(CONNECTION_PARAM, connectionId);
-        const edge = edgeOptions(openOptions, 'bound', undefined, {
-          windowId: '',
-          lifetime: 'bound',
-          adoptTimeout: 0,
-          url: href.href,
-          origin: href.origin,
-          channel,
-          connectionId
-        });
+        const edge: ChildEdgeOptions = {
+          ...edgeOptions(openOptions, 'bound', undefined, {
+            windowId: '',
+            lifetime: 'bound',
+            adoptTimeout: 0,
+            url: href.href,
+            origin: href.origin,
+            channel,
+            connectionId
+          }),
+          remnant: remnantOf(
+            () => parentBroadcastHandshake(channel, connectionId),
+            undefined,
+            false
+          )
+        };
         // Listen first: a `noopener` child is never reachable afterwards.
         const peer = start(
           'parent',
@@ -1241,6 +1322,8 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
           resume: () => channel.resume()
         };
         live.add(item);
+        // Nothing goes out of a prerendered page until it is shown.
+        if (prerendered) item.suspend();
         shared = { channel, item };
         buses.set(name, shared);
       }
@@ -1305,16 +1388,19 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
           )
         );
       }
-      const edge = edgeOptions(
-        {
-          lifetime: kept.lifetime,
-          onParentReload: 'keep',
-          adoptTimeout: kept.adoptTimeout
-        },
-        kept.lifetime,
-        undefined,
-        kept
-      );
+      const edge: ChildEdgeOptions = {
+        ...edgeOptions(
+          {
+            lifetime: kept.lifetime,
+            onParentReload: 'keep',
+            adoptTimeout: kept.adoptTimeout
+          },
+          kept.lifetime,
+          undefined,
+          kept
+        ),
+        adopting: windowId
+      };
       // A kept window that does not come back, or that this page stops
       // waiting for, is not listed again.
       const forget = <T>(promise: Promise<T>): Promise<T> =>
@@ -1366,7 +1452,15 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
                   options.handshakeTimeout ??
                   DEFAULT_HANDSHAKE_TIMEOUT
               ),
-            join: (made) => joinChild(made, edge)
+            join: (made) =>
+              joinChild(made, {
+                ...edge,
+                remnant: remnantOf(
+                  () => parentBroadcastHandshake(channel, connectionId),
+                  undefined,
+                  false
+                )
+              })
           }
         );
         return forget(timeout(peer, () => handle?.close()));
@@ -1415,6 +1509,14 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
     }
   };
   return api;
+}
+
+function isPrerendering(host: Window): boolean {
+  try {
+    return (host.document as { prerendering?: boolean }).prerendering === true;
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -517,14 +517,14 @@ answer to a close request is fair (its handler or its timeout answers).
 | `TreeChildReload.cfg`                     | no  | a, g  | close         | a                | 1 on a        | both   | g        | none      | 0     | 28,061          | 21    | 9 s      |
 | `TreeKeepChildReload.cfg`                 | no  | a, g  | keep          | a                | 1 on a        | both   | g        | none      | 0     | 46,268          | 23    | 14 s     |
 | `TreeTwoRequests.cfg`                     | no  | a, g  | close         | none             | 2, on a and g | asked  | none     | none      | 0     | 54,399          | 25    | 30 s     |
-| `TreeRelease.cfg`                         | no  | a, g  | close         | r                | 1 on a        | both   | a        | a         | 0     | 91,588          | 22    | 30 s     |
-| `TreeReleaseReload.cfg`                   | no  | a, g  | close         | a                | 1 on a        | both   | a        | a         | 0     | 130,189         | 23    | 50 s     |
-| `TreeReleaseLeaf.cfg`                     | no  | a, g  | close         | r                | 1 on a        | asked  | none     | g         | 0     | 44,578          | 20    | 14 s     |
+| `TreeRelease.cfg`                         | no  | a, g  | close         | r                | 1 on a        | both   | a        | a         | 0     | 117,612         | 23    | 30 s     |
+| `TreeReleaseReload.cfg`                   | no  | a, g  | close         | a                | 1 on a        | both   | a        | a         | 0     | 165,459         | 24    | 50 s     |
+| `TreeReleaseLeaf.cfg`                     | no  | a, g  | close         | r                | 1 on a        | asked  | none     | g         | 0     | 57,181          | 21    | 14 s     |
 | `TreeDrops.cfg`                           | no  | a, g  | close         | r                | 1 on a        | asked  | none     | none      | 1     | 107,964         | 22    | 85 s     |
 | `TreeDropsForced.cfg`                     | no  | a, g  | close         | r                | 1 on a        | forced | none     | none      | 1     | 20,417          | 17    | 17 s     |
 | `TreeDropsUnbound.cfg`                    | no  | g     | close         | r                | 1 on a        | both   | none     | none      | 1     | 126,027         | 22    | 71 s     |
 | `TreeDropsKeep.cfg`                       | no  | a, g  | keep          | r                | 1 on a        | asked  | none     | none      | 1     | 165,155         | 24    | 109 s    |
-| `TreeReleaseDrops.cfg`                    | no  | a, g  | close         | r                | 1 on a        | forced | none     | a         | 1     | 64,214          | 19    | 25 s     |
+| `TreeReleaseDrops.cfg`                    | no  | a, g  | close         | r                | 1 on a        | forced | none     | a         | 1     | 81,716          | 20    | 25 s     |
 | `deep/TreeDeepReloads.cfg` (nightly)      | no  | a, g  | keep          | r, a (2 reloads) | 1 on a        | both   | a, g     | none      | 0     | 925,324         | 29    | 872 s¹   |
 | `deep/TreeDeepRequests.cfg` (nightly)     | no  | a, g  | keep          | r                | 2, on a and g | asked  | none     | none      | 0     | 846,818         | 30    | 1,465 s¹ |
 | `deep/TreeDeepDrops.cfg` (nightly)        | no  | a, g  | close         | r                | 1 on a        | asked  | a        | none      | 1     | 222,284         | 23    | 270 s    |
@@ -549,7 +549,9 @@ workers can report one more. ¹ Timed with one worker.
 | OrphanResolves        | liveness  | `MutantNoOrphanTimer`: no timer for a waiting child                                       | (keep) the root closes, its goodbye is lost, a waits for a tab that never comes back                      |
 | ForcedCloseCloses     | liveness  | `MutantForcedEndsWithPage`: a forced close ends with the target's page                    | a forced close of a; a reloads before the close arrives and is re-adopted; the request ends, a stays open |
 | ReleaseRespected      | invariant | `MutantReleaseIgnored`: the child reads `unlink` and stays bound                          | the root releases a, a ignores it; the root's page ends and a closes                                      |
+| ReleaseRespected      | invariant | `MutantReleaseCloses`: the next page of a child released between its pages is closed      | a reloads; the root releases it; a's next page links and is closed instead of told (second half)          |
 | ReleaseReaches        | liveness  | `MutantReleaseForgotten`: a release between the child's pages is forgotten                | a reloads; the root releases it before a's next page links; the next page is taken back, bound            |
+| ReleaseReaches        | liveness  | `MutantReleaseUnsaid`: a session that comes back to the same page carries no `unlink`     | the session to a drops; the root releases it; the session comes back and a stays bound                    |
 | NoCloseWhileReachable | invariant | `MutantDropIsEnd`: a dropped session is read as the parent's page end                     | the session to a drops while the root lives; a takes it for the root's end and closes                     |
 | EdgeConverges         | liveness  | `MutantNoGiveUp`: no give-up timer for a dropped session                                  | the session to a drops and never comes back; both sides wait for ever                                     |
 
@@ -563,7 +565,12 @@ the parent's child). A release may come while the child is between
 pages (its page ended, its next one not linked yet) or while the session
 is down: the model's `rel` remembers which parent page released it, the
 next page that links gets `unlink` only (`ReadoptReleased`), and a
-session that comes back carries `unlink` (`Reconnect`).
+session that comes back carries `unlink` (`Reconnect`). The memory is
+bounded: once the child cannot come back to the page that released it
+(`CanReturn`: it is not waiting for its next page, nor up to that page),
+the page may forget the release (`ForgetRelease`, not fair); a page of
+the child that links later is a new root. The shell forgets it after
+twice the child's adopt timeout and 5 s.
 
 Two rules were added in advance and then checked by removing them: without
 T7 (a refusal whose page ended is void) `RefusalClosesNothing` fails in six
@@ -615,6 +622,7 @@ configs in `pnpm test:model:deep`.
 | (the model's `AnswerYes`, folded in) | part of `decide`, `received`, `childEnded`             | `$/tree` `yes` to the parent, in request order                                                                                                                       |
 | `ParentRelease(c)`                   | `releaseChild` (parent)                                | `unlink` to c; its requests on c end `released`; waiting parts count it as a no; also between c's pages (its next page is told)                                      |
 | `ChildRelease(c)`                    | `releaseParent` (c)                                    | `unlink` to the parent; c is a root; its own asks end `released`                                                                                                     |
+| `ForgetRelease(c)`                   | `childForgotten` (parent)                              | the edge of a released child that cannot come back is removed, with its done requests                                                                                |
 | `DeliverUnlink(c)`                   | `received` `unlink` from `parent` (c)                  | c is a root with its subtree                                                                                                                                         |
 | `DeliverUnlinkUp(c)`                 | `received` `unlink` from c (parent)                    | as `ParentRelease`, nothing sent                                                                                                                                     |
 | `Drop(c)`                            | `childSession` down (parent), `parentSession` down (c) | the edge is unreachable; arm the give-up timers                                                                                                                      |

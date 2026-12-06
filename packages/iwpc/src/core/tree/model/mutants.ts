@@ -180,7 +180,7 @@ const releaseIgnored: TreeStep = (state, event) => {
 
 /**
  * MutantReleaseForgotten: a page that released a child between the child's
- * pages takes the next page back, and after a drop says nothing.
+ * pages takes the next page back.
  */
 const releaseForgotten: TreeStep = (state, event) => {
   if (event.type === 'childLinked') {
@@ -191,6 +191,14 @@ const releaseForgotten: TreeStep = (state, event) => {
       return treeStep({ ...state, children }, event);
     }
   }
+  return treeStep(state, event);
+};
+
+/**
+ * MutantReleaseUnsaid: a page that released a child while its session was
+ * down says nothing when the session is back.
+ */
+const releaseUnsaid: TreeStep = (state, event) => {
   if (
     event.type === 'childSession' &&
     event.up &&
@@ -298,6 +306,33 @@ export const TREE_MUTANTS: readonly TreeMutant[] = [
       releasers: ['a']
     },
     options: { step: releaseForgotten }
+  },
+  {
+    name: 'MutantReleaseUnsaid',
+    property: 'ReleaseReaches',
+    bounds: {
+      ...BASE,
+      reloaders: [],
+      maxReloads: 0,
+      enders: [],
+      maxRequests: 0,
+      releasers: ['a'],
+      maxDrops: 1
+    },
+    options: { step: releaseUnsaid }
+  },
+  {
+    name: 'MutantReleaseCloses',
+    property: 'ReleaseRespected',
+    bounds: {
+      ...BASE,
+      reloaders: ['a'],
+      maxReloads: 1,
+      enders: [],
+      maxRequests: 0,
+      releasers: ['a']
+    },
+    options: { shell: ['releaseCloses'] }
   },
   {
     name: 'MutantDropIsEnd',

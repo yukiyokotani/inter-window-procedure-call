@@ -127,6 +127,8 @@ export function treeStep(state: TreeState, event: TreeEvent): TreeStepResult {
       return onParentSession(state, event.up);
     case 'childSession':
       return onChildSession(state, event.child, event.up);
+    case 'childForgotten':
+      return onChildForgotten(state, event.child);
     case 'timer':
       switch (event.timer.kind) {
         case 'adopt':
@@ -558,6 +560,27 @@ function onChildUnlinked(
     ? [{ type: 'send', to: 'child', child, message: { op: 'unlink' } }]
     : [];
   return letGoOf(state, child, release, 'released', effects, release);
+}
+
+/**
+ * ForgetRelease: the peer to a child this window is not linked to is gone
+ * (a released child's next page was told, or could no longer come back;
+ * a child whose window closed). Its entry goes, and requests on it that
+ * are over.
+ */
+function onChildForgotten(state: TreeState, child: ChildKey): TreeStepResult {
+  const link = entry(state.children, child);
+  if (link === undefined || link.linked) return [state, NO_EFFECTS];
+  const children: Record<ChildKey, ChildLink> = {};
+  for (const [key, value] of Object.entries(state.children)) {
+    if (key !== child) put(children, key, value);
+  }
+  const own: Record<RequestId, OwnRequest> = {};
+  for (const [req, request] of Object.entries(state.own)) {
+    if (request.target !== child || request.phase !== 'done')
+      put(own, req, request);
+  }
+  return [{ ...state, children, own }, NO_EFFECTS];
 }
 
 /** ParentGiveUp: the session to the child's page stayed down too long. */

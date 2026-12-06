@@ -60,7 +60,9 @@ CONSTANTS
     MutantReleaseIgnored,
     MutantDropIsEnd,
     MutantNoGiveUp,
-    MutantReleaseForgotten
+    MutantReleaseForgotten,
+    MutantReleaseUnsaid,
+    MutantReleaseCloses
 
 (* The tree: a root r, its children a (and b), a's child g. *)
 W == IF HasB THEN {"r", "a", "b", "g"} ELSE {"r", "a", "g"}
@@ -482,9 +484,17 @@ ReadoptBound(c) ==
     /\ UNCHANGED <<target, opage, forced, rs, cl>>
     /\ UNCHANGED ghostVars
 
+(* MutantReleaseCloses: the page that released c answers c's next page  *)
+(* by ending the session instead of telling it: c's adopt timer runs out.  *)
+ReleaseCloses(c) ==
+    /\ cv' = [cv EXCEPT ![c] = IF c \in Bound THEN "lost" ELSE "none"]
+    /\ UNCHANGED <<st, page, reloads, ep, pv, ec, note, down, up, cd>>
+    /\ UNCHANGED reqVars /\ UNCHANGED ghostVars /\ UNCHANGED edgeVars
+
 Readopt(c) ==
     /\ cv[c] = "waiting" /\ st[c] = "live" /\ st[Par[c]] = "live"
-    /\ IF RelLives(c) /\ ~MutantReleaseForgotten
+    /\ IF RelLives(c) /\ MutantReleaseCloses THEN ReleaseCloses(c)
+       ELSE IF RelLives(c) /\ ~MutantReleaseForgotten
        THEN ReadoptReleased(c)
        ELSE ReadoptBound(c)
 
@@ -493,8 +503,9 @@ Readopt(c) ==
 OrphanTimeout(c) ==
     /\ ~MutantNoOrphanTimer
     /\ cv[c] = "waiting" /\ st[c] = "live"
-    \* A live parent answers a reconnecting child (R19); the timer is for a
-    \* parent page that is gone or reloading.
+    \* A live parent answers a reconnecting child (R19), a released one as
+    \* long as it can come back (ForgetRelease); the timer is for a parent
+    \* page that is gone or reloading.
     /\ st[Par[c]] # "live"
     /\ cv' = [cv EXCEPT ![c] = IF c \in Bound THEN "lost" ELSE "none"]
     /\ UNCHANGED <<st, page, reloads, ep, pv, ec, note, down, up, cd>>
@@ -745,6 +756,23 @@ ParentRelease(c) ==
     /\ UNCHANGED <<closedBy, cause, skipped, refusing, early, freed, gaveUp>>
     /\ UNCHANGED <<link, drops>>
 
+(* c may still connect to the parent's current page: it waits for it      *)
+(* (across its own reload too), or its session to that page is up or down. *)
+CanReturn(c) ==
+    /\ st[c] \in {"live", "reloading"}
+    /\ \/ cv[c] = "waiting"
+       \/ cv[c] = "up" /\ ep[c] = page[Par[c]]
+
+(* The page that released c forgets it once c cannot come back to it. In   *)
+(* the shell the release is kept for twice c's adopt timeout and a margin: *)
+(* a next page later than one adopt timeout does not take the edge over,   *)
+(* and a page that took it waits one adopt timeout at most.                *)
+ForgetRelease(c) ==
+    /\ RelLives(c) /\ ~CanReturn(c)
+    /\ rel' = [rel EXCEPT ![c] = 0]
+    /\ UNCHANGED <<st, page, reloads, cv, ep, pv, ec, note, down, up, cd>>
+    /\ UNCHANGED reqVars /\ UNCHANGED ghostVars /\ UNCHANGED <<link, drops>>
+
 (* The child becomes a root: it lets go of its parts in requests and of   *)
 (* its parent.                                                             *)
 Freed(c) ==
@@ -821,7 +849,7 @@ Reconnect(c) ==
     /\ link' = [link EXCEPT ![c] = "up"]
     /\ down' = [down EXCEPT ![c] =
                   IF pv[c] THEN Resync(p, c)
-                  ELSE IF MutantReleaseForgotten THEN Doomed(c, 1)
+                  ELSE IF MutantReleaseUnsaid THEN Doomed(c, 1)
                   ELSE Doomed(c, 1) \o << Msg(0, "unlink") >>]
     /\ up' = [up EXCEPT ![c] = Answers(c, 1)]
     /\ UNCHANGED <<st, page, reloads, cv, ep, pv, ec, note, cd, drops, rel>>
@@ -872,7 +900,7 @@ Next ==
     \/ \E k \in Req, w \in W, y \in BOOLEAN : Decide(k, w, y)
     \/ \E k \in Req, w \in W : CloseLeaf(k, w)
     \/ \E k \in Req : ForcedGiveUp(k)
-    \/ \E c \in NonRoot : ParentRelease(c) \/ ChildRelease(c)
+    \/ \E c \in NonRoot : ParentRelease(c) \/ ChildRelease(c) \/ ForgetRelease(c)
                           \/ DeliverUnlink(c) \/ DeliverUnlinkUp(c)
                           \/ DeliverSync(c)
                           \/ Drop(c) \/ Reconnect(c)

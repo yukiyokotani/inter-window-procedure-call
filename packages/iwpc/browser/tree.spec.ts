@@ -512,3 +512,109 @@ test.describe('window identity without the hand-over (#92 round 2)', () => {
       .toEqual([inserted, second].sort());
   });
 });
+
+/**
+ * Rows of the decision table in `docs/DESIGN.md` ("Window identity") that
+ * a driver can produce. Not here: a duplicated tab and a tab restored
+ * after a browser restart (no driver API), prerendering (Chromium only,
+ * by speculation rules), and a real renderer crash (Chromium's
+ * `Page.crash` closes the target: it cannot be reloaded; the crash row is
+ * emulated above with `silence()`): `src/tree/shell.test.ts` covers them
+ * on fake windows.
+ */
+test.describe('window identity: the decision table (#92 round 3)', () => {
+  const ready = (p: Page) =>
+    expect(p.locator('body[data-ready]')).toBeAttached();
+
+  test('reloads and back-navigations, repeated: the id is kept and the child stays bound (A3)', async ({
+    context,
+    page
+  }) => {
+    await root(page);
+    const child = await open(context, page, CHILD);
+    for (let i = 0; i < 4; i++) {
+      await child.page.reload();
+      await ready(child.page);
+      expect(await on(child.page, (t) => t.windowId)).toBe(child.id);
+      await child.page.goto('/plain.html');
+      await child.page.goBack();
+      await ready(child.page);
+      await expect.poll(() => on(child.page, (t) => t.windowId)).toBe(child.id);
+      await expect
+        .poll(() => on(page, (t) => t.children()))
+        .toEqual([child.id]);
+    }
+    await page.close();
+    await closed(child.page).toBe(true);
+  });
+
+  test('location.replace() in a popup with one history entry: the id is kept and the child stays bound', async ({
+    context,
+    page
+  }) => {
+    await root(page);
+    const child = await open(context, page, CHILD);
+    expect(await child.page.evaluate(() => history.length)).toBe(1);
+    await child.page.evaluate(() => {
+      location.replace(location.href);
+    });
+    await child.page.waitForLoadState('load');
+    await ready(child.page);
+    await expect.poll(() => on(child.page, (t) => t.windowId)).toBe(child.id);
+    await expect.poll(() => on(page, (t) => t.children())).toEqual([child.id]);
+    await page.close();
+    await closed(child.page).toBe(true);
+  });
+
+  test('a popup whose iwpc is created only after a reload is a new window; its opener keeps its id and link', async ({
+    context,
+    page
+  }) => {
+    await root(page);
+    const child = await open(context, page, CHILD);
+    const [lazy] = await Promise.all([
+      context.waitForEvent('page'),
+      child.page.evaluate(() => {
+        window.open('/tree-lazy.html');
+      })
+    ]);
+    await expect(lazy.locator('body[data-plain]')).toBeAttached();
+    await lazy.reload();
+    await ready(lazy);
+    await lazy.waitForTimeout(1_500);
+    const lazyId = await on(lazy, (t) => t.windowId);
+    expect(lazyId).not.toBe(child.id);
+    expect(await on(child.page, (t) => t.windowId)).toBe(child.id);
+    await expect.poll(() => on(page, (t) => t.children())).toEqual([child.id]);
+    await page.close();
+    await closed(child.page).toBe(true);
+  });
+
+  test('a cloned iframe element (its data-iwpc-frame copied) is a new window; the original keeps its id', async ({
+    page
+  }) => {
+    await root(page);
+    const first = await on(page, (t) => t.frame('/tree.html?parent=1'));
+    await page.evaluate(() => {
+      const original = document.querySelector('iframe');
+      if (original === null) throw new Error('no frame');
+      document.body.append(original.cloneNode(true));
+    });
+    await expect
+      .poll(async () => (await on(page, (t) => t.frameIds()))[1] ?? null)
+      .not.toBeNull();
+    await page.waitForTimeout(1_500);
+    const [, clone] = await on(page, (t) => t.frameIds());
+    expect(clone).not.toBe(first);
+    const keys = await page.evaluate(() =>
+      [...document.querySelectorAll('iframe')].map((f) =>
+        f.getAttribute('data-iwpc-frame')
+      )
+    );
+    expect(keys[0]).not.toBe(keys[1]);
+    await on(page, (t) => t.reloadFrame(0));
+    await expect
+      .poll(async () => (await on(page, (t) => t.frameIds()))[0])
+      .toBe(first);
+  });
+});

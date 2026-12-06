@@ -60,15 +60,20 @@ export function pageLockName(value: unknown): string | undefined {
 }
 
 /**
- * This page's lock. `name` is set only while it is held. `release()` lets
- * it go (the back/forward cache, `dispose()`); `take()` takes a new one, so
- * that a waiter for the old name is never confused with the new page.
+ * This page's lock. `name` is set only while it is held; `onHeld` hears
+ * each new name once it is (the grant is asynchronous: a session linked
+ * before it learns the name later). `release()` lets it go (the
+ * back/forward cache, `dispose()`); `take()` takes a new one, so that a
+ * waiter for the old name is never confused with the new page. A lock
+ * taken away (`steal`) is not this page's any more: its name is dropped
+ * and a new one taken.
  */
 export class PageLock {
   readonly #locks: Locks | undefined;
   #name: string | undefined;
   #wanted: string | undefined;
   #release: (() => void) | undefined;
+  readonly #listeners = new Set<(name: string) => void>();
 
   constructor(host: Window) {
     this.#locks = locksOf(host);
@@ -77,6 +82,14 @@ export class PageLock {
 
   get name(): string | undefined {
     return this.#name;
+  }
+
+  /** Hears each name once it is held; returns an unsubscribe function. */
+  onHeld(listener: (name: string) => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
   }
 
   take(): void {
@@ -90,10 +103,19 @@ export class PageLock {
         return new Promise<void>((release) => {
           this.#name = name;
           this.#release = release;
+          for (const listener of [...this.#listeners]) listener(name);
         });
       })
       .catch(() => {
-        if (this.#wanted === name) this.#wanted = undefined;
+        if (this.#wanted !== name) return;
+        // Refused, or taken away after the grant.
+        const held = this.#name === name;
+        this.#wanted = undefined;
+        if (held) {
+          this.#name = undefined;
+          this.#release = undefined;
+          this.take();
+        }
       });
   }
 
@@ -152,17 +174,18 @@ export function watchPageLock(
 export const WINDOW_LOCK_PREFIX = 'iwpc:window:';
 
 /**
- * Finding 5 of the #92 review: a page that took a window's id over holds
- * `iwpc:window:<id>` while it shows the window, and lets it go at every
- * `pagehide` (so the window's next page, or the same page back from the
- * cache, can take it). A page that finds it held is a copy of the window
- * (a duplicated tab, a popup with a copy of the storage), whatever its
- * storage says: it takes a new id. Without Web Locks every page is taken
- * at its word.
+ * A page that takes a window's id over holds `iwpc:window:<id>` while it
+ * shows the window, and lets it go at every `pagehide` (so the window's
+ * next page, or the same page back from the cache, can take it). A page
+ * that cannot get it within a grace is a copy of the window (a duplicated
+ * tab, a popup with a copy of the storage, a cloned frame), whatever its
+ * storage says (`identity.ts`). Without Web Locks every page is taken at
+ * its word.
  */
 export class WindowLock {
   readonly #locks: Locks | undefined;
   #wanted: string | undefined;
+  #abort: AbortController | undefined;
   #release: (() => void) | undefined;
 
   constructor(host: Window) {
@@ -170,11 +193,12 @@ export class WindowLock {
   }
 
   /**
-   * Takes the lock of `windowId` if it is free. `answer(true)`: this page
+   * Waits up to `grace` ms for the lock of `windowId` (the previous page's
+   * release may land after this page asks). `answer(true)`: this page
    * holds it (or there are no locks); `answer(false)`: another live page
-   * does. Called once, at once when there are no locks.
+   * does. Called once.
    */
-  hold(windowId: string, answer: (ours: boolean) => void): void {
+  hold(windowId: string, grace: number, answer: (ours: boolean) => void): void {
     const locks = this.#locks;
     this.release();
     if (locks === undefined) {
@@ -182,16 +206,27 @@ export class WindowLock {
       return;
     }
     const name = `${WINDOW_LOCK_PREFIX}${windowId}`;
+    const controller = new AbortController();
     this.#wanted = name;
+    this.#abort = controller;
+    let answered = false;
+    const reply = (ours: boolean): void => {
+      if (answered) return;
+      answered = true;
+      clearTimeout(timer);
+      answer(ours);
+    };
+    const timer = setTimeout(() => {
+      if (this.#wanted !== name) return;
+      this.#wanted = undefined;
+      this.#abort = undefined;
+      controller.abort();
+      reply(false);
+    }, grace);
     locks
-      .request(name, { ifAvailable: true }, (lock) => {
+      .request(name, { signal: controller.signal }, () => {
         if (this.#wanted !== name) return undefined;
-        if (lock === null) {
-          this.#wanted = undefined;
-          answer(false);
-          return undefined;
-        }
-        answer(true);
+        reply(true);
         return new Promise<void>((release) => {
           this.#release = release;
         });
@@ -199,14 +234,41 @@ export class WindowLock {
       .catch(() => {
         if (this.#wanted !== name) return;
         this.#wanted = undefined;
-        answer(true);
+        this.#abort = undefined;
+        if (answered) {
+          // Taken away after the grant: not this page's any more.
+          this.#release = undefined;
+          return;
+        }
+        // No lock manager to ask: taken at its word.
+        reply(true);
       });
   }
 
   release(): void {
     this.#wanted = undefined;
+    this.#abort?.abort();
+    this.#abort = undefined;
     const release = this.#release;
     this.#release = undefined;
     release?.();
+  }
+
+  /** The window ids whose lock some page holds; `undefined` without locks. */
+  async heldIds(): Promise<Set<string> | undefined> {
+    const locks = this.#locks;
+    if (locks?.query === undefined) return undefined;
+    try {
+      const snapshot = await locks.query();
+      const ids = new Set<string>();
+      for (const lock of snapshot.held ?? []) {
+        const name = lock.name;
+        if (name?.startsWith(WINDOW_LOCK_PREFIX) === true)
+          ids.add(name.slice(WINDOW_LOCK_PREFIX.length));
+      }
+      return ids;
+    } catch {
+      return undefined;
+    }
   }
 }

@@ -153,6 +153,12 @@ class FakeStorage {
   removeItem(key: string): void {
     this.#items.delete(key);
   }
+  get length(): number {
+    return this.#items.size;
+  }
+  key(index: number): string | null {
+    return [...this.#items.keys()][index] ?? null;
+  }
   copy(): FakeStorage {
     const next = new FakeStorage();
     for (const [k, v] of this.#items) next.setItem(k, v);
@@ -249,6 +255,17 @@ export class FakeLockManager {
           pending: this.#waiting.map((e) => ({ name: e.name }))
         })
     };
+  }
+
+  /**
+   * Another context takes the lock `name` (`steal: true`): its holder's
+   * request rejects with an `AbortError`, and the lock stays held by the
+   * thief until `free`d.
+   */
+  steal(name: string): void {
+    const entry = this.#held.get(name);
+    if (entry === undefined) return;
+    entry.fail(new DOMException('stolen', 'AbortError'));
   }
 
   /** The page `owner` shows now ended: its locks go, its requests are dropped. */
@@ -397,13 +414,44 @@ export class FakeWindow extends Target {
   get document(): {
     readonly nodeType: 9;
     readonly wasDiscarded: boolean;
+    readonly prerendering: boolean;
     querySelectorAll(selector: string): FakeFrame[];
+    addEventListener(type: string, listener: Listener): void;
+    removeEventListener(type: string, listener: Listener): void;
   } {
-    return {
-      nodeType: 9,
-      wasDiscarded: this.wasDiscarded,
-      querySelectorAll: () => [...this.frameElements]
-    };
+    // One document per page (a new one at each load), as in a browser.
+    if (this.#document === undefined) {
+      const events = this.#documentEvents;
+      // eslint-disable-next-line @typescript-eslint/no-this-alias
+      const w = this;
+      this.#document = {
+        nodeType: 9,
+        get wasDiscarded() {
+          return w.wasDiscarded;
+        },
+        get prerendering() {
+          return w.prerendering;
+        },
+        querySelectorAll: () => [...w.frameElements],
+        addEventListener: (type, listener) =>
+          events.addEventListener(type, listener),
+        removeEventListener: (type, listener) =>
+          events.removeEventListener(type, listener)
+      };
+    }
+    return this.#document;
+  }
+
+  #document: FakeWindow['document'] | undefined;
+
+  /** The page is being prerendered (`document.prerendering`). */
+  prerendering = false;
+  readonly #documentEvents = new Target();
+
+  /** A prerendered page is shown (`prerenderingchange`). */
+  activate(): void {
+    this.prerendering = false;
+    this.#documentEvents.dispatch('prerenderingchange', {});
   }
 
   get performance(): {
@@ -476,6 +524,8 @@ export class FakeWindow extends Target {
 
   /** Loads the page script registered for `url` (a new page of this window). */
   load(): void {
+    this.#documentEvents.clear();
+    this.#document = undefined;
     this.pages += 1;
     const script = this.world.script(this.url);
     inPage({ window: this, page: this.pages }, () => script?.(this));
@@ -494,6 +544,28 @@ export class FakeWindow extends Target {
     this.url = url;
     this.navigation = 'navigate';
     this.historyLength += 1;
+    this.load();
+  }
+
+  /**
+   * `location.replace(url)`: another page in the same window, in place of
+   * the current history entry (same origin).
+   */
+  replace(url: string): void {
+    this.unload();
+    this.url = url;
+    this.navigation = 'navigate';
+    this.load();
+  }
+
+  /**
+   * Back (or forward) to `url`, a page not in the back/forward cache: it
+   * loads again, as a `back_forward` navigation.
+   */
+  back(url: string): void {
+    this.unload();
+    this.url = url;
+    this.navigation = 'back_forward';
     this.load();
   }
 
@@ -579,13 +651,13 @@ export class FakeWindow extends Target {
   }
 
   /** Adds an `iframe` with `url`; returns its window as this page sees it. */
-  frame(url: string): object {
+  frame(url: string, copyOf?: ReadonlyMap<string, string>): object {
     const child = new FakeWindow(this.world, new URL(url, this.url).href, {
       parent: this
     });
     this.world.windows.push(child);
     this.frames.push(child);
-    const attributes = new Map<string, string>();
+    const attributes = new Map<string, string>(copyOf);
     const element: FakeFrame = {
       localName: 'iframe',
       shadowRoot: null,
@@ -620,6 +692,16 @@ export class FakeWindow extends Target {
     this.frames.splice(index, 0, child);
     this.frameElements.splice(index, 0, element);
     return view;
+  }
+
+  /**
+   * Another `iframe` element made by `cloneNode()` from the frame at
+   * `index`: its attributes (a `data-iwpc-frame` key among them) are
+   * copied; the frame loads `url` as a new window. Inserted after it.
+   */
+  cloneFrame(index: number, url: string): object {
+    const source = this.frameElements[index];
+    return this.frame(url, source?.attributes);
   }
 
   /** A duplicated tab: a copy of `sessionStorage`, no opener. */
@@ -657,6 +739,10 @@ function viewOf(target: FakeWindow, viewer: FakeWindow): object {
     get location() {
       if (target.origin !== viewer.origin) throw new Error('cross-origin');
       return target.location;
+    },
+    get sessionStorage() {
+      if (target.origin !== viewer.origin) throw new Error('cross-origin');
+      return target.sessionStorage;
     }
   };
 }
@@ -696,6 +782,37 @@ export class World {
   /** A tab the user opened (not by script: it cannot close itself). */
   tab(url: string): FakeWindow {
     const w = new FakeWindow(this, url, { scripted: false });
+    this.windows.push(w);
+    w.load();
+    return w;
+  }
+
+  /**
+   * The browser restarts and restores `tab` (session restore): the old
+   * window ends (with `pagehide`, as at a browser quit), and a new window
+   * gets a copy of its `sessionStorage` and history, loading its URL with
+   * the navigation type `type` (engines differ: see `docs/DESIGN.md`).
+   */
+  restore(
+    tab: FakeWindow,
+    type: 'navigate' | 'reload' | 'back_forward' = 'back_forward'
+  ): FakeWindow {
+    tab.closeFromOutside();
+    const w = new FakeWindow(this, tab.url, {
+      scripted: false,
+      storage: tab.tabStorage.copy()
+    });
+    w.historyLength = tab.historyLength;
+    w.navigation = type;
+    this.windows.push(w);
+    w.load();
+    return w;
+  }
+
+  /** A tab that loads `url` prerendered; `activate()` shows it. */
+  prerendered(url: string): FakeWindow {
+    const w = new FakeWindow(this, url, { scripted: false });
+    w.prerendering = true;
     this.windows.push(w);
     w.load();
     return w;

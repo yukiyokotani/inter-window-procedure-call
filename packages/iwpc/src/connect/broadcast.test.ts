@@ -224,7 +224,7 @@ describe('connectionClaim: one live page per noopener connection (#39)', () => {
     a.release();
     await Promise.resolve();
     await Promise.resolve();
-    expect(held.has('iwpc-connection:iwpc:X')).toBe(false);
+    expect(held.has('iwpc:connection:iwpc:X')).toBe(false);
     expect(await b.take()).toBe(true);
   });
 
