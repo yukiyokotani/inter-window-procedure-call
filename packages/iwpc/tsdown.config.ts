@@ -24,10 +24,17 @@ export default defineConfig({
   deps: {
     neverBundle: ['react', 'vue', 'solid-js', /^svelte(\/|$)/, /^@angular\//]
   },
+  outputOptions: {
+    // Bundling drops the 'use client' directive of the hook modules (every
+    // bundler drops module-level directives), so it is put back on the
+    // React entry, the file a server component would import.
+    // scripts/check-entries.mjs asserts it is the first statement.
+    banner: (chunk) =>
+      chunk.isEntry && chunk.name === 'react' ? "'use client';" : ''
+  },
   inputOptions: {
     onLog(level, log, defaultHandler) {
-      // The hooks carry a 'use client' directive that bundling drops (it is
-      // dropped by every bundler); do not warn about it on every build.
+      // Expected: see `outputOptions.banner` above.
       if (log.code === 'MODULE_LEVEL_DIRECTIVE') return;
       defaultHandler(level, log);
     }

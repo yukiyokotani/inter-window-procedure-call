@@ -475,7 +475,7 @@ A bus does not receive its own emits; receivers validate and drop (and report) w
 
 ## React
 
-`@silurus/iwpc/react` has the hooks the demo needs, designed for React 19 and 18: StrictMode double mounting is safe (the instance for the discarded mount is disposed before the next is created), nothing updates state after unmount, and every hook renders on the server.
+`@silurus/iwpc/react` has the hooks the demo needs, designed for React 19 and 18: StrictMode double mounting is safe (the instance for the discarded mount is disposed before the next is created), nothing updates state after unmount, and every hook renders on the server. The built entry starts with `'use client'`: under React Server Components the hooks are client code, and a component that calls them is a client component.
 
 | Hook                                    | Returns                                                                                                                                                        |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
