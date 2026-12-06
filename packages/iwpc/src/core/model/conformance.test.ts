@@ -55,8 +55,8 @@ const CONFIGS: readonly {
   {
     name: 'IwpcHeartbeat.cfg',
     bounds: { ...BASE, maxSends: 1, heartbeat: true },
-    tlc: { states: 50_224, depth: 25 },
-    fast: true
+    tlc: { states: 282_143, depth: 28 },
+    fast: false
   },
   {
     name: 'IwpcHeartbeatParent.cfg',
@@ -71,9 +71,9 @@ const CONFIGS: readonly {
       maxSends: 1,
       parentCalls: 0,
       childCalls: 1,
-      heartbeat: true
+      heartbeat: 'child'
     },
-    tlc: { states: 193_267, depth: 29 },
+    tlc: { states: 402_093, depth: 32 },
     fast: false
   },
   {
@@ -109,7 +109,7 @@ const CONFIGS: readonly {
       maxSends: 1,
       heartbeat: true
     },
-    tlc: { states: 13_190, depth: 23 },
+    tlc: { states: 28_438, depth: 23 },
     fast: true
   },
   {
@@ -121,7 +121,7 @@ const CONFIGS: readonly {
       maxSends: 1,
       maxFreezes: 2
     },
-    tlc: { states: 67_688, depth: 24 },
+    tlc: { states: 100_109, depth: 24 },
     fast: false
   },
   {
@@ -135,7 +135,7 @@ const CONFIGS: readonly {
       childCalls: 1,
       maxFreezes: 2
     },
-    tlc: { states: 59_158, depth: 24 },
+    tlc: { states: 87_879, depth: 24 },
     fast: false
   },
   {
@@ -250,10 +250,10 @@ describe('explorer on the spec configs', () => {
       // TLC's counts for IwpcHeartbeat / IwpcHeartbeatChild with
       // `HeartbeatTimeout(r)` guarded by `PeerAway(r)`, as it was before
       // "spec: let the heartbeat timeout fire spuriously while connected"
-      // (recounted for R17).
+      // (recounted for R18 and R19).
       for (const [name, states] of [
-        ['IwpcHeartbeat.cfg', 39_175],
-        ['IwpcHeartbeatChild.cfg', 49_448]
+        ['IwpcHeartbeat.cfg', 75_443],
+        ['IwpcHeartbeatChild.cfg', 13_950]
       ] as const) {
         const config = CONFIGS.find((c) => c.name === name);
         if (config === undefined) throw new Error(name);

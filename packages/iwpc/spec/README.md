@@ -130,24 +130,30 @@ while the action it fires is enabled.
 
 | config                          | MaxEpoch | MaxParentEpoch | MaxAttempts | MaxSends | ParentCalls | ChildCalls | MaxFaults | MaxFreezes | Heartbeat | PinChild | distinct states | depth | TLC time |
 | ------------------------------- | -------- | -------------- | ----------- | -------- | ----------- | ---------- | --------- | ---------- | --------- | -------- | --------------- | ----- | -------- |
-| `Iwpc.cfg`                      | 2        | 1              | 2           | 2        | 1           | 0          | 0         | 0          | off       | off      | 120,390         | 28    | 12 s     |
-| `IwpcChildCalls.cfg`            | 2        | 1              | 2           | 2        | 0           | 1          | 0         | 0          | off       | off      | 270,368         | 33    | 46 s     |
-| `IwpcCalls.cfg`                 | 2        | 1              | 1           | 1        | 1           | 1          | 0         | 0          | off       | off      | 494,996         | 28    | 93 s     |
-| `IwpcHeartbeat.cfg`             | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | on        | off      | 50,224          | 25    | 9 s      |
-| `IwpcHeartbeatChild.cfg`        | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | on        | off      | 193,267         | 29    | 51 s     |
-| `IwpcFaults.cfg`                | 2        | 1              | 2           | 2        | 1           | 0          | 1         | 0          | off       | off      | 316,237         | 29    | 40 s     |
-| `IwpcFaultsChild.cfg`           | 2        | 1              | 2           | 1        | 0           | 1          | 1         | 0          | off       | off      | 51,172          | 27    | 9 s      |
-| `IwpcParentReload.cfg`          | 1        | 2              | 2           | 2        | 1           | 0          | 0         | 0          | off       | off      | 38,120          | 27    | 9 s      |
-| `IwpcParentReloadHeartbeat.cfg` | 1        | 2              | 2           | 1        | 1           | 0          | 0         | 0          | on        | off      | 13,190          | 23    | 5 s      |
-| `IwpcBfcache.cfg`               | 1        | 1              | 3           | 1        | 1           | 0          | 0         | 2          | off       | off      | 67,688          | 24    | 5 s      |
-| `IwpcBfcacheChild.cfg`          | 1        | 1              | 3           | 1        | 0           | 1          | 0         | 2          | off       | off      | 59,158          | 24    | 5 s      |
-| `IwpcPinned.cfg`                | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 1          | off       | on       | 36,032          | 21    | 7 s      |
+| `Iwpc.cfg`                      | 2        | 1              | 2           | 2        | 1           | 0          | 0         | 0          | none      | off      | 120,390         | 28    | 23 s     |
+| `IwpcChildCalls.cfg`            | 2        | 1              | 2           | 2        | 0           | 1          | 0         | 0          | none      | off      | 270,368         | 33    | 143 s    |
+| `IwpcCalls.cfg`                 | 2        | 1              | 1           | 1        | 1           | 1          | 0         | 0          | none      | off      | 494,996         | 28    | 274 s    |
+| `IwpcHeartbeat.cfg`             | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | both      | off      | 282,143         | 28    | 84 s     |
+| `IwpcHeartbeatParent.cfg`       | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | parent    | off      | 92,832          | 27    | 21 s     |
+| `IwpcHeartbeatChild.cfg`        | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | child     | off      | 402,093         | 32    | 91 s     |
+| `IwpcFaults.cfg`                | 2        | 1              | 2           | 2        | 1           | 0          | 1         | 0          | none      | off      | 316,237         | 29    | 59 s     |
+| `IwpcFaultsChild.cfg`           | 2        | 1              | 2           | 1        | 0           | 1          | 1         | 0          | none      | off      | 51,172          | 27    | 8 s      |
+| `IwpcParentReload.cfg`          | 1        | 2              | 2           | 2        | 1           | 0          | 0         | 0          | none      | off      | 38,120          | 27    | 9 s      |
+| `IwpcParentReloadHeartbeat.cfg` | 1        | 2              | 2           | 1        | 1           | 0          | 0         | 0          | both      | off      | 28,438          | 23    | 7 s      |
+| `IwpcBfcache.cfg`               | 1        | 1              | 3           | 1        | 1           | 0          | 0         | 2          | none      | off      | 100,109         | 24    | 14 s     |
+| `IwpcBfcacheChild.cfg`          | 1        | 1              | 3           | 1        | 0           | 1          | 0         | 2          | none      | off      | 87,879          | 24    | 14 s     |
+| `IwpcPinned.cfg`                | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 1          | none      | on       | 36,032          | 21    | 6 s      |
 
 Times are from one `check.sh --all` run on an M-series Mac shared with
 other jobs; on an idle machine they are shorter. The counts went down when
 a child started taking a port only with the handshake result (`held`), which
-removes deliveries the browser cannot make, and up again with R17: a timed-out
-call now puts a `$/cancel` on the link.
+removes deliveries the browser cannot make, up again with R17 (a timed-out
+call puts a `$/cancel` on the link), and again with R19: a reconnecting child
+now starts new attempts instead of closing, and R18 puts a `$/bye` on the
+link. With a heartbeat on both sides and child calls that is 1.4 million
+states (673 s), so `IwpcHeartbeatChild.cfg` runs the heartbeat on the child
+only and the both-sides case is `deep/IwpcDeepHeartbeatChild.cfg`.
+`Heartbeat` lists the roles that run it.
 
 `ParentCalls` counts the parent's calls over the whole run, `ChildCalls` the
 calls of each child page. Calls in both directions with the full handshake
