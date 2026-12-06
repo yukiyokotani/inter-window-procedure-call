@@ -127,6 +127,20 @@ for (const mode of modes) {
         Date.now() - t0
       );
       expect(new Set(outcomes)).toEqual(new Set(['IwpcConnectionLostError']));
+      // Every closed child's peer closes: a window reference is polled; a
+      // `noopener` parent sees the child's Web Lock stay free for its
+      // handshake timeout (4 s here) (#82, finding 8).
+      await expect
+        .poll(
+          async () => {
+            const last: string[] = [];
+            for (let i = 0; i < 20; i++)
+              last.push((await peerStates(page, `r${i}`)).at(-1)?.[1] ?? '');
+            return [...new Set(last)];
+          },
+          { timeout: 15_000 }
+        )
+        .toEqual(['closed:windowClosed']);
       // The parent stays healthy.
       const kid = await openChild(page, 'last', mode);
       expect((await call(page, 'last', 'echo', { v: 1 })).ok).toBe(true);

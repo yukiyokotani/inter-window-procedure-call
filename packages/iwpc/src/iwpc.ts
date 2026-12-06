@@ -4,7 +4,8 @@ import {
   CONNECTION_PARAM,
   connectionClaim,
   childBroadcastHandshake,
-  parentBroadcastHandshake
+  parentBroadcastHandshake,
+  watchConnectionLock
 } from './connect/broadcast';
 import { watchClosed } from './connect/liveness';
 import { transportHandshake } from './connect/transport';
@@ -135,6 +136,15 @@ export interface ParentOptions<
   readonly origin?: string | undefined;
   /** `noopener` children: the parent's `channel`. Default `'iwpc'`. */
   readonly channel?: string | undefined;
+  /**
+   * `$/connect` attempts this connection may start, the first included.
+   * After a lost session the child starts one attempt per `handshakeTimeout`
+   * until the parent answers; with none left it closes (reason
+   * `attemptsExhausted`). Bound it for a parent that may be gone without a
+   * goodbye (a crash) and that the child cannot see close (`noopener`, an
+   * iframe). Default: unlimited.
+   */
+  readonly maxAttempts?: number | undefined;
 }
 
 export interface ConnectOptions<
@@ -287,6 +297,8 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       readonly onClosed?: () => void;
       /** Parent: serve only the first child page (R14). */
       readonly pin?: boolean;
+      /** One session only (`connect()`): its end closes the peer. */
+      readonly singleSession?: boolean;
       /** Runs after the peer is suspended (back/forward cache). */
       readonly afterSuspend?: () => void;
       /** Runs before the peer resumes; `false` closes it instead. */
@@ -319,25 +331,44 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       connectRetryInterval: CONNECT_RETRY_INTERVAL,
       maxAttempts: extra.maxAttempts,
       pin: extra.pin,
+      singleSession: extra.singleSession,
       heartbeat: connection.heartbeat,
       onProtocolError: options.onProtocolError
     });
     const stopWatch = extra.watch?.(handle) ?? (() => {});
+    // Every suspend, resume and close starts a new phase: what a resume
+    // awaited (the Web Lock) acts only if nothing happened since (#82,
+    // finding 6), or the page resumes while frozen again, or a closed peer
+    // keeps the lock.
+    let phase = 0;
     const item: Live = {
-      close: () => handle.close(),
+      close: () => {
+        phase += 1;
+        handle.close();
+      },
       suspend: () => {
+        phase += 1;
         handle.suspend();
         extra.afterSuspend?.();
       },
       resume: () => {
+        const at = (phase += 1);
         const before = extra.beforeResume;
         if (before === undefined) {
           handle.resume();
           return;
         }
         before().then(
-          (ok) => (ok ? handle.resume() : handle.close()),
-          () => handle.close()
+          (ok) => {
+            // Stale: a suspend or close since released the claim, which
+            // gives the lock back once granted (or a newer resume holds it).
+            if (phase !== at) return;
+            if (ok) handle.resume();
+            else handle.close();
+          },
+          () => {
+            if (phase === at) handle.close();
+          }
         );
       }
     };
@@ -425,15 +456,26 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       const target = openOptions.target ?? '_blank';
       if (openOptions.noopener === true) {
         const connectionId = createEpoch();
+        const channel = openOptions.channel ?? DEFAULT_CHANNEL;
         href.searchParams.set(CONNECTION_PARAM, connectionId);
         // Listen first: a `noopener` child is never reachable afterwards.
         const peer = start(
           'parent',
-          parentBroadcastHandshake(
-            openOptions.channel ?? DEFAULT_CHANNEL,
-            connectionId
-          ),
-          openOptions
+          parentBroadcastHandshake(channel, connectionId),
+          openOptions,
+          {
+            // No window to poll: the child page's Web Lock says whether it
+            // is still there to come back (#82, finding 8).
+            watch: (handle) =>
+              watchConnectionLock(host, channel, connectionId, {
+                active: () => handle.peer.state === 'reconnecting',
+                grace:
+                  openOptions.handshakeTimeout ??
+                  options.handshakeTimeout ??
+                  DEFAULT_HANDSHAKE_TIMEOUT,
+                onGone: () => handle.gone('windowClosed')
+              })
+          }
         );
         host.open(href, target, featureString([...features, 'noopener']));
         return peer;
@@ -478,13 +520,22 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       } catch (error) {
         return Promise.reject(error);
       }
+      // A closed transport carries nothing: refuse it now rather than wait
+      // for the handshake timeout (#82, finding 12).
+      if (transport.closed) {
+        return Promise.reject(
+          new IwpcHandshakeError('connect(): the transport is already closed')
+        );
+      }
       return start(
         connectOptions.role,
         transportHandshake(transport, connectOptions.role),
         connectOptions,
         {
-          // One transport, one session: no second `$/connect` attempt.
+          // One transport, one session: no second `$/connect` attempt, and
+          // its end closes the peer.
           maxAttempts: 1,
+          singleSession: true,
           watch: (handle) =>
             transport.onClose(() => handle.gone('transportClosed'))
         }
@@ -506,6 +557,7 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       }
       try {
         checkRemote(parentOptions.remote, 'parent');
+        checkMaxAttempts(parentOptions.maxAttempts);
       } catch (error) {
         return Promise.reject(error);
       }
@@ -531,32 +583,91 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
           )
         );
       } else if (connectionId === null) {
+        const opener = host.opener as Window | null;
         promise = start('child', handshake, parentOptions, {
+          maxAttempts: parentOptions.maxAttempts,
+          // A popup sees its opener close; a parent that crashed says no
+          // goodbye, and the child would look for it for ever (#82,
+          // finding 9).
+          ...(opener === null
+            ? {}
+            : {
+                watch: (handle: PeerHandle<R>) =>
+                  watchClosed(opener, () => handle.gone('windowClosed'))
+              }),
           onClosed: markOver
         });
       } else {
-        // One live page per `noopener` connection (#39).
+        // One live page per `noopener` connection (#39). The page may
+        // freeze or be disposed while the lock is being taken: it waits in
+        // `live` meanwhile, so that neither starts a peer in a frozen page
+        // nor leaves the lock held (#82, finding 6).
         const opened = handshake;
         const claim = connectionClaim(
           host,
           parentOptions.channel ?? DEFAULT_CHANNEL,
           connectionId
         );
-        promise = claim.take().then((ok) => {
-          if (!ok) {
-            opened.close();
-            throw new IwpcHandshakeError(
-              'Another tab already holds this noopener connection (a duplicated tab, or its URL opened twice); close it or open a new child from the parent'
-            );
-          }
-          return start('child', opened, parentOptions, {
-            onClosed: () => {
+        promise = new Promise<Peer<R>>((resolve, reject) => {
+          let phase: 'taking' | 'suspended' | 'closed' = 'taking';
+          let tries = 0;
+          const waiting: Live = {
+            close: () => {
+              if (phase === 'closed') return;
+              phase = 'closed';
+              live.delete(waiting);
               claim.release();
-              markOver();
+              opened.close();
+              reject(new IwpcDisposedError('This iwpc instance was disposed'));
             },
-            afterSuspend: () => claim.release(),
-            beforeResume: () => claim.take()
-          });
+            suspend: () => {
+              if (phase !== 'taking') return;
+              phase = 'suspended';
+              claim.release();
+            },
+            resume: () => {
+              if (phase !== 'suspended') return;
+              phase = 'taking';
+              attempt();
+            }
+          };
+          const attempt = (): void => {
+            const at = (tries += 1);
+            claim.take().then(
+              (ok) => {
+                if (at !== tries || phase !== 'taking') return;
+                live.delete(waiting);
+                if (!ok) {
+                  opened.close();
+                  reject(
+                    new IwpcHandshakeError(
+                      'Another tab already holds this noopener connection (a duplicated tab, or its URL opened twice); close it or open a new child from the parent'
+                    )
+                  );
+                  return;
+                }
+                resolve(
+                  start('child', opened, parentOptions, {
+                    maxAttempts: parentOptions.maxAttempts,
+                    onClosed: () => {
+                      claim.release();
+                      markOver();
+                    },
+                    afterSuspend: () => claim.release(),
+                    beforeResume: () => claim.take()
+                  })
+                );
+              },
+              (error: unknown) => {
+                if (at !== tries || phase !== 'taking') return;
+                live.delete(waiting);
+                opened.close();
+                reject(error);
+              }
+            );
+          };
+          live.add(waiting);
+          attempt();
         });
       }
       // A rejected handshake is over too (start() also reports it through
@@ -615,6 +726,16 @@ function noopenerConnectionId(host: Window): string | null {
   }
   const id = new URL(host.location.href).searchParams.get(CONNECTION_PARAM);
   return id === null || id === '' ? null : id;
+}
+
+function checkMaxAttempts(maxAttempts: number | undefined): void {
+  if (maxAttempts === undefined || maxAttempts === Number.POSITIVE_INFINITY)
+    return;
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+    throw new TypeError(
+      `parent(): 'maxAttempts' must be a whole number of at least 1, got ${String(maxAttempts)}`
+    );
+  }
 }
 
 function parentHandshake(

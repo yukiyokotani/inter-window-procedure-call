@@ -579,10 +579,8 @@ describe('connect() over a custom transport', () => {
     await flush(10);
     expect(child.state).toBe('closed');
     expect(parent.state).toBe('closed');
-    expect(reasons).toEqual([
-      ['reconnecting', undefined],
-      ['closed', 'transportClosed']
-    ]);
+    // One session: its end closes the peer at once (#82, finding 12).
+    expect(reasons).toEqual([['closed', 'transportClosed']]);
   });
 
   it('dispose() closes every peer and refuses new ones', async () => {

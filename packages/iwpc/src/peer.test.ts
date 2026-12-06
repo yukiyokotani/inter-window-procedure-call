@@ -531,7 +531,7 @@ describe('obligation 6: unsendable payloads', () => {
 describe('obligation 7: the handshake path and pagehide', () => {
   it('the child posts $/connect on the handshake path and retries the same id (R3)', async () => {
     const s = scripted({ role: 'child', remote: remoteApi });
-    await vi.advanceTimersByTimeAsync(250);
+    await vi.advanceTimersByTimeAsync(1_000);
     const ids = s.posts.map((m) => ('id' in m ? m.id : undefined));
     expect(ids.length).toBeGreaterThanOrEqual(3);
     expect(new Set(ids)).toEqual(new Set(['E:c1']));

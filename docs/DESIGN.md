@@ -158,7 +158,11 @@ export const childApi = defineContract({
     `IwpcInvalidParamsError` carrying the issues.
   - Invalid result → caller rejects with `IwpcInvalidResultError`.
   - Invalid notification params → dropped; reported through `onProtocolError`.
-- Schema validation may be async (`validate` may return a promise).
+- Schema validation may be async (`validate` may return a promise). A call
+  whose result is being validated is still pending in the shell (`step` has
+  settled it): its deadline, its `signal`, a suspend and the peer's close
+  end it, with the error a pending call gets (`IwpcConnectionLostError`
+  unless this side disposed it; #50, #82 finding 13).
 - A schema that throws is treated as a failed validation, never as a crash.
 
 ## Transport
@@ -261,7 +265,10 @@ authoritative; its README gives the counterexample behind each rule.
   carry their transport.
 - **R3** The child retries `$/connect` with the same id (`<epoch>:c<attempt>`)
   until a result arrives or its handshake timer fires. The parent ignores a
-  `$/connect` whose id is the one it accepted last.
+  `$/connect` whose id is the one it accepted last. Each repost of an
+  attempt waits twice as long as the one before, from the retry interval
+  up to 1 s (#82, finding 9): durations are not in the model, and the
+  child's count of posts is the model's `sends`.
 - **R4** The parent has a handshake timeout too; `open()` / `attach()` reject
   with `IwpcHandshakeError`.
 - **R5** A call made while not `connected` rejects at once
@@ -666,6 +673,24 @@ iwpc.dispose(); // also on pagehide: $/bye to every peer
   cache and taken again on `pageshow` (the peer closes if another page took
   it meanwhile). A page that cannot take it gets `IwpcHandshakeError` and
   sends nothing. Without Web Locks (an insecure context) nothing is enforced.
+  The `noopener` parent reads the same lock (`navigator.locks.query()`, once a
+  second) while it is `reconnecting`: free on every read for its handshake
+  timeout, the child page is gone and the parent closes with `windowClosed`
+  (#82, finding 8), the model's `TransportClosed` then `Dispose`, as for a
+  closed window. A child page kept in the back/forward cache that long
+  counts as gone (it gives up the lock while cached). The broadcast
+  handshake channels are closed while the page is cached and opened again
+  on `pageshow` (#82, finding 10): an open channel keeps a page out of the
+  cache, and a message on it evicts the page.
+- **A popup child watches its opener** and closes with `windowClosed` when
+  it closes (#82, finding 9); a parent page that crashed says no goodbye.
+  `parent({ maxAttempts })` bounds the search where the child cannot see its
+  parent close (`noopener`, an iframe).
+- **`connect()` carries one session** (#82, finding 12). When it ends the
+  peer closes (`bye` if the other side said goodbye, `transportClosed`
+  otherwise) without reporting `reconnecting`: the session's end and
+  `Dispose`, two model actions in one run of the shell's queue. A
+  transport that is already closed is refused.
 - **`attach(frame.contentWindow, { sandboxed: true })`** (opaque-origin frames): accepts
   `$/connect` from `event.source === frame.contentWindow` with `event.origin === 'null'`,
   posts with `targetOrigin` `'*'`, and pins the peer to the first child
@@ -710,8 +735,9 @@ Aborting a call, or its timeout, sends `$/cancel`, so the remote handler's
 `ctx.signal` fires — unlike 0.x, where abort only abandoned the local promise
 (R17).
 
-Defaults: call timeout 30 s, handshake timeout 10 s, `$/connect` retry every
-100 ms, `closed` poll every 250 ms.
+Defaults: call timeout 30 s, handshake timeout 10 s, `$/connect` repost
+after 100 ms doubling up to 1 s, `closed` poll every 250 ms, Web Lock read
+every 1 s.
 
 ### Departures from the first sketch
 

@@ -168,7 +168,17 @@ enforced; `src/peer.test.ts` has one `describe` per obligation.
 The shell adds two inputs that are model actions already: the parent's
 `childWindow.closed` watch and a custom transport closing feed
 `transportClosed` for the current session, then `dispose` (`gone()`; the close
-reports `windowClosed` / `transportClosed`).
+reports `windowClosed` / `transportClosed`). The same pair is fed when a
+popup child's opener closes, and when a `noopener` parent finds its child
+page's Web Lock free for its handshake timeout while `reconnecting` (#82,
+findings 8 and 9). A `connect()` peer (`singleSession`) feeds `dispose`
+when `step` reports `reconnecting`, and reports neither that state nor
+`attemptsExhausted` (finding 12): the session's end and `Dispose`, two model
+actions. The handshake path's `suspend` runs after the `suspend` event and
+its `resume` before the `resume` event (finding 10); nothing is fed in
+between, so obligation 7 is unchanged. A call whose result an asynchronous
+schema is still checking is the shell's alone (`step` settled it); its
+signal, its deadline, `suspend` and the close end it (#50, finding 13).
 
 ## Conformance evidence
 

@@ -664,6 +664,13 @@ export function explore(options: ExploreOptions): Report {
     if (link(pre) !== link(next)) d.pings[r] = 0;
     if (r === CHILD && next.role === 'child' && pre.role === 'child') {
       if (next.attempt !== pre.attempt) d.sends = 0;
+      // The child's own count of posts is the model's `sends`.
+      if (next.sends !== d.sends) {
+        issues.push([
+          'Conformance',
+          `child counts ${next.sends} posts, the model ${d.sends}`
+        ]);
+      }
     }
     // The model's timer abstraction, checked on the effects.
     const expected = armedTimers(next).map(timerKey).sort();

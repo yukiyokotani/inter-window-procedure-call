@@ -148,6 +148,37 @@ describe('initial state and handshake', () => {
     ]);
   });
 
+  test('reposts of one attempt back off: twice the wait each time, at most 1 s; a new attempt starts over (#82, finding 9)', () => {
+    const retry: PeerEvent = { type: 'timer', timer: { kind: 'connectRetry' } };
+    const waits = (from: PeerState, posts: number): number[] => {
+      const out: number[] = [];
+      let state = from;
+      for (let i = 0; i < posts; i++) {
+        const [next, effects] = step(state, retry);
+        state = next;
+        for (const e of effects)
+          if (e.type === 'armTimer' && e.timer.kind === 'connectRetry')
+            out.push(e.ms);
+      }
+      return out;
+    };
+    expect(waits(child(), 8)).toEqual([
+      50, 100, 200, 400, 800, 1000, 1000, 1000
+    ]);
+    // The handshake timeout of a reconnecting child starts a new attempt.
+    let lost = connectedChild();
+    [lost] = run(lost, { type: 'transportClosed', transport: 7 });
+    expect(status(lost)).toBe('reconnecting');
+    let posted: PeerState = lost;
+    for (let i = 0; i < 5; i++) [posted] = step(posted, retry);
+    const [next] = step(posted, {
+      type: 'timer',
+      timer: { kind: 'handshake' }
+    });
+    expect((next as ChildState).sends).toBe(0);
+    expect(waits(next, 2)).toEqual([50, 100]);
+  });
+
   test('the parent opens a new transport per accepted $/connect and replies on it (R1)', () => {
     const [offered, effects] = run(parent(HB), connect('C:c1'));
     // Not connected yet: the handshake timer runs on until $/ready (R20).

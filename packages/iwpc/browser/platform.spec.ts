@@ -331,6 +331,35 @@ test("an opener reads its child's 'closed' after the child reloads, navigates aw
   expect(afterNavigation).toBe(browserName === 'webkit');
 });
 
+test('a child that leaves for another origin and comes back: WebKit has cut its opener for good (#82 finding 11)', async ({
+  page,
+  context,
+  browserName
+}, info) => {
+  await facts(page);
+  const child = await openFrom(context, page, 'c', false);
+  await child.goto(`${OTHER}/facts.html`);
+  await ready(child);
+  const away = await run(child, (f) => f.openerClosed());
+  await child.goto('/facts.html');
+  await ready(child);
+  const back = await run(child, (f) => f.openerClosed());
+  const closed = await run(page, (f) => f.childClosed('c'));
+  measure(info, 'opener after a round trip', { away, back, closed });
+  // WebKit: the parent's reference reads closed and the child, even back on
+  // the parent's origin, has no opener: no window handshake can reach the
+  // parent again, so `watchClosed` ending the peer loses nothing. Chromium
+  // cuts the child's opener too but keeps the reference open; Firefox
+  // keeps both.
+  expect({ opener: back.opener, closed }).toEqual(
+    {
+      webkit: { opener: 'null', closed: true },
+      chromium: { opener: 'null', closed: false },
+      firefox: { opener: false, closed: false }
+    }[browserName]
+  );
+});
+
 test('SharedWorker', async ({ page, context }, info) => {
   await facts(page);
   const other = await context.newPage();
