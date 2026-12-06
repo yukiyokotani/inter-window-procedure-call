@@ -20,7 +20,8 @@ const ENTRIES = {
   index: { allowed: [], limit: 30_000 },
   testing: { allowed: [], limit: 1_500 },
   react: { allowed: ['react'], limit: 4_000 },
-  vue: { allowed: ['vue'], limit: 4_000 }
+  vue: { allowed: ['vue'], limit: 4_000 },
+  solid: { allowed: ['solid-js'], limit: 4_000 }
 };
 
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '../dist');

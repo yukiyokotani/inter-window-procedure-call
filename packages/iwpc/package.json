@@ -14,6 +14,7 @@
     "postmessage",
     "react",
     "rpc",
+    "solid",
     "standard-schema",
     "typescript",
     "valibot",
@@ -50,6 +51,7 @@
     ".": "./src/index.ts",
     "./react": "./src/react/index.ts",
     "./vue": "./src/vue/index.ts",
+    "./solid": "./src/solid/index.ts",
     "./testing": "./src/testing.ts"
   },
   "publishConfig": {
@@ -67,6 +69,10 @@
       "./vue": {
         "types": "./dist/vue.d.ts",
         "import": "./dist/vue.js"
+      },
+      "./solid": {
+        "types": "./dist/solid.d.ts",
+        "import": "./dist/solid.js"
       },
       "./testing": {
         "types": "./dist/testing.d.ts",
@@ -103,6 +109,8 @@
     "publint": "^0.3.25",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "solid-js": "^2.0.4",
+    "solid-js-v1": "npm:solid-js@^1.9.20",
     "tsdown": "^0.23.8",
     "typescript": "catalog:",
     "valibot": "^1.6.0",
@@ -113,10 +121,14 @@
   },
   "peerDependencies": {
     "react": ">=18",
+    "solid-js": "^1.9.0 || ^2.0.0",
     "vue": ">=3.3"
   },
   "peerDependenciesMeta": {
     "react": {
+      "optional": true
+    },
+    "solid-js": {
       "optional": true
     },
     "vue": {
