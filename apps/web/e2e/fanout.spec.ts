@@ -22,7 +22,7 @@ for (const t of TRANSPORTS) {
     await connected(c);
 
     const broadcast = page.getByRole('button', {
-      name: 'Broadcast +1 to ALL children'
+      name: 'Send +1 to ALL children'
     });
     await broadcast.click();
     for (const w of [a, b, c]) await expect(count(w)).toHaveText('1');

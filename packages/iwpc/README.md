@@ -30,15 +30,15 @@ npm install @silurus/iwpc
 
 There are no runtime dependencies. You bring a schema library (`valibot`, `zod` and `arktype` are used below; anything that implements Standard Schema works). A framework is only needed for its own optional entry point (`@silurus/iwpc/react`, `@silurus/iwpc/vue`, `@silurus/iwpc/solid`, `@silurus/iwpc/svelte`, `@silurus/iwpc/angular`); each is an optional peer dependency.
 
-| Entry point             | What it has                                                                                                                            |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No framework.                                           |
-| `@silurus/iwpc/react`   | Hooks: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. React 18 and 19.                                            |
-| `@silurus/iwpc/vue`     | Composables: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. Vue 3.3+.                                             |
-| `@silurus/iwpc/solid`   | Primitives: `createWindowIwpc`, `createParent`, `createPeerState`, `createBus`, `createBusListener`. Solid 1.9 and 2.                  |
-| `@silurus/iwpc/svelte`  | Stores: `iwpcStore`, `parentStore`, `peerStateStore`, `busStore`, and `onBus`. Svelte 4 and 5.                                         |
-| `@silurus/iwpc/angular` | Injection functions returning signals: `injectIwpc`, `injectParent`, `injectPeerState`, `injectBus`, `injectBusListener`. Angular 20+. |
-| `@silurus/iwpc/testing` | `createMemoryTransportPair`: an in-memory pipe for testing code that uses iwpc without windows.                                        |
+| Entry point             | What it has                                                                                                                                                     |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@silurus/iwpc`         | `createIwpc`, `defineContract`, `implement`, transports, error classes, types. No framework.                                                                    |
+| `@silurus/iwpc/react`   | Hooks: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. React 18 or later (tested on 19.3).                                                  |
+| `@silurus/iwpc/vue`     | Composables: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. Vue 3.3 or later (tested on 3.5).                                              |
+| `@silurus/iwpc/solid`   | Primitives: `createWindowIwpc`, `createParent`, `createPeerState`, `createBus`, `createBusListener`. Solid 1.9 and 2 (tested on 1.9 and 2.0).                   |
+| `@silurus/iwpc/svelte`  | Stores: `iwpcStore`, `parentStore`, `peerStateStore`, `busStore`, and `onBus`. Svelte 4 and 5 (tested on 4.2 and 5.60).                                         |
+| `@silurus/iwpc/angular` | Injection functions returning signals: `injectIwpc`, `injectParent`, `injectPeerState`, `injectBus`, `injectBusListener`. Angular 20 or later (tested on 22.3). |
+| `@silurus/iwpc/testing` | `createMemoryTransportPair`: an in-memory pipe for testing code that uses iwpc without windows.                                                                 |
 
 ## 30-second example
 

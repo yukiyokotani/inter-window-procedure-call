@@ -1,6 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 4173;
+// Another checkout may be serving its own build on the default port; a
+// running server is reused, so pick a free port there (`E2E_PORT=4174`).
+const PORT = Number(process.env['E2E_PORT'] ?? 4173);
 
 /**
  * E2E suite for the demo site. It runs against the production build served by

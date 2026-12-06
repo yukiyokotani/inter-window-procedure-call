@@ -1,6 +1,6 @@
 import { ReturnValueChildBody } from '@/components/return-value-child';
 import { mount } from '@/mount';
-import SNIPPET from '@/snippets/dialog/child.tsx?highlight';
+import SNIPPET from '@/snippets/dialog/child.ts?highlight';
 import CONTRACT from '@/snippets/dialog/contract.ts?highlight';
 
 function Page() {

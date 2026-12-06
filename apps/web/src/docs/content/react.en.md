@@ -1,0 +1,55 @@
+`@silurus/iwpc/react` has five hooks. They cover the same five things as the other framework entry points: the instance, the parent connection, peer state, the bus, and a bus listener. `react` is an optional peer dependency of the package, so there is nothing extra to install.
+
+## Functions {#api}
+
+| Hook                                    | Returns                                                                                                                                                                                                                                                    |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useIwpc(options?)`                     | The window's `Iwpc`, created after mount and disposed on unmount. `null` on the server and during the first render. Options are read once.                                                                                                                 |
+| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`. Does nothing while `iwpc` is `null`; once it is the instance, connects to the opener, the parent frame or the `noopener` channel. `state` follows the peer: `'connecting'` before there is one, `'closed'` if connecting failed. |
+| `usePeerState(peer)`                    | The peer's state, re-rendering on every change. `undefined` while there is no peer.                                                                                                                                                                        |
+| `useBus(iwpc, name, contract)`          | A `Bus` while mounted, otherwise `null`.                                                                                                                                                                                                                   |
+| `useBusListener(bus, method, listener)` | Subscribes to one bus notification. The latest `listener` is the one called.                                                                                                                                                                               |
+
+## The instance and its teardown {#instance}
+
+<!-- example: react.tsx -->
+
+- `useIwpc` creates the instance after mount and disposes it on unmount. Use one per window.
+- StrictMode double mounting is safe: the instance of the discarded mount is disposed before the next one is created.
+- `useIwpc` reads its options once, on the first render, so the `serve` handlers created then stay in use. Inside a handler, refer to things that are the same across renders, such as state setters and refs. A state value read directly stays at its value from the first render.
+
+## The parent connection {#parent}
+
+`useParent` in the example above connects to the opener, the parent frame or the `noopener` channel once `iwpc` is the instance.
+
+- It reads `remote` when it connects. After a failed handshake it connects again only when a primitive option (`channel`, `origin`, a timeout) changes, never because an object has a new identity.
+- It never closes the peer when its component unmounts. A connection belongs to the window's `Iwpc`, which is disposed by the component that called `useIwpc`.
+
+## Peer state {#peer-state}
+
+The parent side opens windows from event handlers, so it keeps the peer in state. `usePeerState` subscribes once per peer.
+
+<!-- example: react-parent.tsx -->
+
+## The bus {#bus}
+
+<!-- example: bus-react.tsx -->
+
+`useBus` opens its bus for an `iwpc` and a `name`, and opens a new one when either changes. It reads `contract` when it opens. See [The bus](doc:bus) for what a bus is.
+
+## On the server {#server}
+
+Every hook can render on the server. `useIwpc` returns `null` there and during the first client render, so both renders produce the same output.
+
+## Versions and tests {#versions}
+
+- Supported: React {{supported:react}} (peer dependency range `{{range:react}}`).
+- Tested: React {{tested:react}}, the versions the package's tests install.
+- The package's tests run with StrictMode and with server rendering.
+- Not covered by the package's tests: React 18.
+
+## Limits {#limits}
+
+- Options are read once: `useIwpc` reads them on the first render and ignores later changes.
+- Arguments that are new objects on every render are fine, so `useMemo` is not needed for an inline contract or options object.
+- No hook updates state after unmount.
