@@ -301,7 +301,12 @@ one is unanswered; the session is lost when no valid answer (exactly `null`)
 came for `timeout`, counted from the session start and from the last valid
 answer. `timeout` must therefore exceed `interval` (`RangeError` otherwise); a
 slow answer can end a healthy session, which the model allows: the side that
-gives up says so with a suspended `$/bye`, and both reconnect (R18). Regardless of
+gives up says so with a suspended `$/bye`, and both reconnect (R18). The shell
+lets the timeout count only once a ping has gone unanswered for
+`timeout - interval`, and lets a timeout that fires late (the page was
+throttled, frozen or busy) wait once more so that answers queued behind it
+are read first (#36); both are a timer firing late, which the model allows.
+Regardless of
 how a peer disappears, every call ends through its own timeout at the latest
 (default 30 s).
 

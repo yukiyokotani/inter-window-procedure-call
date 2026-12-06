@@ -69,6 +69,10 @@ windows); the API, the wire format and the guarantees are new, and there is
   fires: it starts a new attempt and finds a parent that was unresponsive
   for a while (#37). The first connection still fails after
   `handshakeTimeout`.
+- The heartbeat no longer ends a healthy session in a page whose timers are
+  throttled (a hidden tab) or were blocked: the timeout counts only once a
+  ping has gone unanswered for `timeout - interval`, and a late timeout reads
+  the answers queued behind it first (#36).
 - The model covers parent reloads, the back/forward cache, duplicated
   requests and pinned (sandboxed) parents; the bus and several children per
   parent are checked by exhaustive and differential tests.

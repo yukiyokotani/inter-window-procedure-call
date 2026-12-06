@@ -86,7 +86,10 @@ for (const mode of MODES) {
       expect((await call(page, 'c', 'echo', { v: 1 })).ok).toBe(true);
 
       const since = await labNow(page);
-      const pending = call(page, 'c', 'sleep', { ms: 60_000 });
+      // Only Chromium puts a noopener child in its own process; elsewhere the
+      // parent's thread is blocked as long as the child's.
+      const own = browserName === 'chromium' && mode.open.noopener;
+      const pending = call(page, 'c', 'sleep', { ms: own ? 60_000 : 8_000 });
       void hang(child, 7_000);
       const result = await pending;
       const lost = await detection(page, 'c', since);
@@ -96,20 +99,26 @@ for (const mode of MODES) {
         pendingCallRejectedAfterMs: result.ms,
         pendingCall: result.ok ? 'ok' : result.error
       });
-      // Heartbeat timeout counts from the last answer, so detection is
-      // bounded by `timeout` (+ scheduling slack), not by the 20 s call
-      // timeout. Only Chromium puts a noopener child in its own process;
-      // elsewhere the parent's thread is blocked as long as the child's, and
-      // its timers fire when the block ends (detection == hang length).
-      const own = browserName === 'chromium' && mode.open.noopener;
-      const bound = own ? HB.timeout + 1_500 : 7_000 + 1_500;
-      expect(lost).not.toBeNull();
-      expect(lost!.ms).toBeLessThan(bound);
-      expect(result).toMatchObject({
-        ok: false,
-        error: 'IwpcConnectionLostError'
-      });
-      expect(result.ms).toBeLessThan(bound);
+      if (own) {
+        // Heartbeat timeout counts from the last answer, so detection is
+        // bounded by `timeout` (+ scheduling slack), not by the 20 s call
+        // timeout.
+        const bound = HB.timeout + 1_500;
+        expect(lost).not.toBeNull();
+        expect(lost!.ms).toBeLessThan(bound);
+        expect(result).toMatchObject({
+          ok: false,
+          error: 'IwpcConnectionLostError'
+        });
+        expect(result.ms).toBeLessThan(bound);
+      } else {
+        // The parent was blocked too: its timers fire late, back to back,
+        // when the block ends, with the child's answers queued behind them.
+        // That is no evidence against the child, and the session is kept
+        // (#36); the call completes.
+        expect(lost).toBeNull();
+        expect(result).toMatchObject({ ok: true });
+      }
 
       await expect
         .poll(() => lastState(page, 'c'), { timeout: 15_000 })
@@ -195,13 +204,12 @@ test.describe('timers throttled in the page that runs the heartbeat (emulated)',
     expect((await call(page, 'c', 'echo', { v: 1 })).ok).toBe(true);
   });
 
-  test('a wake-up period above heartbeat.timeout (intensive throttling) kills a healthy session, one-sided heartbeat', async ({
+  // #36, fixed: the timeout counts only once a ping went unanswered for
+  // `timeout - interval`, so a tick and a timeout run back to back in one
+  // wake-up no longer end a healthy session.
+  test('a wake-up period above heartbeat.timeout (intensive throttling) keeps a healthy session, one-sided heartbeat', async ({
     page
   }, info) => {
-    test.fail(
-      true,
-      'https://github.com/yukiyokotani/inter-window-procedure-call/issues/36'
-    );
     // 5 s wake-ups stand in for the 60 s of intensive throttling.
     await throttleTimers(page, 5_000);
     await labParent(page);
@@ -217,10 +225,6 @@ test.describe('timers throttled in the page that runs the heartbeat (emulated)',
   });
 
   test('the same with a heartbeat on both sides', async ({ page }, info) => {
-    test.fail(
-      true,
-      'https://github.com/yukiyokotani/inter-window-procedure-call/issues/36'
-    );
     await throttleTimers(page, 5_000);
     await labParent(page);
     const child = await openChild(page, 'c', {
@@ -241,8 +245,13 @@ test.describe('timers throttled in the page that runs the heartbeat (emulated)',
 });
 
 test('heartbeat on the parent only: the pair recovers after the child hung', async ({
-  page
+  page,
+  browserName
 }, info) => {
+  // Chromium only: elsewhere a noopener child shares the parent's thread,
+  // and a parent that was blocked as long as the child keeps the session
+  // (#36).
+  test.skip(browserName !== 'chromium', 'needs the child in its own process');
   // #35, fixed (R18): the parent's heartbeat timeout posts `$/bye` with
   // `suspended: true`, which the child reads once it runs again, and the two
   // reconnect.
