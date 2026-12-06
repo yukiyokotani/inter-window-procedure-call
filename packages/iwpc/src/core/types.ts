@@ -67,7 +67,11 @@ export type ParentOptions = CommonOptions & {
 
 export type ChildOptions = CommonOptions & {
   readonly role: 'child';
-  /** Milliseconds between posts of the same `$/connect` attempt (R3). */
+  /**
+   * Milliseconds before the first repost of a `$/connect` attempt (R3);
+   * each later repost of the same attempt waits twice as long as the one
+   * before, up to `MAX_CONNECT_RETRY_INTERVAL` (#82, finding 9).
+   */
   readonly connectRetryInterval: number;
   /**
    * `$/connect` attempts one page may start (the first included); when a
@@ -166,6 +170,11 @@ export type ChildState = CommonState & {
   readonly maxAttempts: number;
   /** Current `$/connect` attempt, from 1 (model: `attempt`). */
   readonly attempt: number;
+  /**
+   * Posts of the current attempt's `$/connect` so far (model: `sends`).
+   * Spaces the reposts out.
+   */
+  readonly sends: number;
   /**
    * The page is in the back/forward cache: (re)connecting, but no attempt
    * runs until `resume` (model: `frozen["child"]`, R13).

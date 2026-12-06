@@ -132,7 +132,8 @@ describe('heartbeat with throttled timers (#36)', () => {
     p.mute();
     await vi.advanceTimersByTimeAsync(3 * PERIOD);
     try {
-      expect(p.states[0]?.[1]).toBe('parent:reconnecting');
+      // Over `connect()` a lost session closes the peer (#82, finding 12).
+      expect(p.states[0]?.[1]).toBe('parent:closed');
       expect(p.states[0]?.[0]).toBeLessThanOrEqual(2 * PERIOD);
     } finally {
       p.dispose();
@@ -144,7 +145,8 @@ describe('heartbeat with throttled timers (#36)', () => {
     p.mute();
     await vi.advanceTimersByTimeAsync(1_000);
     try {
-      expect(p.states[0]?.[1]).toBe('parent:reconnecting');
+      // Over `connect()` a lost session closes the peer (#82, finding 12).
+      expect(p.states[0]?.[1]).toBe('parent:closed');
       // The last answer came at most one round trip before muting.
       expect(p.states[0]?.[0]).toBeLessThanOrEqual(HB.timeout);
     } finally {

@@ -86,6 +86,7 @@ export function initialState(options: PeerOptions): StepResult {
     connectRetryInterval: options.connectRetryInterval,
     maxAttempts: options.maxAttempts ?? Number.POSITIVE_INFINITY,
     attempt: 1,
+    sends: 0,
     suspended: false
   };
   return [state, startAttemptTimers(state)];
@@ -751,7 +752,11 @@ function nextAttempt(
   change: PeerEffect | null
 ): StepResult {
   if (state.attempt < state.maxAttempts) {
-    const next: ChildState = { ...state, attempt: state.attempt + 1 };
+    const next: ChildState = {
+      ...state,
+      attempt: state.attempt + 1,
+      sends: 0
+    };
     effects.push(...startAttemptTimers(next));
     if (change !== null) effects.push(change);
     return [next, effects];
@@ -788,8 +793,9 @@ function onConnectRetry(state: PeerState): StepResult {
   if (state.role !== 'child' || !isHandshaking(state) || state.suspended) {
     return [state, NO_EFFECTS];
   }
+  const next: ChildState = { ...state, sends: state.sends + 1 };
   return [
-    state,
+    next,
     [
       {
         type: 'sendHandshake',
@@ -798,9 +804,30 @@ function onConnectRetry(state: PeerState): StepResult {
           epoch: state.epoch
         })
       },
-      arm(CONNECT_RETRY, state.connectRetryInterval)
+      arm(CONNECT_RETRY, connectRetryDelay(next))
     ]
   ];
+}
+
+/** The longest wait between two posts of one `$/connect` attempt. */
+export const MAX_CONNECT_RETRY_INTERVAL = 1_000;
+
+/**
+ * The wait before the next post of the current attempt: the interval,
+ * doubled for every post after the first, at most
+ * `MAX_CONNECT_RETRY_INTERVAL` (or the interval, if that is longer). A
+ * child whose parent is gone for good keeps one attempt per handshake
+ * timeout (R19) and does not post ten times a second for ever (#82,
+ * finding 9); a parent that is back (a reload) is found within that cap.
+ * Durations are not in the model: this changes when a `ConnectRetry`
+ * fires, not which actions there are.
+ */
+export function connectRetryDelay(state: ChildState): number {
+  const cap = Math.max(state.connectRetryInterval, MAX_CONNECT_RETRY_INTERVAL);
+  return Math.min(
+    state.connectRetryInterval * 2 ** Math.max(0, state.sends - 1),
+    cap
+  );
 }
 
 /** `ChildHandshakeTimeout` / `ParentHandshakeTimeout` (R4). */

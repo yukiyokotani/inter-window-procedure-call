@@ -276,8 +276,9 @@ describe('window handshake', () => {
         'https://parent.test'
       )
     });
-    await vi.advanceTimersByTimeAsync(350);
-    expect(w.toParent.length).toBe(4); // 0, 100, 200, 300 ms
+    await vi.advanceTimersByTimeAsync(750);
+    // 0, 100, 300, 700 ms: each wait twice the one before (#82, finding 9).
+    expect(w.toParent.length).toBe(4);
     const ids = new Set(
       w.toParent.map((p) => (connectOf(p.data) as { id: string }).id)
     );
@@ -292,7 +293,8 @@ describe('window handshake', () => {
         'https://child.test'
       )
     });
-    await vi.advanceTimersByTimeAsync(110);
+    // Found by the next repost (at 1,500 ms).
+    await vi.advanceTimersByTimeAsync(800);
     expect(child.peer.state).toBe('connected');
   });
 

@@ -121,6 +121,14 @@ export interface PeerConfig<R extends ContractDefinition> {
   readonly epoch?: string | undefined;
   /** Parent: serve only the first child page accepted (R14; sandboxed frames). */
   readonly pin?: boolean | undefined;
+  /**
+   * One session only (`connect()`: its transport cannot be replaced). When
+   * that session ends the peer closes at once, reason `bye` if the other
+   * side said goodbye and `transportClosed` otherwise; it never reports
+   * `reconnecting` (#82, finding 12). In `step` this is the session's end
+   * followed by `Dispose`, two model actions.
+   */
+  readonly singleSession?: boolean | undefined;
 }
 
 /** What the rest of the library (not the user) holds for a peer. */
@@ -202,7 +210,7 @@ class PeerShell<R extends ContractDefinition> {
   #state: PeerState;
   #status: PeerStatus = 'connecting';
   /** The `dispose` event fed by `gone()`, and why: its close reports that reason. */
-  #goneDispose: { event: PeerEvent; reason: GoneReason } | undefined;
+  #goneDispose: { event: PeerEvent; reason: CloseReason } | undefined;
 
   // Obligation 1: one event at a time. Events fed while a step's effects
   // run (re-entrant calls from listeners, transports closing synchronously,
@@ -439,7 +447,28 @@ class PeerShell<R extends ContractDefinition> {
           )
         );
         return;
-      case 'stateChanged':
+      case 'stateChanged': {
+        if (this.#config.singleSession === true) {
+          // One session only: its end closes the peer (finding 12).
+          const ended = endOfSingleSession(cause);
+          if (effect.status === 'reconnecting') {
+            this.#status = 'reconnecting';
+            // Already closing: the transport reported closed while the
+            // session ended (a `closeTransport` effect of this step).
+            if (this.#goneDispose !== undefined) return;
+            const dispose: PeerEvent = { type: 'dispose' };
+            this.#goneDispose = { event: dispose, reason: ended };
+            this.#feed(dispose);
+            return;
+          }
+          if (
+            effect.status === 'closed' &&
+            effect.reason === 'attemptsExhausted'
+          ) {
+            this.#stateChanged('closed', ended);
+            return;
+          }
+        }
         this.#stateChanged(
           effect.status,
           this.#goneDispose !== undefined && cause === this.#goneDispose.event
@@ -447,6 +476,7 @@ class PeerShell<R extends ContractDefinition> {
             : effect.reason
         );
         return;
+      }
     }
   }
 
@@ -649,16 +679,28 @@ class PeerShell<R extends ContractDefinition> {
       if (done) return;
       done = true;
       clearTimeout(deadline);
+      signal?.removeEventListener('abort', onAbort);
       this.#validating.delete(fail);
       settle();
     };
     const fail = (error: unknown): void => finish(() => entry.reject(error));
+    // The caller's signal still counts until the result is checked (#82,
+    // finding 13): `step` has settled the call, so this listener is the
+    // shell's own.
+    const signal = entry.signal;
+    const onAbort = (): void =>
+      fail(new IwpcAbortError(entry.method, signal?.reason));
+    signal?.addEventListener('abort', onAbort, { once: true });
     const remaining = entry.started + entry.timeout - Date.now();
     const deadline = setTimeout(
       () => fail(new IwpcTimeoutError(entry.method, entry.timeout)),
       Math.min(Math.max(remaining, 0), MAX_DELAY)
     );
     this.#validating.add(fail);
+    if (signal?.aborted === true) {
+      onAbort();
+      return;
+    }
     void validate(schema, raw).then(async (first) => {
       // A handler that returned nothing answers `null` (#40); a result
       // schema that refuses `null` but takes `undefined` (`void`) gets that.
@@ -841,9 +883,13 @@ class PeerShell<R extends ContractDefinition> {
         rethrow(error);
       }
       this.#offers.clear();
+      // A call still validating its result rejects as a pending call does:
+      // disposed only if this side closed it (#82, finding 13).
       for (const fail of [...this.#validating]) {
         fail(
-          new IwpcDisposedError('The peer closed while validating a result')
+          closeReason === 'disposed'
+            ? new IwpcDisposedError('The peer closed while validating a result')
+            : new IwpcConnectionLostError()
         );
       }
     }
@@ -875,7 +921,20 @@ class PeerShell<R extends ContractDefinition> {
 
   /** Obligation 7: the back/forward cache, as `step` events (R13). */
   feedLifecycle(type: 'suspend' | 'resume'): void {
+    // The peer's `$/bye`s go out before the handshake path lets go; the
+    // path listens again before the peer posts its next `$/connect`.
+    if (type === 'resume' && this.#status !== 'closed')
+      this.#config.handshake.resume?.();
     this.#feed({ type });
+    // A call still validating its result is pending: a frozen page keeps
+    // no timer for it, and it rejects as the session's other calls did
+    // (`SuspendIsQuiet`; #82, finding 13).
+    if (type === 'suspend') {
+      for (const fail of [...this.#validating])
+        fail(new IwpcConnectionLostError());
+    }
+    if (type === 'suspend' && this.#status !== 'closed')
+      this.#config.handshake.suspend?.();
   }
 
   gone(reason: GoneReason): void {
@@ -1058,6 +1117,11 @@ function protocolMessage(reason: ProtocolErrorReason): string {
     case 'unexpectedMessage':
       return 'Received a message that has no meaning on this path';
   }
+}
+
+/** Why a `singleSession` peer's one session ended, as a close reason. */
+function endOfSingleSession(cause: PeerEvent | undefined): CloseReason {
+  return cause?.type === 'received' ? 'bye' : 'transportClosed';
 }
 
 function handshakeFailure(reason: CloseReason | undefined): string {

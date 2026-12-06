@@ -9,6 +9,7 @@ import { createIwpc } from './iwpc';
 import type { Peer } from './peer';
 import { flush } from './test-helpers/scripted';
 import { windowPair } from './test-helpers/windows';
+import type { Transport } from './transport';
 
 /**
  * The page lifecycle beyond a plain reload (#26, R12–R15): the
@@ -150,6 +151,7 @@ function fakeWindow(origin = 'https://child.example') {
   const listeners = new Map<string, Set<(event: Event) => void>>();
   const posted: unknown[] = [];
   const opener = {
+    closed: false,
     postMessage: (message: unknown) => void posted.push(message)
   };
   const host = {
@@ -173,7 +175,7 @@ function fakeWindow(origin = 'https://child.example') {
     }
   };
   (host as unknown as { parent: unknown }).parent = host;
-  return { host, posted, window: host as unknown as Window };
+  return { host, posted, opener, window: host as unknown as Window };
 }
 
 const connectIds = (posted: unknown[]): string[] => [
@@ -208,6 +210,33 @@ describe('parent() (#26)', () => {
     iwpc.dispose();
     await expect(second).rejects.toBeInstanceOf(Error);
   });
+
+  it('a popup stops looking for an opener that closed (#82, finding 9)', async () => {
+    const { window, posted, opener } = fakeWindow();
+    const iwpc = createIwpc(window, { handshakeTimeout: 60_000 });
+    const peer = iwpc.parent({ remote: parentApi });
+    const rejected = expect(peer).rejects.toBeInstanceOf(Error);
+    await vi.advanceTimersByTimeAsync(1_000);
+    opener.closed = true;
+    await vi.advanceTimersByTimeAsync(300);
+    await rejected;
+    const count = posted.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(posted).toHaveLength(count);
+    iwpc.dispose();
+  });
+
+  it.each([0, -1, 1.5, Number.NaN])(
+    "'maxAttempts' %s is refused",
+    async (maxAttempts) => {
+      const { window } = fakeWindow();
+      const iwpc = createIwpc(window);
+      await expect(
+        iwpc.parent({ remote: parentApi, maxAttempts })
+      ).rejects.toBeInstanceOf(TypeError);
+      iwpc.dispose();
+    }
+  );
 
   it('a page with an opaque origin must name the parent origin', async () => {
     const { window } = fakeWindow('null');
@@ -300,8 +329,9 @@ describe('createIwpc and the page lifecycle', () => {
     await flush(10);
     // Suspended: the session ended. A transport given to connect() carries
     // one session, so ending it closes this peer for good (a window's peer
-    // waits for `pageshow`, as above).
-    expect(states).toEqual(['reconnecting', 'closed:transportClosed']);
+    // waits for `pageshow`, as above), without a `reconnecting` it would
+    // never leave (#82, finding 12).
+    expect(states).toEqual(['closed:transportClosed']);
     // Not disposed: the instance still works.
     const bus = iwpc.bus('lifecycle', defineContract({ hi: {} }));
     host.dispatch('pageshow', { persisted: true });
@@ -335,5 +365,98 @@ describe('bus and the back/forward cache', () => {
     expect(seen).toEqual([2]);
     a.close();
     b.close();
+  });
+});
+
+describe('connect(): one transport, one session (#82, finding 12)', () => {
+  /** `down`, except that it can stop delivering (a page that hangs). */
+  const mutable = (inner: Transport) => {
+    let muted = false;
+    const transport: Transport = {
+      send: (m, t) => inner.send(m, t),
+      onMessage: (listener) =>
+        inner.onMessage((data) => {
+          if (!muted) listener(data);
+        }),
+      onClose: (listener) => inner.onClose(listener),
+      close: () => inner.close(),
+      get closed() {
+        return inner.closed;
+      }
+    };
+    return { transport, mute: () => (muted = true) };
+  };
+
+  const pair = async (heartbeat?: { interval: number; timeout: number }) => {
+    const { createMemoryTransportPair } = await import('./transport');
+    const [up, down] = createMemoryTransportPair();
+    const gate = mutable(down);
+    const a = createIwpc(fakeWindow().window);
+    const b = createIwpc(fakeWindow('https://other.example').window, {
+      serve: implement(parentApi, { add: ({ a: x, b: y }) => x + y })
+    });
+    const child = a.connect(up, {
+      remote: parentApi,
+      role: 'child',
+      heartbeat
+    });
+    const parent = b.connect(gate.transport, {
+      remote: childApi,
+      role: 'parent',
+      heartbeat
+    });
+    await settle();
+    const log = (peer: {
+      onStateChange: Peer<ContractDefinition>['onStateChange'];
+    }): string[] => {
+      const states: string[] = [];
+      peer.onStateChange((s, r) =>
+        states.push(r === undefined ? s : `${s}:${r}`)
+      );
+      return states;
+    };
+    return {
+      a,
+      b,
+      mute: gate.mute,
+      child: await child,
+      parent: await parent,
+      log
+    };
+  };
+
+  it('an already closed transport is refused at once', async () => {
+    const { createMemoryTransportPair } = await import('./transport');
+    const [up] = createMemoryTransportPair();
+    up.close();
+    const iwpc = createIwpc(fakeWindow().window);
+    await expect(
+      iwpc.connect(up, { remote: parentApi, role: 'child' })
+    ).rejects.toBeInstanceOf(IwpcHandshakeError);
+    iwpc.dispose();
+  });
+
+  it('the other side closes: closed, never reconnecting', async () => {
+    const p = await pair();
+    const parentStates = p.log(p.parent);
+    p.child.close();
+    await settle();
+    // `bye` or `transportClosed`, whichever arrives first: a memory pair
+    // reports the close before it delivers the goodbye.
+    expect(parentStates).toHaveLength(1);
+    expect(parentStates[0]).toMatch(/^closed:(bye|transportClosed)$/);
+    p.a.dispose();
+    p.b.dispose();
+  });
+
+  it('a heartbeat that goes unanswered: closed, never reconnecting', async () => {
+    const p = await pair({ interval: 100, timeout: 300 });
+    const childStates = p.log(p.child);
+    p.mute();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settle();
+    expect(childStates).toEqual(['closed:transportClosed']);
+    p.a.dispose();
+    p.b.dispose();
   });
 });
