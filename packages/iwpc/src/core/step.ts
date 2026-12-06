@@ -441,7 +441,9 @@ function onHandlerSettled(
 }
 
 function responseFor(id: JsonRpcId, outcome: HandlerOutcome): JsonRpcMessage {
-  if (outcome.ok) return success(id, outcome.result);
+  // A handler that returned nothing answers `null`: a JSON-RPC response
+  // needs its `result` member, and JSON drops one that is `undefined` (#40).
+  if (outcome.ok) return success(id, outcome.result ?? null);
   switch (outcome.kind) {
     case 'methodNotFound':
       return failure(id, ErrorCode.MethodNotFound, 'Method not found');
