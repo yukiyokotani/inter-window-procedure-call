@@ -273,34 +273,6 @@ function Concept() {
 }
 
 function Verification() {
-  const checked = tr(
-    [
-      'Every call settles, and it settles once.',
-      'A late or duplicate response never settles another call.',
-      'After a reload, both sides end up connected on the same session, or one of them has closed.',
-      'A request delivered twice runs its handler once.',
-      'Every property has a mutant, a model broken on purpose, that the check must catch.'
-    ],
-    [
-      'どの呼び出しも必ず確定し、確定するのは 1 回だけです。',
-      '遅れて届いた応答や重複した応答が、別の呼び出しを確定させることはありません。',
-      'リロードのあとは、両側が同じセッションで接続した状態か、どちらかが閉じた状態に落ち着きます。',
-      '同じリクエストが 2 回届いても、ハンドラーの実行は 1 回です。',
-      '性質ごとに、意図的に壊したモデル（ミュータント）を用意し、検査がそれを検出することを確認しています。'
-    ]
-  );
-  const notProven = tr(
-    [
-      'Sizes beyond the bounds. A pass covers a small number of page loads, calls and faults.',
-      'Browser behaviour. That is covered by tests in Chromium, Firefox and WebKit, not by the model.',
-      'Payloads, schema validation and origin checks. They are tested, not modelled.'
-    ],
-    [
-      '上限を超える規模。検査が通ったと言えるのは、少数のページ読み込み、呼び出し、障害の範囲です。',
-      'ブラウザーの挙動。モデルではなく、Chromium、Firefox、WebKit でのテストで確認しています。',
-      'ペイロード、スキーマ検証、オリジンの確認。テストはしていますが、モデル化はしていません。'
-    ]
-  );
   return (
     <section id='verification' className='flex flex-col gap-6'>
       <div className='flex flex-col gap-2'>
@@ -313,40 +285,152 @@ function Verification() {
         </h2>
         <p className='max-w-2xl text-sm leading-relaxed text-muted-foreground'>
           {tr(
-            'This is a statement about the protocol model: TLC checks the properties below within fixed bounds, on every pull request. The implementation is tied to the model by a test and is not itself proven.',
-            'これはプロトコルのモデルについての記述です。TLC が、下に挙げる性質を決められた上限の範囲で、プルリクエストごとに検査しています。実装はテストでモデルと突き合わせており、実装そのものを証明したわけではありません。'
+            'What is verified is a model of the protocol, within fixed bounds. The implementation is tested against that model and is not itself proven.',
+            '検証の対象はプロトコルのモデルで、範囲には上限があります。実装はテストでモデルと突き合わせており、実装そのものの証明はしていません。'
           )}
         </p>
       </div>
-      <SpecFacts />
-      <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
-        <Card className='bg-card/40 backdrop-blur-sm'>
-          <CardHeader className='gap-1'>
-            <CardDescription className='font-mono text-xs uppercase tracking-wider'>
-              Checked
-            </CardDescription>
-            <CardTitle>
-              {tr('What the check establishes', '検査で確かめていること')}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Points items={checked} />
-          </CardContent>
-        </Card>
-        <Card className='bg-card/40 backdrop-blur-sm'>
-          <CardHeader className='gap-1'>
-            <CardDescription className='font-mono text-xs uppercase tracking-wider'>
-              Not proven
-            </CardDescription>
-            <CardTitle>
-              {tr('What it does not prove', '証明していないこと')}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Points items={notProven} />
-          </CardContent>
-        </Card>
-      </div>
+      <Block
+        label='Guaranteed'
+        title={tr('Behaviour that is guaranteed', '保証している動作')}
+      >
+        <ul className={`${LIST} list-disc md:grid md:grid-cols-2 md:gap-x-10`}>
+          {tr(
+            <>
+              <li>Every call gets a result or an error, exactly once.</li>
+              <li>
+                A late or duplicate response is never taken for the answer to
+                another call.
+              </li>
+              <li>
+                After the other window reloads, the two sides are connected
+                again or the connection is closed. They do not stay stuck in
+                between.
+              </li>
+              <li>A request delivered twice runs its handler once.</li>
+              <li>
+                When the caller times out or aborts, the handler on the other
+                side is told.
+              </li>
+              <li>
+                A disposed peer leaves no unanswered call and no timer behind,
+                and sends nothing more.
+              </li>
+            </>,
+            <>
+              <li>どの呼び出しにも、結果かエラーが必ず 1 回だけ返ります。</li>
+              <li>
+                遅れて届いた応答や重複した応答が、別の呼び出しの結果として扱われることはありません。
+              </li>
+              <li>
+                相手のウィンドウがリロードされたあとは、再びつながるか、接続が閉じるかのどちらかになります。その中間で止まったままにはなりません。
+              </li>
+              <li>
+                同じリクエストが 2 回届いても、ハンドラーが実行されるのは 1
+                回です。
+              </li>
+              <li>
+                呼び出し側がタイムアウトするか abort
+                すると、相手側のハンドラーにそれが伝わります。
+              </li>
+              <li>
+                dispose
+                したピアは、応答待ちの呼び出しもタイマーも残さず、以後は何も送信しません。
+              </li>
+            </>
+          )}
+        </ul>
+      </Block>
+      <Block label='Method' title={tr('How it is verified', '検証の方法')}>
+        <div className='grid grid-cols-1 gap-6 lg:grid-cols-2'>
+          <ol className={`${LIST} list-decimal`}>
+            {tr(
+              <>
+                <li>
+                  The protocol is written as a TLA+ model. TLC explores every
+                  reachable state within the bounds and checks each property.
+                  This runs on every pull request.
+                </li>
+                <li>
+                  Mutation testing of the model. For each property there is a
+                  model broken on purpose (a mutant), and the check has to
+                  report it. This tests the check itself: each property does
+                  fail when the protocol is wrong.
+                </li>
+                <li>
+                  A test explores the state machine of the implementation (
+                  <code className={CODE}>step</code>) against the same model, so
+                  the code follows the model.
+                </li>
+                <li>
+                  Playwright tests run the library in real browsers: Chromium,
+                  Firefox and WebKit.
+                </li>
+              </>,
+              <>
+                <li>
+                  プロトコルを TLA+ のモデルとして記述しています。TLC
+                  が、上限の範囲で到達可能な状態をすべて探索し、各性質を検査します。これをプルリクエストごとに実行しています。
+                </li>
+                <li>
+                  モデルのミューテーションテスト。性質ごとに、意図的に壊したモデル（ミュータント）を用意し、検査がそれを違反として報告することを要求します。これは検査そのものを確かめるためのもので、プロトコルが誤っていれば各性質が実際に破れることを確認しています。
+                </li>
+                <li>
+                  実装の状態機械（<code className={CODE}>step</code>
+                  ）を、テストで同じモデルと突き合わせて探索し、コードがモデルどおりに動くことを確認しています。
+                </li>
+                <li>
+                  実際のブラウザー（Chromium、Firefox、WebKit）で、Playwright
+                  のテストを実行しています。
+                </li>
+              </>
+            )}
+          </ol>
+          <SpecFacts columns={2} />
+        </div>
+      </Block>
+      <Block
+        label='Limits'
+        title={tr('Outside the verification', '検証の範囲外')}
+      >
+        <ul className={`${LIST} list-disc md:grid md:grid-cols-2 md:gap-x-10`}>
+          {tr(
+            <>
+              <li>
+                Sizes beyond the bounds. A pass covers a small number of page
+                loads, calls and faults.
+              </li>
+              <li>
+                Browser behaviour. It is tested in Chromium, Firefox and WebKit,
+                not modelled.
+              </li>
+              <li>
+                Payloads, schema validation and origin checks. They are tested,
+                not modelled.
+              </li>
+              <li>
+                The implementation. It is tested against the model, not proven
+                to match it.
+              </li>
+            </>,
+            <>
+              <li>
+                上限を超える規模。検査が通ったと言えるのは、少数のページ読み込み、呼び出し、障害の範囲です。
+              </li>
+              <li>
+                ブラウザーの挙動。モデル化はせず、Chromium、Firefox、WebKit
+                でテストしています。
+              </li>
+              <li>
+                ペイロード、スキーマ検証、オリジンの確認。テストはしていますが、モデル化はしていません。
+              </li>
+              <li>
+                実装。テストでモデルと突き合わせていますが、モデルと一致することの証明はしていません。
+              </li>
+            </>
+          )}
+        </ul>
+      </Block>
       <div>
         <Button asChild variant='outline' className='gap-2'>
           <a href={href('/docs/verification/')}>
@@ -362,13 +446,28 @@ function Verification() {
   );
 }
 
-function Points({ items }: { items: string[] }) {
+const LIST =
+  'flex flex-col gap-2 pl-4 text-sm leading-relaxed text-muted-foreground marker:text-muted-foreground/70';
+
+function Block({
+  label,
+  title,
+  children
+}: {
+  label: string;
+  title: string;
+  children: ReactNode;
+}) {
   return (
-    <ul className='flex list-disc flex-col gap-2 pl-4 text-sm leading-relaxed text-muted-foreground marker:text-muted-foreground/70'>
-      {items.map((item) => (
-        <li key={item}>{item}</li>
-      ))}
-    </ul>
+    <Card className='bg-card/40 backdrop-blur-sm'>
+      <CardHeader className='gap-1'>
+        <CardDescription className='font-mono text-xs uppercase tracking-wider'>
+          {label}
+        </CardDescription>
+        <CardTitle>{title}</CardTitle>
+      </CardHeader>
+      <CardContent>{children}</CardContent>
+    </Card>
   );
 }
 

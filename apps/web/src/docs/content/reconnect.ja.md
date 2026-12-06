@@ -2,7 +2,7 @@
 
 ## 子がリロードされたとき {#child-reload}
 
-- 保留中だった呼び出しは、`IwpcConnectionLostError` で reject されます。
+- 応答待ちだった呼び出しは、`IwpcConnectionLostError` で reject されます。
 - その子のために実行中だったハンドラーは abort されます（`ctx.signal`）。
 - 新しい子ページが接続し直します。ハンドシェイクを始めるのは常に子だからです。新しいセッションと新しい `MessagePort` が割り当てられます。
 - 親側のピアは `connected` → `reconnecting` → `connected` と遷移します。開き直す必要はありません。
@@ -35,7 +35,7 @@
 
 ブラウザーが back/forward cache に保持するページ（`persisted` 付きの `pagehide`）は、破棄ではなく一時停止として扱います。
 
-- 接続中の各ピアは相手側にそれを伝え（`suspended` 付きの `$/bye`）、セッションを終了します。保留中の呼び出しは `IwpcConnectionLostError` で reject され、ハンドラーは abort されます。リロードの場合とまったく同じです。
+- 接続中の各ピアは相手側にそれを伝え（`suspended` 付きの `$/bye`）、セッションを終了します。応答待ちの呼び出しは `IwpcConnectionLostError` で reject され、ハンドラーは abort されます。リロードの場合とまったく同じです。
 - バスは受信を止めます。
 - ページが戻ってきたとき（`persisted` 付きの `pageshow`）、子は自分から再接続し、親は子が再接続してくるのを待ち、バスは受信を再開します。インスタンスと `Peer` オブジェクトは、そのまま使い続けられます。
 

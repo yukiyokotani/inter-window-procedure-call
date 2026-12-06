@@ -105,7 +105,7 @@ export const DOCS: readonly DocPage[] = [
     title: { en: 'Reload and reconnect', ja: 'リロードと再接続' },
     description: {
       en: 'What happens to a peer and its pending calls when a window reloads, closes, or enters the back/forward cache.',
-      ja: 'ウィンドウがリロードされたとき、閉じられたとき、back/forward cache に入ったときに、ピアと保留中の呼び出しがどうなるかを説明します。'
+      ja: 'ウィンドウがリロードされたとき、閉じられたとき、back/forward cache に入ったときに、ピアと応答待ちの呼び出しがどうなるかを説明します。'
     }
   },
   {

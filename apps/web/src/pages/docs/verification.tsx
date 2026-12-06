@@ -74,7 +74,7 @@ function Configs({ configs, label }: { configs: SpecConfig[]; label: string }) {
         <tr>
           <th>{tr('Configuration', '構成')}</th>
           <th>{tr('What it explores', '探索する内容')}</th>
-          <th className='num'>{tr('Distinct states', '相異なる状態数')}</th>
+          <th className='num'>{tr('Distinct states', '状態数')}</th>
           <th className='num'>{tr('Depth', '深さ')}</th>
         </tr>
       }
@@ -241,14 +241,16 @@ function English() {
       <Properties />
 
       <div className='doc-prose'>
-        <h2 id='mutants'>Mutants</h2>
+        <h2 id='mutants'>Mutation testing of the model</h2>
         <p>
-          Each property is also tested for whether it can fail. For every
-          property the model has a mutant: a switch that breaks one rule of the
-          protocol on purpose. <code>check.sh --mutants</code> runs TLC on each
-          mutant configuration and requires TLC to report the named property as
-          violated. A mutant that TLC does not catch fails the check, the same
-          as a violated property does.
+          This is mutation testing, applied to the model. It checks the check
+          itself: a property that could never fail would pass whatever the
+          protocol did. For every property the model has a mutant, a switch that
+          breaks one rule of the protocol on purpose.{' '}
+          <code>check.sh --mutants</code> runs TLC on each mutant configuration
+          and requires TLC to report the named property as violated. A mutant
+          that TLC does not catch fails the check, the same as a violated
+          property does.
         </p>
         <p>
           <Repo path={`${SPEC}/mutants`}>spec/mutants/</Repo> has{' '}
@@ -535,7 +537,7 @@ function Japanese() {
             <strong>呼び出し。</strong>
             両側が呼び出しを行います。呼び出しは、レスポンス、タイムアウトまたは
             abort（どちらも <code>$/cancel</code>{' '}
-            を送る）、dispose、セッションの終了のいずれかで確定するまで保留になります。
+            を送る）、dispose、セッションの終了のいずれかで終わるまで、応答待ちの状態です。
           </li>
           <li>
             <strong>ハンドラー。</strong>
@@ -561,7 +563,7 @@ function Japanese() {
           </li>
         </ul>
         <p>
-          ペイロードとスキーマ検証は、モデルでは抽象化しています。レスポンスは中身を持たず、成功もエラーも同じように呼び出しを確定させます。タイマーに時間の長さはありません。タイムアウトはセットされている間のどの時点でも発火しうるものとして扱うので、早すぎる発火も遅すぎる発火も探索されます。
+          ペイロードとスキーマ検証は、モデルでは抽象化しています。レスポンスは中身を持たず、成功とエラーを区別しません。どちらも呼び出しを終わらせるものとして扱います。タイマーに時間の長さはありません。タイムアウトはセットされている間のどの時点でも発火しうるものとして扱うので、早すぎる発火も遅すぎる発火も探索されます。
         </p>
 
         <h2 id='properties'>性質</h2>
@@ -578,9 +580,9 @@ function Japanese() {
       <Properties />
 
       <div className='doc-prose'>
-        <h2 id='mutants'>ミュータント</h2>
+        <h2 id='mutants'>モデルのミューテーションテスト</h2>
         <p>
-          それぞれの性質が実際に違反を検出できることも確かめています。そのために、性質ごとにミュータントを用意しています。ミュータントは、プロトコルの規則を
+          モデルに対するミューテーションテストです。確かめる対象はプロトコルではなく、検査そのものです。どんな場合にも破れない性質は、プロトコルが誤っていても検査を通ってしまいます。そこで、性質ごとにミュータントを用意しています。ミュータントは、プロトコルの規則を
           1 つ意図的に壊すモデル上のスイッチです。
           <code>check.sh --mutants</code> はミュータントの構成ごとに TLC
           を実行し、指定した性質の違反を TLC
@@ -646,7 +648,7 @@ function Japanese() {
             個の時相的性質も探索したグラフ上で検査します。
           </li>
           <li>
-            探索した各状態をモデルの変数に写像します。すべての構成で、相異なる状態数と深さが
+            探索した各状態をモデルの変数に対応付けます。すべての構成で、状態数と深さが
             TLC の値と一致します。
           </li>
           <li>
