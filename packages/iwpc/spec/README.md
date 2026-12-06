@@ -52,8 +52,10 @@ times in all; a frozen page runs nothing and may never come back (R13).
 - **Handshake.** The child posts `$/connect` with id `<epoch>:c<attempt>`,
   retrying the same id until a result arrives or its handshake timer fires.
   The parent accepts any id other than the one it accepted last, ends the
-  current session, creates a new session transport (a _link_) and replies.
-  The child takes a result only for its current attempt.
+  current session (with a suspended `$/bye` on it), creates a new session
+  transport (a _link_) and replies. The child takes a result only for its
+  current attempt and confirms it with `$/ready` on the link; only then is
+  the parent connected (R20).
 - **Sessions.** Each accepted `$/connect` creates one link: a `MessageChannel`,
   or a per-connect `BroadcastChannel` (rule R1). Messages on a link are FIFO in
   each direction. A peer acts on session messages only from its current link
@@ -72,7 +74,9 @@ times in all; a frozen page runs nothing and may never come back (R13).
 - **Pinned parent** (`PinChild`, the sandboxed-iframe mode): serves only the
   child page it accepted first (R14).
 - **Faults** (`MaxFaults`): one session message lost, or one request, response
-  or `$/cancel` delivered twice. A `$/connect` can be lost while the parent is
+  or `$/cancel` delivered twice, or one `$/connect` result lost on its way to
+  the child (`LoseResult`: a dropped `BroadcastChannel` message, a custom
+  transport that throws). A `$/connect` can be lost while the parent is
   not yet listening or is frozen.
 
 Payloads and schema validation are abstract: a response is just a response,
@@ -136,19 +140,20 @@ while the action it fires is enabled.
 
 | config                          | MaxEpoch | MaxParentEpoch | MaxAttempts | MaxSends | ParentCalls | ChildCalls | MaxFaults | MaxFreezes | Heartbeat | PinChild | distinct states | depth | TLC time |
 | ------------------------------- | -------- | -------------- | ----------- | -------- | ----------- | ---------- | --------- | ---------- | --------- | -------- | --------------- | ----- | -------- |
-| `Iwpc.cfg`                      | 2        | 1              | 2           | 2        | 1           | 0          | 0         | 0          | none      | off      | 120,390         | 28    | 23 s     |
-| `IwpcChildCalls.cfg`            | 2        | 1              | 2           | 2        | 0           | 1          | 0         | 0          | none      | off      | 270,368         | 33    | 143 s    |
-| `IwpcCalls.cfg`                 | 2        | 1              | 1           | 1        | 1           | 1          | 0         | 0          | none      | off      | 494,996         | 28    | 274 s    |
-| `IwpcHeartbeat.cfg`             | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | both      | off      | 282,143         | 28    | 84 s     |
-| `IwpcHeartbeatParent.cfg`       | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | parent    | off      | 92,832          | 27    | 21 s     |
-| `IwpcHeartbeatChild.cfg`        | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | child     | off      | 402,093         | 32    | 91 s     |
-| `IwpcFaults.cfg`                | 2        | 1              | 2           | 2        | 1           | 0          | 1         | 0          | none      | off      | 316,237         | 29    | 59 s     |
-| `IwpcFaultsChild.cfg`           | 2        | 1              | 2           | 1        | 0           | 1          | 1         | 0          | none      | off      | 51,172          | 27    | 8 s      |
-| `IwpcParentReload.cfg`          | 1        | 2              | 2           | 2        | 1           | 0          | 0         | 0          | none      | off      | 38,120          | 27    | 9 s      |
-| `IwpcParentReloadHeartbeat.cfg` | 1        | 2              | 2           | 1        | 1           | 0          | 0         | 0          | both      | off      | 28,438          | 23    | 7 s      |
-| `IwpcBfcache.cfg`               | 1        | 1              | 3           | 1        | 1           | 0          | 0         | 2          | none      | off      | 100,109         | 24    | 14 s     |
-| `IwpcBfcacheChild.cfg`          | 1        | 1              | 3           | 1        | 0           | 1          | 0         | 2          | none      | off      | 87,879          | 24    | 14 s     |
-| `IwpcPinned.cfg`                | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 1          | none      | on       | 36,032          | 21    | 6 s      |
+| `Iwpc.cfg`                      | 2        | 1              | 2           | 2        | 1           | 0          | 0         | 0          | none      | off      | 281,866         | 31    | 59 s     |
+| `IwpcChildCalls.cfg`            | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | none      | off      | 24,392          | 28    | 49 s     |
+| `IwpcCalls.cfg`                 | 2        | 1              | 1           | 1        | 1           | 1          | 0         | 0          | none      | off      | 594,946         | 30    | 206 s    |
+| `IwpcHeartbeat.cfg`             | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | both      | off      | 439,403         | 32    | 159 s    |
+| `IwpcHeartbeatParent.cfg`       | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | parent    | off      | 85,660          | 31    | 16 s     |
+| `IwpcHeartbeatChild.cfg`        | 1        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | child     | off      | 4,532           | 19    | 10 s     |
+| `IwpcFaults.cfg`                | 2        | 1              | 2           | 1        | 1           | 0          | 1         | 0          | none      | off      | 53,713          | 23    | 58 s     |
+| `IwpcFaultsChild.cfg`           | 2        | 1              | 2           | 1        | 0           | 1          | 1         | 0          | none      | off      | 131,818         | 29    | 47 s     |
+| `IwpcParentReload.cfg`          | 1        | 2              | 2           | 2        | 1           | 0          | 0         | 0          | none      | off      | 19,812          | 27    | 7 s      |
+| `IwpcParentReloadHeartbeat.cfg` | 1        | 2              | 2           | 1        | 1           | 0          | 0         | 0          | both      | off      | 29,362          | 25    | 7 s      |
+| `IwpcBfcache.cfg`               | 1        | 1              | 3           | 1        | 1           | 0          | 0         | 2          | none      | off      | 161,327         | 26    | 19 s     |
+| `IwpcBfcacheChild.cfg`          | 1        | 1              | 3           | 1        | 0           | 1          | 0         | 2          | none      | off      | 200,805         | 26    | 38 s     |
+| `IwpcPinned.cfg`                | 2        | 1              | 2           | 1        | 1           | 0          | 0         | 1          | none      | on       | 43,764          | 23    | 8 s      |
+| `IwpcCombined.cfg`              | 1        | 1              | 2           | 1        | 1           | 0          | 1         | 1          | both      | off      | 119,106         | 22    | 90 s     |
 
 Times are from one `check.sh --all` run on an M-series Mac shared with
 other jobs; on an idle machine they are shorter. The counts went down when
@@ -160,6 +165,16 @@ link. With a heartbeat on both sides and child calls that is 1.4 million
 states (673 s), so `IwpcHeartbeatChild.cfg` runs the heartbeat on the child
 only and the both-sides case is `deep/IwpcDeepHeartbeatChild.cfg`.
 `Heartbeat` lists the roles that run it.
+
+R20 (the `$/ready` step and the `$/bye` on a withdrawn offer) raised three
+configs past ten minutes each: `IwpcChildCalls.cfg` to 875,593 states,
+`IwpcFaults.cfg` to 1,411,831 and `IwpcHeartbeatChild.cfg` to 1,221,442.
+Their earlier bounds moved unchanged to `deep/IwpcDeepChildCalls.cfg`,
+`deep/IwpcDeepFaults.cfg` and `deep/IwpcDeepHeartbeatChildOnly.cfg`, which
+run nightly; the fast configs send one `$/connect` per attempt
+(`IwpcChildCalls.cfg`, `IwpcFaults.cfg`) or load the child once
+(`IwpcHeartbeatChild.cfg`). `IwpcCombined.cfg` is the one config with a
+fault, a freeze and a heartbeat on both sides at once.
 
 `ParentCalls` counts the parent's calls over the whole run, `ChildCalls` the
 calls of each child page. Calls in both directions with the full handshake
@@ -181,36 +196,39 @@ on every deep config except DeepCalls and DeepBfcache: the explorer keeps
 every world in memory, and 2.9 million states ran out of a 12 GB heap
 (DeepParentReload's 2.1 million fit; the four run in about 4 minutes).
 
-| config                                | what it raises                                  | MaxEpoch | MaxParentEpoch | MaxAttempts | MaxSends | ParentCalls | ChildCalls | MaxFaults | MaxFreezes | distinct states | depth | TLC time |
-| ------------------------------------- | ----------------------------------------------- | -------- | -------------- | ----------- | -------- | ----------- | ---------- | --------- | ---------- | --------------- | ----- | -------- |
-| `deep/IwpcDeepEpochs.cfg`             | three child page loads                          | 3        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | 80,017          | 28    | 10 s     |
-| `deep/IwpcDeepCalls.cfg`              | two concurrent parent calls, with a fault       | 1        | 1              | 1           | 1        | 2           | 1          | 1         | 0          | 3,817,725       | 25    | 766 s    |
-| `deep/IwpcDeepParentReload.cfg`       | parent reload with calls both ways              | 1        | 2              | 2           | 2        | 1           | 1          | 0         | 0          | 2,099,067       | 33    | 546 s    |
-| `deep/IwpcDeepParentReloadFaults.cfg` | parent reload with a lost or duplicated message | 1        | 2              | 2           | 2        | 0           | 0          | 1         | 0          | 1,140           | 17    | 1 s      |
-| `deep/IwpcDeepHeartbeatChild.cfg`     | heartbeat on both sides, a child call           | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | 1,442,258       | 33    | 287 s    |
-| `deep/IwpcDeepBfcache.cfg`            | two freezes with calls both ways                | 1        | 1              | 3           | 1        | 1           | 1          | 0         | 2          | 6,935,069       | 30    | 2849 s   |
+| config                                | what it raises                                      | MaxEpoch | MaxParentEpoch | MaxAttempts | MaxSends | ParentCalls | ChildCalls | MaxFaults | MaxFreezes | distinct states | depth | TLC time |
+| ------------------------------------- | --------------------------------------------------- | -------- | -------------- | ----------- | -------- | ----------- | ---------- | --------- | ---------- | --------------- | ----- | -------- |
+| `deep/IwpcDeepEpochs.cfg`             | three child page loads                              | 3        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | 80,017          | 28    | 10 s     |
+| `deep/IwpcDeepCalls.cfg`              | two concurrent parent calls, with a fault           | 1        | 1              | 1           | 1        | 2           | 1          | 1         | 0          | 3,817,725       | 25    | 766 s    |
+| `deep/IwpcDeepParentReload.cfg`       | parent reload with calls both ways                  | 1        | 2              | 2           | 2        | 1           | 1          | 0         | 0          | 2,099,067       | 33    | 546 s    |
+| `deep/IwpcDeepParentReloadFaults.cfg` | parent reload with a lost or duplicated message     | 1        | 2              | 2           | 2        | 0           | 0          | 1         | 0          | 1,140           | 17    | 1 s      |
+| `deep/IwpcDeepHeartbeatChild.cfg`     | heartbeat on both sides, a child call               | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | 1,442,258       | 33    | 287 s    |
+| `deep/IwpcDeepBfcache.cfg`            | two freezes with calls both ways                    | 1        | 1              | 3           | 1        | 1           | 1          | 0         | 2          | 6,935,069       | 30    | 2849 s   |
+| `deep/IwpcDeepChildCalls.cfg`         | two `$/connect` sends per attempt, a child call     | 2        | 1              | 2           | 2        | 0           | 1          | 0         | 0          | 875,593         | 37    | 775 s    |
+| `deep/IwpcDeepFaults.cfg`             | two `$/connect` sends per attempt, with a fault     | 2        | 1              | 2           | 2        | 1           | 0          | 1         | 0          | 1,411,831       | 32    | 740 s    |
+| `deep/IwpcDeepHeartbeatChildOnly.cfg` | two child page loads, child heartbeat, a child call | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | 1,221,442       | 36    | 604 s    |
 
 ## Properties
 
 Each property is one sentence, the harm if it broke, and the mutant that shows
 the check can fail (`mutants/<Property>.cfg`).
 
-| property                                      | says                                                                                                                           | harm if broken                                                                                                                                          | mutant                                                                                                    |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| **SettleOnce**                                | Every call settles at most once.                                                                                               | A promise is resolved after it was rejected (or twice): callers see a timeout and then act on a late result.                                            | `MutantNoPendingGuard`: a response settles a call that already timed out.                                 |
-| **NoStaleDelivery**                           | A call that settles with a response settles with the answer to its own request.                                                | A caller gets another call's result: data from the previous page load presented as this one's.                                                          | `MutantSharedChannel` + `MutantNoEpochInIds`: page 1's answer settles page 2's call with the same id.     |
-| **EventualSettle**                            | Every pending call eventually settles.                                                                                         | `await peer.call.x()` hangs forever when the other window vanishes silently.                                                                            | `MutantNoTimeout`: no timer; the child page vanishes.                                                     |
-| **ClosedIsQuiet**                             | A closed peer has no pending call, no running handler, no transport, no armed timer, and sends nothing.                        | Disposed peers leak timers and promises and keep talking to a window that has moved on.                                                                 | `MutantDisposeKeepsWork`: dispose leaves a call pending.                                                  |
-| **SessionIsolation** (added)                  | Every running handler and every pending call belongs to the peer's current session.                                            | A request meant for the old page runs on the new page (or vice versa), after the user was told the session changed, and no later abort reaches it.      | `MutantSharedChannel`: the reloaded child runs the parent's request that was sent to the old page.        |
-| **SingleTransport** (from HandshakeConverges) | The parent never holds two open transports for its child.                                                                      | Two live sessions for one peer: messages split between them, duplicates, leaks.                                                                         | `MutantKeepOldLink`: a late `$/connect` opens a second port.                                              |
-| **HandshakeConverges**                        | Eventually both sides are connected on the same transport for good, or one side has closed, or the child page is gone.         | Both sides say `connected` but nothing gets through, forever.                                                                                           | `MutantNoHeal`: the parent accepts page 1's late `$/connect` after page 2 connected; page 2 never learns. |
-| **CancelIsSafe**                              | A handler's signal is aborted at most once, and an aborted call is never settled again.                                        | Abort listeners run twice (double cleanup, double rollback); a cancelled call later resolves.                                                           | `MutantAbortTwice`: `$/cancel`, then dispose aborts the same handler again.                               |
-| **AnswerOnce** (added)                        | The callee sends at most one response per request.                                                                             | Two responses for one id: a JSON-RPC violation that a non-iwpc peer may act on twice.                                                                   | `MutantCancelReplies`: `-32001` sent on `$/cancel`, then the handler's result too.                        |
-| **RunOnce** (added, R12)                      | The callee runs at most one handler per request, also when the request is delivered twice.                                     | A duplicated request runs a side effect twice (a payment, an insert) and is answered twice.                                                             | `MutantNoRequestMemory`: the callee drops a repeated id only while its handler runs.                      |
-| **SuspendIsQuiet** (added, R13)               | A page in the back/forward cache holds no session: no pending call, no running handler, no transport.                          | A restored page resumes a session the other side gave up on: calls hang, handlers answer into a dead port, the other side never learns.                 | `MutantFreezeKeepsSession`: `pagehide`/`pageshow` with `persisted` do nothing.                            |
-| **PinnedToFirstPage** (added, R14)            | A pinned parent only ever serves the first child page it accepted.                                                             | A sandboxed frame that navigates itself to another document (a link in a widget) takes over the session, with the parent's data and procedures.         | `MutantNoPin`: a pinned parent accepts `$/connect` from any child page.                                   |
-| **GiveUpReachesHandler** (added, R17)         | Once a caller gives up on a call (timeout or abort), the callee's handler for it is eventually aborted, if no message is lost. | A caller that retries on timeout piles up handlers that never settle on the callee, each holding memory, timers and work, until the session ends (#43). | `MutantTimeoutNoCancel`: a timeout sends no `$/cancel`.                                                   |
-| **IdSpaces** (added, R16)                     | No call of a child page carries the id of one of that page's `$/connect` attempts.                                             | Over `iwpc.connect` (one transport) the child takes a call's response for a `$/connect` result: every second call and ping times out (#38).             | `MutantSharedIdSpace`: `$/connect` ids are `<epoch>:<attempt>`, the shape of call ids.                    |
+| property                                      | says                                                                                                                                                                                 | harm if broken                                                                                                                                          | mutant                                                                                                                                                      |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **SettleOnce**                                | Every call settles at most once.                                                                                                                                                     | A promise is resolved after it was rejected (or twice): callers see a timeout and then act on a late result.                                            | `MutantNoPendingGuard`: a response settles a call that already timed out.                                                                                   |
+| **NoStaleDelivery**                           | A call that settles with a response settles with the answer to its own request.                                                                                                      | A caller gets another call's result: data from the previous page load presented as this one's.                                                          | `MutantSharedChannel` + `MutantNoEpochInIds`: page 1's answer settles page 2's call with the same id.                                                       |
+| **EventualSettle**                            | Every pending call eventually settles.                                                                                                                                               | `await peer.call.x()` hangs forever when the other window vanishes silently.                                                                            | `MutantNoTimeout`: no timer; the child page vanishes.                                                                                                       |
+| **ClosedIsQuiet**                             | A closed peer has no pending call, no running handler, no transport, no armed timer, and sends nothing.                                                                              | Disposed peers leak timers and promises and keep talking to a window that has moved on.                                                                 | `MutantDisposeKeepsWork`: dispose leaves a call pending.                                                                                                    |
+| **SessionIsolation** (added)                  | Every running handler and every pending call belongs to the peer's current session.                                                                                                  | A request meant for the old page runs on the new page (or vice versa), after the user was told the session changed, and no later abort reaches it.      | `MutantSharedChannel`: the reloaded child runs the parent's request that was sent to the old page.                                                          |
+| **SingleTransport** (from HandshakeConverges) | The parent never holds two open transports for its child.                                                                                                                            | Two live sessions for one peer: messages split between them, duplicates, leaks.                                                                         | `MutantKeepOldLink`: a late `$/connect` opens a second port.                                                                                                |
+| **HandshakeConverges**                        | Eventually both sides are connected on the same transport for good, or one side has closed and the other is not connected, or the child page is gone.                                | Both sides say `connected` but nothing gets through, forever; or one side says `connected` to a peer that has closed (#82).                             | `MutantNoHeal` (with a lost `$/bye`): the parent accepts page 1's late `$/connect` after page 2 connected; page 2 never learns. `MutantNoReady`: see below. |
+| **CancelIsSafe**                              | A handler's signal is aborted at most once, and an aborted call is never settled again.                                                                                              | Abort listeners run twice (double cleanup, double rollback); a cancelled call later resolves.                                                           | `MutantAbortTwice`: `$/cancel`, then dispose aborts the same handler again.                                                                                 |
+| **AnswerOnce** (added)                        | The callee sends at most one response per request.                                                                                                                                   | Two responses for one id: a JSON-RPC violation that a non-iwpc peer may act on twice.                                                                   | `MutantCancelReplies`: `-32001` sent on `$/cancel`, then the handler's result too.                                                                          |
+| **RunOnce** (added, R12)                      | The callee runs at most one handler per request, also when the request is delivered twice.                                                                                           | A duplicated request runs a side effect twice (a payment, an insert) and is answered twice.                                                             | `MutantNoRequestMemory`: the callee drops a repeated id only while its handler runs.                                                                        |
+| **SuspendIsQuiet** (added, R13)               | A page in the back/forward cache holds no session: no pending call, no running handler, no transport.                                                                                | A restored page resumes a session the other side gave up on: calls hang, handlers answer into a dead port, the other side never learns.                 | `MutantFreezeKeepsSession`: `pagehide`/`pageshow` with `persisted` do nothing.                                                                              |
+| **PinnedToFirstPage** (added, R14)            | A pinned parent only ever serves the first child page it accepted.                                                                                                                   | A sandboxed frame that navigates itself to another document (a link in a widget) takes over the session, with the parent's data and procedures.         | `MutantNoPin`: a pinned parent accepts `$/connect` from any child page.                                                                                     |
+| **GiveUpReachesHandler** (added, R17)         | Once a caller gives up on a call (timeout or abort), the callee's handler for it is eventually aborted, unless the `$/cancel` for it is lost or the callee's page is gone or frozen. | A caller that retries on timeout piles up handlers that never settle on the callee, each holding memory, timers and work, until the session ends (#43). | `MutantTimeoutNoCancel`: a timeout sends no `$/cancel`.                                                                                                     |
+| **IdSpaces** (added, R16)                     | No call of a child page carries the id of one of that page's `$/connect` attempts.                                                                                                   | Over `iwpc.connect` (one transport) the child takes a call's response for a `$/connect` result: every second call and ping times out (#38).             | `MutantSharedIdSpace`: `$/connect` ids are `<epoch>:<attempt>`, the shape of call ids.                                                                      |
 
 `TypeOK` is also checked. EventualSettle and HandshakeConverges are temporal
 properties under the fairness above; the rest are invariants.
@@ -224,9 +242,29 @@ stay `connected` with nothing getting through.
 
 A closed child counts only if it did not close itself while reconnecting
 (the ghost `quit`, R19): a user's `dispose()` and a child that closes on its
-own look the same in every other variable. Two more mutants violate the
-property: `MutantSilentHeartbeat` (`mutants/HeartbeatConverges.cfg`, R18)
-and `MutantReconnectGivesUp` (`mutants/ReconnectConverges.cfg`, R19).
+own look the same in every other variable. Three more mutants violate the
+property: `MutantSilentHeartbeat` (`mutants/HeartbeatConverges.cfg`, R18),
+`MutantReconnectGivesUp` (`mutants/ReconnectConverges.cfg`, R19) and
+`MutantNoReady` (`mutants/ReadyConverges.cfg`, R20).
+
+A closed side counts only if the other side is not left `connected` (#82,
+findings 2 and 4: before, "one side has closed" was enough, and a parent
+left `connected` to a child that had given up passed). Two excuses, both
+recorded by the ghost `lostOn` (the session messages a fault dropped) and
+both only while the heartbeat is not on both sides: a side left
+`connected` across from a closed one after a lost session message on that
+session (a lost `$/bye`: nobody can tell without the heartbeat), and a
+session the parent never confirmed after a lost `$/ready`. A lost
+`$/connect` result (`LoseResult`) excuses nothing. `IwpcCombined.cfg` runs
+a fault, a freeze and the heartbeat on both sides together (#82, finding
+23), where neither excuse applies.
+
+GiveUpReachesHandler used to hold only when `MaxFaults = 0` and to excuse
+either page being frozen. Now only a lost `$/cancel` on the handler's own
+session excuses it (`lostOn`), and only the callee's page being frozen: a
+caller that freezes ends its session with a suspended `$/bye`, which
+aborts the handler (#82, finding 23). It is checked in the fault configs
+too.
 
 ## Protocol rules this model adds to the draft design
 
@@ -340,9 +378,9 @@ and `MutantReconnectGivesUp` (`mutants/ReconnectConverges.cfg`, R19).
   (`IwpcCalls.cfg`, GiveUpReachesHandler, 11 states): the child calls, its
   call times out, the parent starts the handler, which never settles; nothing
   ever aborts it, and a caller that retries on timeout grows the callee's
-  running handlers without bound (#43). The property needs no lost message
-  (`MaxFaults = 0`): a lost `$/cancel` leaves the handler to the end of the
-  session, as before.
+  running handlers without bound (#43). A lost `$/cancel` leaves the
+  handler to the end of the session, as before; the property excuses only
+  that (`lostOn`).
 - **R18. A heartbeat timeout tells the other side.** The side whose
   heartbeat timeout fires posts `$/bye` with `suspended: true` on the session
   it ends; the other side ends it too and the two reconnect. _Why:_ TLC
@@ -362,6 +400,24 @@ and `MutantReconnectGivesUp` (`mutants/ReconnectConverges.cfg`, R19).
   unresponsive for `heartbeat.timeout + handshakeTimeout` cost its child the
   peer (#37). `maxAttempts` still bounds the attempts (unbounded by
   default).
+- **R20. The parent is connected only once the child confirms.** The
+  parent that accepts a `$/connect` offers a link and stays `connecting`
+  (or `reconnecting`) on it, its handshake timer running, until the
+  child's `$/ready` arrives on that link: the child sends it as its first
+  message once it takes the link from the result. A parent that gives up
+  an offered link (its handshake timer, dispose, `pagehide`, a freeze, a
+  newer `$/connect`) posts `$/bye` on it, suspended for a freeze or a newer
+  `$/connect`; so does a connected parent that accepts a newer `$/connect`
+  (R8), which makes healing (R7) the backup for a lost `$/bye`. _Why:_ TLC
+  (`Iwpc.cfg`, the stronger HandshakeConverges, 9 states): the child posts
+  `$/connect` and retries it; the parent accepts the first and ignores the
+  retry (R3); the child's handshake timer fires and it closes; its
+  `parent()` rejects with `IwpcHandshakeError`; the result arrives and is
+  ignored. The parent stayed `connected` for good, to nobody (#82, finding
+  2; the same with a lost result, finding 4, or a child disposed while the
+  result was in flight). Re-sending the result on a retry was rejected: a
+  `MessagePort` can be transferred once, and the parent cannot tell a lost
+  result from one still in flight.
 - **R11. A handler's signal aborts at most once.** Session end aborts only
   handlers whose signal has not fired; `$/cancel` for an unknown, finished or
   already-aborted id is a no-op. (The design states the goal; the model shows
@@ -387,18 +443,19 @@ reports their consequences as the events above them.
 | `RecvCancel(r, g)`                            | `received` `$/cancel`                                                                 | abort that handler's signal once, else no-op                                                                                              |
 | `HandlerSettles(r)`                           | `handlerSettled`                                                                      | send the one response (R6)                                                                                                                |
 | `RecvBye(r, g)`                               | `received` `$/bye`                                                                    | end session; parent `reconnecting` (pinned: `closed` on a final one, R14), child `closed` (R9), or a new attempt on a suspended one (R13) |
-| `Suspend(r)`                                  | `suspend` (`pagehide` with `persisted`)                                               | suspended `$/bye` if connected, end session; child: no attempt (R13)                                                                      |
+| `Suspend(r)`                                  | `suspend` (`pagehide` with `persisted`)                                               | suspended `$/bye` if connected (parent: or on an offered link), end session; child: no attempt (R13, R20)                                 |
 | `Resume(r)`                                   | `resume` (`pageshow` with `persisted`)                                                | child: new attempt with a new id (R13)                                                                                                    |
 | `RecvStale(r, g)`                             | `received` from a non-current transport or while not connected                        | drop (R2)                                                                                                                                 |
-| `Dispose(r)`                                  | `dispose`                                                                             | send `$/bye`, reject all `IwpcDisposedError`, abort handlers, close                                                                       |
+| `Dispose(r)`                                  | `dispose`                                                                             | send `$/bye` (parent: also on an offered link), reject all `IwpcDisposedError`, abort handlers, close                                     |
 | `TransportClosed(r)`                          | `transportClosed`                                                                     | end session; parent `reconnecting`, child new attempt (R10)                                                                               |
 | `HeartbeatTimeout(r)`                         | `timer` `heartbeatTimeout` (also spurious: slow answer)                               | send `$/bye` `{ suspended: true }` (R18), then as `transportClosed`                                                                       |
 | `ConnectRetry`                                | `timer` `connectRetry` (child)                                                        | post `$/connect` for the current attempt (R3)                                                                                             |
 | `ChildHandshakeTimeout`                       | `timer` `handshake` (child)                                                           | `connecting`: `closed`, `IwpcHandshakeError`; `reconnecting`: a new attempt (R19)                                                         |
-| `ParentHandshakeTimeout`                      | `timer` `handshake` (parent)                                                          | `closed`, `IwpcHandshakeError` (R4)                                                                                                       |
-| `RecvConnect(e)`                              | `handshakeReceived` `$/connect` (parent), new id                                      | end session, open new transport, reply (R8)                                                                                               |
+| `ParentHandshakeTimeout`                      | `timer` `handshake` (parent)                                                          | `$/bye` on an offered link, `closed`, `IwpcHandshakeError` (R4, R20)                                                                      |
+| `RecvConnect(e)`                              | `handshakeReceived` `$/connect` (parent), new id                                      | suspended `$/bye` on the link it leaves, end session, open new transport, reply; wait for `$/ready` (R8, R20)                             |
+| `RecvReady(g)`                                | `received` `$/ready` (parent) on the offered transport                                | `connected` (R20)                                                                                                                         |
 | `RecvConnectDuplicate(e)`                     | `handshakeReceived` `$/connect` (parent), last id, closed, or not the pinned page     | ignore (R3, R14)                                                                                                                          |
-| `RecvConnectResult`                           | `handshakeReceived` result (child), current attempt                                   | `connected` on the transport it carries                                                                                                   |
+| `RecvConnectResult`                           | `handshakeReceived` result (child), current attempt                                   | `connected` on the transport it carries, send `$/ready` on it (R20)                                                                       |
 | `RecvConnectResultForeign`                    | `handshakeReceived` result (child), any id, while connected                           | end session, new attempt (R7, R15)                                                                                                        |
 | `RecvConnectResultIgnored`                    | `handshakeReceived` result (child), otherwise                                         | ignore                                                                                                                                    |
 | `ChildReload`                                 | environment: child page reloads                                                       | old page posts `$/bye` on `pagehide`; new page starts at `Init` for the child                                                             |
@@ -407,6 +464,7 @@ reports their consequences as the events above them.
 | freeze / restore                              | environment: `Suspend(r)` / `Resume(r)` above, page frozen in between                 | a frozen page takes no step; messages to it wait or are lost                                                                              |
 | `ConnectLost(e)`                              | environment: parent not listening yet                                                 |                                                                                                                                           |
 | `LoseMessage(g, r)`, `DuplicateMessage(g, r)` | environment: faults                                                                   |                                                                                                                                           |
+| `LoseResult`                                  | environment: a `$/connect` result is lost (fault)                                     |                                                                                                                                           |
 
 ## The window tree (`tree/WindowTree.tla`)
 

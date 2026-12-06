@@ -5,7 +5,7 @@ import { defineContract, implement } from '../contract';
 import type { ContractDefinition, Implementation } from '../contract';
 import { createIwpc } from '../iwpc';
 import { flush } from '../test-helpers/scripted';
-import { connectRequest, scripted } from '../test-helpers/scripted';
+import { connectRequest, ready, scripted } from '../test-helpers/scripted';
 import { createMemoryTransportPair } from '../transport';
 
 const api = defineContract({
@@ -89,6 +89,7 @@ describe('shell lifecycle that held up', () => {
       serve: serve(() => new Promise<number>((r) => resolvers.push(r)))
     });
     s.handshake(connectRequest('C'));
+    ready(s);
     await flush();
     for (let i = 0; i < 100; i++)
       s.remote.send({ jsonrpc: '2.0', id: i, method: 'hang' });

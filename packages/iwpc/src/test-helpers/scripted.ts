@@ -113,6 +113,14 @@ export function connectRequest(epoch: string, attempt = 1): JsonRpcMessage {
   };
 }
 
+/**
+ * Plays the child taking the last session a scripted parent offered: its
+ * `$/ready` (R20).
+ */
+export function ready(s: Scripted): void {
+  s.remote.send({ jsonrpc: '2.0', method: '$/ready' });
+}
+
 /** The parent's result for `$/connect` id `id`. */
 export function connectResult(id: string, epoch = 'P'): JsonRpcMessage {
   return { jsonrpc: '2.0', id, result: { protocol: 1, epoch } };

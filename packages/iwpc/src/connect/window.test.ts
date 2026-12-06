@@ -322,7 +322,8 @@ describe('window handshake', () => {
       });
     }
     await flush();
-    expect(parent.peer.state).toBe('connected');
+    // No child took the port, so no $/ready: the parent waits (R20).
+    expect(parent.peer.state).toBe('connecting');
     expect(w.toChild).toHaveLength(1);
   });
 

@@ -116,12 +116,23 @@ export type Session = {
   readonly seen: readonly JsonRpcId[];
 };
 
-export type Connecting = { readonly status: 'connecting' };
+/**
+ * Parent only: `offered` is the session transport it offered with a
+ * `$/connect` result and on which it waits for the child's `$/ready` (model:
+ * `link["parent"]` while not connected, R20).
+ */
+export type Connecting = {
+  readonly status: 'connecting';
+  readonly offered?: TransportId;
+};
 export type Connected = {
   readonly status: 'connected';
   readonly session: Session;
 };
-export type Reconnecting = { readonly status: 'reconnecting' };
+export type Reconnecting = {
+  readonly status: 'reconnecting';
+  readonly offered?: TransportId;
+};
 export type Closed = { readonly status: 'closed' };
 
 export type Connection = Connecting | Connected | Reconnecting | Closed;
