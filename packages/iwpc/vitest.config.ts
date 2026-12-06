@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 
+import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vitest/config';
 
 const file = (path: string): string =>
@@ -26,6 +27,18 @@ const solid = (
   test: { name, include: [include], env: { IWPC_SOLID_MAJOR: major } }
 });
 
+/**
+ * The Svelte binding. Its store tests (`src/svelte/*.stores.test.ts`) need
+ * no compiler: they run in the default project on Svelte 5 and in `svelte-4`
+ * with `svelte/store` pointed at Svelte 4. The component tests need the
+ * Svelte compiler (the plugin) and run on Svelte 5 only: `svelte-5` with the
+ * browser build (`mount`), `svelte-5-server` with the server build
+ * (`render`), in Node.
+ */
+const SVELTE_STORES = 'src/svelte/*.stores.test.ts';
+const SVELTE_CLIENT = 'src/svelte/*.client.test.ts';
+const SVELTE_SERVER = 'src/svelte/*.server.test.ts';
+
 export default defineConfig({
   test: {
     environment: 'happy-dom',
@@ -40,8 +53,8 @@ export default defineConfig({
         test: {
           name: 'iwpc',
           include: ['src/**/*.test.{ts,tsx}', 'examples/**/*.test.ts'],
-          exclude: [SOLID_CLIENT],
-          env: { IWPC_SOLID_MAJOR: '2' }
+          exclude: [SOLID_CLIENT, SVELTE_CLIENT, SVELTE_SERVER],
+          env: { IWPC_SOLID_MAJOR: '2', IWPC_SVELTE_MAJOR: '5' }
         }
       },
       solid(
@@ -63,7 +76,37 @@ export default defineConfig({
         '1',
         'node_modules/solid-js-v1/dist/server.js',
         SOLID_SERVER
-      )
+      ),
+      {
+        extends: true,
+        resolve: {
+          alias: {
+            'svelte/store': file(
+              'node_modules/svelte-v4/src/runtime/store/index.js'
+            )
+          }
+        },
+        test: {
+          name: 'svelte-4',
+          include: [SVELTE_STORES],
+          env: { IWPC_SVELTE_MAJOR: '4' }
+        }
+      },
+      {
+        extends: true,
+        plugins: [svelte({ configFile: false })],
+        resolve: { conditions: ['browser'] },
+        test: { name: 'svelte-5', include: [SVELTE_CLIENT] }
+      },
+      {
+        extends: true,
+        plugins: [svelte({ configFile: false })],
+        test: {
+          name: 'svelte-5-server',
+          include: [SVELTE_SERVER],
+          environment: 'node'
+        }
+      }
     ]
   }
 });

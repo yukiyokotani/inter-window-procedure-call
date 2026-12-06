@@ -28,7 +28,7 @@ pnpm add @silurus/iwpc
 npm install @silurus/iwpc
 ```
 
-There are no runtime dependencies. You bring a schema library (`valibot`, `zod` and `arktype` are used below; anything that implements Standard Schema works). A framework is only needed for its own optional entry point (`@silurus/iwpc/react`, `@silurus/iwpc/vue`, `@silurus/iwpc/solid`); each is an optional peer dependency.
+There are no runtime dependencies. You bring a schema library (`valibot`, `zod` and `arktype` are used below; anything that implements Standard Schema works). A framework is only needed for its own optional entry point (`@silurus/iwpc/react`, `@silurus/iwpc/vue`, `@silurus/iwpc/solid`, `@silurus/iwpc/svelte`); each is an optional peer dependency.
 
 | Entry point             | What it has                                                                                                           |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -36,6 +36,7 @@ There are no runtime dependencies. You bring a schema library (`valibot`, `zod` 
 | `@silurus/iwpc/react`   | Hooks: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. React 18 and 19.                           |
 | `@silurus/iwpc/vue`     | Composables: `useIwpc`, `useParent`, `usePeerState`, `useBus`, `useBusListener`. Vue 3.3+.                            |
 | `@silurus/iwpc/solid`   | Primitives: `createWindowIwpc`, `createParent`, `createPeerState`, `createBus`, `createBusListener`. Solid 1.9 and 2. |
+| `@silurus/iwpc/svelte`  | Stores: `iwpcStore`, `parentStore`, `peerStateStore`, `busStore`, and `onBus`. Svelte 4 and 5.                        |
 | `@silurus/iwpc/testing` | `createMemoryTransportPair`: an in-memory pipe for testing code that uses iwpc without windows.                       |
 
 ## 30-second example
@@ -775,6 +776,113 @@ What to know:
 - When `name` or the instance changes, `createBus` closes the previous bus only once the accessor returns the new one (in Solid 2 that is after the flush), so no effect reads a closed bus.
 - `createParent` never closes the connection when its owner is disposed: the connection belongs to the `Iwpc`. Use one `createWindowIwpc` per window and share its accessor through context.
 - Not covered by the package's tests: rendering to the DOM (the tests run the primitives under `createRoot`, without JSX), hydration, and Solid 2's async features (`Loading` boundaries, transitions).
+
+## Svelte
+
+`@silurus/iwpc/svelte` has the same five as stores (the store contract of `svelte/store`), for Svelte 4 and 5. `$store` works in components of both, runes mode included. Inputs may be a value or a store.
+
+A store holds its resource while it has a subscriber: the first subscriber makes it, the last one leaving releases it. `$store` in a component subscribes for the life of the component, so stores can be created in a module and shared by the whole app.
+
+| Function                           | Returns                                                                                                                                                        |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `iwpcStore(options?)`              | A store of the window's `Iwpc`: created a microtask after the first subscriber arrives, disposed when the last one leaves; `null` otherwise and on the server. |
+| `parentStore(iwpc, { remote, … })` | A store of `{ peer, state, error }`. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Subscribing keeps `iwpc` alive.     |
+| `peerStateStore(peer)`             | A store of the peer's state (`undefined` while there is no peer). `peer` may be a store.                                                                       |
+| `busStore(iwpc, name, contract)`   | A store of the `Bus` while subscribed and there is an instance, else `null`. `name` may be a store. Subscribing keeps `iwpc` alive.                            |
+| `onBus(bus, method, listener)`     | Subscribes to one bus notification; returns the function that stops it. For `onMount(() => onBus(…))`.                                                         |
+
+<!-- example: svelte.ts -->
+
+```ts
+import { defineContract, implement } from '@silurus/iwpc';
+import { busStore, iwpcStore, onBus, parentStore } from '@silurus/iwpc/svelte';
+import { writable } from 'svelte/store';
+import * as v from 'valibot';
+
+import { childApi, parentApi } from './contract';
+
+// The child page's stores, in a module. Creating them does nothing: the
+// instance exists while a component (or anything else) subscribes.
+export const lastLine = writable('');
+
+export const iwpc = iwpcStore({
+  serve: implement(childApi, {
+    greet: ({ name }) => {
+      lastLine.set(`greeted ${name}`);
+      return `Hello, ${name}!`;
+    }
+  })
+});
+
+// { peer, state, error }; subscribing to it keeps `iwpc` alive.
+export const parent = parentStore(iwpc, { remote: parentApi });
+
+// A bus shared by every same-origin window that opens 'app-events'.
+const events = defineContract({
+  themeChanged: { params: v.object({ theme: v.picklist(['light', 'dark']) }) }
+});
+export const theme = writable<'light' | 'dark'>('light');
+export const bus = busStore(iwpc, 'app-events', events);
+
+// In a component: onMount(listenToTheme). It returns the unsubscribe.
+export const listenToTheme = () =>
+  onBus(bus, 'themeChanged', (params) => theme.set(params.theme));
+```
+
+In a component (Svelte 5 syntax; in Svelte 4 the handler is `on:click`):
+
+```svelte
+<script>
+  import { onMount } from 'svelte';
+  import { parent, lastLine, theme, listenToTheme } from './stores';
+
+  onMount(listenToTheme);
+</script>
+
+<button
+  disabled={$parent.state !== 'connected'}
+  onclick={() => $parent.peer?.notify.log({ line: 'clicked' })}
+>
+  {$parent.state} {$lastLine} {$theme}
+</button>
+```
+
+The parent side keeps the peer in a store of its own:
+
+<!-- example: svelte-parent.ts -->
+
+```ts
+import type { Peer } from '@silurus/iwpc';
+import { iwpcStore, peerStateStore } from '@silurus/iwpc/svelte';
+import { get, writable } from 'svelte/store';
+
+import { childApi } from './contract';
+
+export const iwpc = iwpcStore();
+
+// The parent opens windows from event handlers, so it keeps the peer in a
+// store of its own.
+export const child = writable<Peer<typeof childApi> | null>(null);
+export const childState = peerStateStore(child); // undefined until there is a peer
+
+// Call it from a click handler of a component that uses `$childState` (or
+// `$iwpc`): that subscription is what keeps the instance alive.
+export async function open() {
+  const instance = get(iwpc);
+  if (instance !== null) {
+    child.set(await instance.open('/child/', { remote: childApi }));
+  }
+}
+```
+
+What to know:
+
+- Stores, not runes. A library that uses runes has to be compiled by the Svelte compiler in the application that installs it, which this package cannot arrange; stores are plain JavaScript. In runes mode use `$store`, or `fromStore(store)` from `svelte/store` for an object with `.current`.
+- Because the instance is created a microtask after the first subscriber, the first client render sees `null`, like the server render. A subscriber that leaves at once creates nothing: `get(iwpc)` on a store nobody else subscribes to returns `null`. Call `get` from code that runs while a component is subscribed (as `open` above does).
+- When the last subscriber leaves, the instance is disposed and its connections end. A later subscriber gets a new instance. If the instance must outlive individual components, subscribe to the store in the root component (`$iwpc` in the root layout).
+- Options are plain objects read once per instance. They are not reactive.
+- `parentStore` and `busStore` do not close the connection to the parent when they lose their subscribers: it belongs to the `Iwpc`. `busStore` closes its bus.
+- Tested with compiled components on Svelte 5 only. On Svelte 4 the stores are tested against its `svelte/store` (`get`, `derived`, `writable`), not in compiled components. Hydration is not tested.
 
 ## Testing
 
