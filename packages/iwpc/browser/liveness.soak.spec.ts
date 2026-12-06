@@ -243,10 +243,9 @@ test.describe('timers throttled in the page that runs the heartbeat (emulated)',
 test('heartbeat on the parent only: the pair recovers after the child hung', async ({
   page
 }, info) => {
-  test.fail(
-    true,
-    'https://github.com/yukiyokotani/inter-window-procedure-call/issues/35'
-  );
+  // #35, fixed (R18): the parent's heartbeat timeout posts `$/bye` with
+  // `suspended: true`, which the child reads once it runs again, and the two
+  // reconnect.
   await labParent(page);
   const child = await openChild(page, 'c', {
     noopener: true,
@@ -254,20 +253,29 @@ test('heartbeat on the parent only: the pair recovers after the child hung', asy
     timeout: 5_000
   });
   await hang(child, 6_000);
-  await page.waitForTimeout(3_000);
+  await expect
+    .poll(() => lastState(page, 'c'), { timeout: 10_000 })
+    .toBe('connected');
   measure(
     info,
     'one-sided heartbeat, child hung 6 s: parent',
     await peerStates(page, 'c')
   );
-  expect(await lastState(page, 'c')).toBe('connected');
+  measure(info, '… child', await childStates(child));
+  expect((await peerStates(page, 'c')).map(([, s]) => s)).toContain(
+    'reconnecting'
+  );
+  await expect
+    .poll(() => call(page, 'c', 'echo', { v: 4 }))
+    .toMatchObject({ ok: true });
 });
 
-test('a parent unresponsive for heartbeat.timeout + handshakeTimeout: the child peer closes for good', async ({
+test('a parent unresponsive for heartbeat.timeout + handshakeTimeout: the child keeps reconnecting and recovers', async ({
   page,
   browserName
 }, info) => {
-  // Characterisation (https://github.com/yukiyokotani/inter-window-procedure-call/issues/37).
+  // #37, fixed (R19): a reconnecting child starts a new attempt on each
+  // handshake timeout instead of closing.
   // Chromium only: elsewhere a noopener child shares the parent's thread,
   // so hanging the parent hangs the child's timers too.
   test.skip(browserName !== 'chromium', 'needs the child in its own process');
@@ -278,9 +286,15 @@ test('a parent unresponsive for heartbeat.timeout + handshakeTimeout: the child 
     childHeartbeat: HB,
     timeout: 20_000
   });
-  // Lab children use handshakeTimeout 4 s: gives up 3 s + 4 s after the stall starts.
+  // Lab children use handshakeTimeout 4 s: they used to give up 3 s + 4 s
+  // after the stall started.
   await hang(page, 9_000);
+  await expect
+    .poll(async () => (await childStates(child)).at(-1)?.[1], {
+      timeout: 15_000
+    })
+    .toBe('connected');
   const states = await childStates(child);
   measure(info, 'parent hung 9 s: child states', states);
-  expect(states.at(-1)?.[1]).toBe('closed:handshakeTimeout');
+  expect(states.map(([, s]) => s)).not.toContain('closed:handshakeTimeout');
 });

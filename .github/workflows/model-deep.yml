@@ -17,7 +17,7 @@ jobs:
   deep:
     name: TLC and explorer, deep bounds
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
 

@@ -54,7 +54,8 @@ export type Bounds = {
   readonly parentCalls: number;
   readonly childCalls: number;
   readonly maxFaults: number;
-  readonly heartbeat: boolean;
+  /** Which peers run the heartbeat (model `Heartbeat`): both, none or one role. */
+  readonly heartbeat: boolean | Role;
   /** Parent page loads (model `MaxParentEpoch`); default 1. */
   readonly maxParentEpoch?: number;
   /** Back/forward-cache freezes in all (model `MaxFreezes`); default 0. */
@@ -196,6 +197,8 @@ export type World = {
   readonly pings: Pair<number>;
   /** (pin) Epoch of the first child page the parent page accepted; 0 = none. */
   readonly firstPage: number;
+  /** The live child page closed itself while reconnecting (model `quit`). */
+  readonly quit: boolean;
 };
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -265,13 +268,20 @@ const NO_CALL: GhostCall = {
 const CALL_TIMEOUT = 1000;
 const DISCONNECTED_REF = -1;
 
+/** Whether role `role` runs the heartbeat under `bounds` (`r \\in Heartbeat`). */
+function beats(bounds: Bounds, role: Role): boolean {
+  return bounds.heartbeat === true || bounds.heartbeat === role;
+}
+
 function parentOptions(bounds: Bounds, pepoch: number): ParentOptions {
   return {
     role: 'parent',
     epoch: `p${pepoch}`,
     pin: bounds.pin ?? false,
     handshakeTimeout: 5000,
-    heartbeat: bounds.heartbeat ? { interval: 100, timeout: 300 } : undefined
+    heartbeat: beats(bounds, 'parent')
+      ? { interval: 100, timeout: 300 }
+      : undefined
   };
 }
 
@@ -282,7 +292,9 @@ function childOptions(bounds: Bounds, epoch: number): ChildOptions {
     handshakeTimeout: 5000,
     connectRetryInterval: 50,
     maxAttempts: bounds.maxAttempts,
-    heartbeat: bounds.heartbeat ? { interval: 100, timeout: 300 } : undefined
+    heartbeat: beats(bounds, 'child')
+      ? { interval: 100, timeout: 300 }
+      : undefined
   };
 }
 
@@ -576,6 +588,16 @@ export function explore(options: ExploreOptions): Report {
           break;
         case 'stateChanged':
           changes += 1;
+          // The model's `quit`: the child closed by its handshake timer
+          // while reconnecting.
+          if (
+            r === CHILD &&
+            effect.status === 'closed' &&
+            effect.reason === 'handshakeTimeout' &&
+            status(pre) === 'reconnecting'
+          ) {
+            d.quit = true;
+          }
           if (effect.status !== status(next)) {
             issues.push([
               'Conformance',
@@ -684,7 +706,8 @@ export function explore(options: ExploreOptions): Report {
       faults: 0,
       timers: [timerKeys(parentEffects), timerKeys(childEffects)],
       pings: [0, 0],
-      firstPage: 0
+      firstPage: 0,
+      quit: false
     };
   }
 
@@ -853,7 +876,7 @@ export function explore(options: ExploreOptions): Report {
       const g = link(state);
       if (!shared && st === 'connected' && !w.open.includes(g)) {
         add(
-          bounds.heartbeat ? G_HEARTBEAT[r] : NONE,
+          beats(bounds, roleName(r)) ? G_HEARTBEAT[r] : NONE,
           () => `${name}: transport ${g} reports closed`,
           fire(w, r, { type: 'transportClosed', transport: g }, NO_CTX)
         );
@@ -983,6 +1006,7 @@ export function explore(options: ExploreOptions): Report {
       d.held = [];
       d.frozen[CHILD] = false;
       d.pings[CHILD] = 0;
+      d.quit = false;
       add(NONE, () => `env: child page reloads (page ${w.epoch + 1})`, {
         world: d,
         issues: []
@@ -1164,7 +1188,7 @@ export function explore(options: ExploreOptions): Report {
         c === 'connected' &&
         link(w.parent) === link(w.child)) ||
       p === 'closed' ||
-      c === 'closed' ||
+      (c === 'closed' && !w.quit) ||
       !w.alive ||
       w.frozen[PARENT] ||
       w.frozen[CHILD]
@@ -1413,6 +1437,7 @@ export function modelKey(w: World): string {
       : 0,
     w.runs,
     w.firstPage,
+    w.quit,
     st,
     links,
     w.calls.map((cs) =>

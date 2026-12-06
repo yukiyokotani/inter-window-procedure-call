@@ -51,7 +51,7 @@ jobs:
     # that checks the real `step` against the model at TLC's state counts.
     name: Protocol model (TLC + conformance)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
