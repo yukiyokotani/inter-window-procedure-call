@@ -488,7 +488,8 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
     reconnectParent: () => {
       // After this peer's `closed` listeners ran (`parent()` then starts anew).
       setTimeout(reconnect, 0);
-    }
+    },
+    parentHung: () => startBeacon()
   });
 
   // Obligation 7. A page that goes into the back/forward cache
@@ -497,7 +498,7 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
   // `pagehide` is the end of this page (the model's reload): dispose.
   const onPageHide = (event: PageTransitionEvent): void => {
     // The next page of this window takes its tree id over (finding 1).
-    tree.handOff();
+    tree.handOff(event.persisted);
     if (event.persisted) {
       tree.suspend();
       for (const item of [...live]) item.suspend();
@@ -529,15 +530,26 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       if (tree.waitingForParent && !disposed)
         setTimeout(reconnect, CONNECT_RETRY_INTERVAL);
     });
-    // A window child tells the parent's next page who it is, and watches
-    // the parent's window: closed (or the reference severed, as Firefox and
-    // WebKit do when an opener closes) means it is not coming back.
+    startBeacon();
+  }
+
+  /**
+   * A window child tells the parent's next page who it is, while it waits
+   * for it or while its session to the parent is down (the parent's page
+   * may have died without a word, and its next one may adopt it). It
+   * watches the parent's window: closed (or the reference severed, as
+   * Firefox and WebKit do when an opener closes) means it is not coming
+   * back.
+   */
+  function startBeacon(): void {
+    const given = parentOptionsUsed;
+    if (given === undefined || disposed) return;
     if (beacon !== undefined || noopenerConnectionId(host) !== null) return;
     const opener = parentRef;
     if (opener === null || opener === undefined) return;
     const origin = given.origin ?? host.location.origin;
     beacon = setInterval(() => {
-      if (!tree.waitingForParent || disposed) {
+      if ((!tree.waitingForParent && !tree.parentHung) || disposed) {
         clearInterval(beacon);
         beacon = undefined;
         return;
@@ -557,11 +569,15 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
    * An explicit `dispose()` with the page alive releases this window's
    * tree edges first (T13): its children become roots, it leaves its
    * parent; no window closes. A page that ends (`pagehide`, closing
-   * itself) does not release: its bound children close (T1).
+   * itself) does not release: its bound children close (T1). Asked for
+   * while the tree takes a step (a listener), the releases run first.
+   * An edge whose session is down at that moment cannot be told: its
+   * child gives up on this window after its adopt timeout (a bound one
+   * then closes), as for a page that ended.
    */
   function dispose(): void {
-    if (!disposed) tree.release();
-    end(true);
+    if (disposed) return;
+    tree.release(() => end(true));
   }
 
   /** `gone`: this window's tree ends for good (obligation 5). */

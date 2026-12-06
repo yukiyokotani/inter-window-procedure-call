@@ -595,9 +595,23 @@ opened on another site from the start keeps both (#82 finding 11).
   is withdrawn. `children`, `onChildrenChange`, `tree()` and `path` show the
   release on both sides; the peer's `windowId` and `lifetime` read
   `undefined` from then on. A `pagehide` is never a release: a page that
-  ends says `ending` (T1). _Model:_ `ParentRelease`, `ChildRelease`;
+  ends says `ending` (T1). A parent may release a child that is between
+  pages (its page ended, its next one not linked yet) or whose session is
+  down (T14): it remembers the release for as long as its own page lives,
+  tells the child's next page `unlink` instead of taking it back, and
+  sends `unlink` on a session that comes back. `peer.close()` then keeps
+  the peer until that session (at most the child's adopt timeout); if
+  none comes, the child gives up on its own (T14) and a bound one closes.
+  `iwpc.dispose()` ends the instance at once: it cannot wait, so a child
+  that is between pages or unreachable at that moment is not told; it
+  gives up after its adopt timeout like a child whose parent ended. A
+  release asked for while the tree is taking a step (from a listener)
+  runs after that step and before the peer closes. _Model:_
+  `ParentRelease`, `ChildRelease`, `ReadoptReleased`;
   `MutantReleaseIgnored` (the child reads `unlink` and stays bound) lets a
-  released child be closed by its former parent (ReleaseRespected).
+  released child be closed by its former parent (ReleaseRespected);
+  `MutantReleaseForgotten` (a release between the child's pages is
+  forgotten) takes the next page back bound (ReleaseReaches).
 - **T14. Edges follow the page, not the session.** A drop (E4) is not a
   page end. Each page has a page id, sent in `link` and `hello`; when the
   session comes back to the same page, the edge resumes: the parent sends
@@ -624,19 +638,43 @@ to its parent and one edge per child peer (`open()` or `attach()`; a
 `connect()` peer is not part of the tree). It turns sessions and `$/tree`
 messages into `treeStep` events and runs the effects.
 
-- **Ids.** A window's id is a random id kept in `sessionStorage` under a
-  key for its frame (the index path from the top window), so an iframe,
-  which shares its parent's storage, has its own. A popup gets a copy of
-  its opener's storage, and a duplicated tab a copy of the tab's: neither
-  takes an id over. A page takes the stored id only if the page before it
-  in the same frame handed it over at `pagehide` (a reload, a navigation,
-  the back/forward cache); otherwise it starts with a new id and forgets
-  the stored parent edge and kept children. So a page reloaded after a
-  crash (no `pagehide`) has a new id. A request id is the asking window's
-  id, a counter and a random part (`<windowId>:<n>.<random>`): a child
-  cannot guess the id of a request it was not asked about. A `hello` with
-  another child's id, or with an id that changed on a live edge, is
-  refused.
+- **Ids.** A window's id is a random id kept in `sessionStorage`. An
+  iframe shares its embedder's storage, so it keeps its state under its
+  own key: a same-origin frame sets a `data-iwpc-frame` attribute on its
+  `iframe` element and keys on that (the element stays across the frame's
+  reloads; a new element is a new window wherever it is inserted); a frame
+  that cannot reach its element (another origin) keys on its place among
+  its parent's frames. A page takes the stored id, with the stored parent
+  edge and kept children, when:
+  - the page before it handed it over at `pagehide` (a reload, a
+    navigation, the back/forward cache), no longer ago than the longest
+    adopt timeout stored (after that nothing waits for the window); or
+  - it was reloaded (navigation type `reload`, or `document.wasDiscarded`)
+    with no hand-over: the page before died without `pagehide` (a crash,
+    a discarded tab).
+
+  The first page of a new browsing context (navigation type `navigate`,
+  one history entry: a popup opened without `noopener` gets a copy of its
+  opener's storage) never takes it. A frame keyed by its place takes it
+  only on a reload with a hand-over (another frame may have taken the
+  place). Otherwise the page starts with a new id and forgets the stored
+  edge and kept children. The id is taken once per page: every instance
+  created in the page (React's StrictMode creates, disposes and creates
+  again) has it, and the stored parent edge is resumed and written by one
+  instance, the first that resumes it or calls `parent()`. Where Web
+  Locks exist, a page that took an id holds `iwpc:window:<id>` while it
+  shows the window and lets it go at every `pagehide`. A page that finds
+  it held is a copy of a live window (a duplicated tab whose storage
+  carried a fresh hand-over): it takes a new id and forgets the stored
+  edge, before it says `hello` (the parent's messages wait for the
+  lock's answer). A request id is
+  the asking window's id, a counter and a random part
+  (`<windowId>:<n>.<random>`): a child cannot guess the id of a request it
+  was not asked about. A `hello` with another child's id, or with an id
+  that changed during a live session, is refused; the next page of a
+  child (after a drop or between pages) may say another id (its storage
+  was unusable): it is the same window to the edge.
+
 - **Wire.** Besides the model's messages (`ask`, `close`, `release`,
   `yes`, `no`, `closed`), `$/tree` carries: `link` (parent to child at each
   session start: binding, policy, adopt timeout, the parent's path, the
@@ -662,6 +700,14 @@ messages into `treeStep` events and runs the effects.
 - **Dispose.** `dispose()` rejects what the tree still owes the caller
   (`tree()`, `closeWindow()` of a root, close requests not settled by the
   release) with `IwpcDisposedError`, and clears its timers.
+- **A session that is down.** While the session to a child or to the
+  parent is down (T14), nothing of the tree is sent on that edge, even if
+  a session is up again: until the other side's `hello` or `link` says
+  which page it reaches, the next page could get what was meant for the
+  old one. A session that comes back to the same page re-derives what to
+  send (T14); another page starts afresh. A child whose session to the
+  parent is down posts the adopt beacon as while it waits: the parent's
+  page may have died without a word, and its next page may adopt it.
 - **A hung page.** With a heartbeat (off by default; for example
   `interval: 1000, timeout: 3000`), a page that hangs for longer than the
   heartbeat timeout drops its sessions (T14). If it runs again within the
@@ -723,10 +769,12 @@ messages into `treeStep` events and runs the effects.
   a `noopener` child is found on its channel again. A frame cannot be kept:
   it ends with its parent's page.
 - **Limits.** A child whose next page never calls `parent()` is treated
-  as gone at the adopt timeout (a bound one closes). A page reloaded after
-  a crash has a new window id (no hand-over at `pagehide`); its parent sees
-  the old window end. A frame cannot be kept: `attach()` of an iframe with
-  `onParentReload: 'keep'` rejects with `TypeError`.
+  as gone at the adopt timeout (a bound one closes). Without Web Locks,
+  a tab duplicated within the hand-over's lifetime after its page went to
+  a page without iwpc carries the hand-over: if both then load an iwpc
+  page they may take the same id. A cross-origin frame that navigates (not a reload)
+  starts as a new window. A frame cannot be kept: `attach()` of an iframe
+  with `onParentReload: 'keep'` rejects with `TypeError`.
 
 ### Properties (`spec/tree/`)
 
@@ -734,7 +782,8 @@ Safety: **RefusalClosesNothing**, **NoUnaskedClose** (a request that is
 not forced closes, directly or through the binding, only windows that
 consented or could not be asked), **ClosingSetOnly**, **LeavesFirst**,
 **ReleaseRespected** (a released child is never closed by its former
-parent's tree), **NoCloseWhileReachable** (a bound child whose parent page
+parent's tree, nor lost while the page that released it lives unless it
+gave up on its parent), **NoCloseWhileReachable** (a bound child whose parent page
 is alive and reachable is never closed by T1).
 Liveness under weak fairness of the protocol's steps (never of the user's,
 nor of drops and releases):
@@ -743,7 +792,9 @@ closes, unless it was released), **CallsSettle**, **RequestCompletes**,
 **HeldReleased**, **OrphanResolves**, **ForcedCloseCloses** (a forced
 close ends with the window closed unless the page that forced it ends
 first, or the window was released or given up on), **EdgeConverges** (a
-dropped edge comes back, or both sides let it go). Each has a mutant
+dropped edge comes back, or both sides let it go), **ReleaseReaches**
+(a child released between its pages or during a drop learns it while
+the page that released it lives). Each has a mutant
 in `spec/tree/mutants/`, caught by `check.sh --mutants` and, on the code,
 by `src/core/tree/model/` (`pnpm test`).
 
@@ -1050,7 +1101,7 @@ Rules they share:
   checks the built files).
 - Size is checked on the built files, minified and gzipped in the check (the
   published files are not minified): the core entry with its chunks, and
-  what each other entry adds on top of it. Measured 2026-12: core 26.9 kB;
+  what each other entry adds on top of it. Measured 2026-12: core 28.2 kB;
   on top of it, React 1.3 kB, Vue 1.3 kB, Solid 1.3 kB, Svelte 1.2 kB,
   Angular 1.3 kB, testing 0.8 kB. Each limit is the measurement plus about
   10%.

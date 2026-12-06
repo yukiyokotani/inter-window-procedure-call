@@ -147,3 +147,66 @@ export function watchPageLock(
     controller.abort();
   };
 }
+
+/** The lock a page holds while it shows a window (`iwpc:window:<id>`). */
+export const WINDOW_LOCK_PREFIX = 'iwpc:window:';
+
+/**
+ * Finding 5 of the #92 review: a page that took a window's id over holds
+ * `iwpc:window:<id>` while it shows the window, and lets it go at every
+ * `pagehide` (so the window's next page, or the same page back from the
+ * cache, can take it). A page that finds it held is a copy of the window
+ * (a duplicated tab, a popup with a copy of the storage), whatever its
+ * storage says: it takes a new id. Without Web Locks every page is taken
+ * at its word.
+ */
+export class WindowLock {
+  readonly #locks: Locks | undefined;
+  #wanted: string | undefined;
+  #release: (() => void) | undefined;
+
+  constructor(host: Window) {
+    this.#locks = locksOf(host);
+  }
+
+  /**
+   * Takes the lock of `windowId` if it is free. `answer(true)`: this page
+   * holds it (or there are no locks); `answer(false)`: another live page
+   * does. Called once, at once when there are no locks.
+   */
+  hold(windowId: string, answer: (ours: boolean) => void): void {
+    const locks = this.#locks;
+    this.release();
+    if (locks === undefined) {
+      answer(true);
+      return;
+    }
+    const name = `${WINDOW_LOCK_PREFIX}${windowId}`;
+    this.#wanted = name;
+    locks
+      .request(name, { ifAvailable: true }, (lock) => {
+        if (this.#wanted !== name) return undefined;
+        if (lock === null) {
+          this.#wanted = undefined;
+          answer(false);
+          return undefined;
+        }
+        answer(true);
+        return new Promise<void>((release) => {
+          this.#release = release;
+        });
+      })
+      .catch(() => {
+        if (this.#wanted !== name) return;
+        this.#wanted = undefined;
+        answer(true);
+      });
+  }
+
+  release(): void {
+    this.#wanted = undefined;
+    const release = this.#release;
+    this.#release = undefined;
+    release?.();
+  }
+}

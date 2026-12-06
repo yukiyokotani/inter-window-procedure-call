@@ -80,7 +80,8 @@ export const TREE_LIVENESS = [
   'HeldReleased',
   'OrphanResolves',
   'ForcedCloseCloses',
-  'EdgeConverges'
+  'EdgeConverges',
+  'ReleaseReaches'
 ] as const;
 export type TreeProperty =
   | (typeof TREE_INVARIANTS)[number]
@@ -175,6 +176,8 @@ export type World = {
   readonly freed: Readonly<Record<Kid, boolean>>;
   readonly gaveUp: Readonly<Record<Kid, boolean>>;
   readonly cut: Readonly<Record<Kid, boolean>>;
+  /** Model `rel`: the parent page that released the child, plus one (0: none). */
+  readonly rel: Readonly<Record<Kid, number>>;
 };
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -209,6 +212,7 @@ type Draft = {
   freed: Record<Kid, boolean>;
   gaveUp: Record<Kid, boolean>;
   cut: Record<Kid, boolean>;
+  rel: Record<Kid, number>;
 };
 
 function draft(w: World): Draft {
@@ -249,7 +253,8 @@ function draft(w: World): Draft {
     early: w.early,
     freed: { ...w.freed },
     gaveUp: { ...w.gaveUp },
-    cut: { ...w.cut }
+    cut: { ...w.cut },
+    rel: { ...w.rel }
   };
 }
 
@@ -303,6 +308,9 @@ export function explore(options: TreeExploreOptions): TreeReport {
     w.ec[c] === w.page[c];
   const linked = (w: World | Draft, c: Kid): boolean =>
     sessionUp(w, c) && pv(w, c);
+  /** Model `RelLives(c)`: the page that released c is still the live parent page. */
+  const relLives = (w: World | Draft, c: Kid): boolean =>
+    w.rel[c] === w.page[PAR[c]] + 1 && w.st[PAR[c]] === 'live';
   const settleCall = (d: Draft, c: Kid): void => {
     if (d.cd[c] === 'pending') d.cd[c] = 'settled';
   };
@@ -775,12 +783,18 @@ export function explore(options: TreeExploreOptions): TreeReport {
           issues
         );
       }
-      // ParentRelease(c)
-      if (releasers.includes(c) && pv(w, c) && w.st[p] === 'live') {
+      // ParentRelease(c): also between the child's pages (T13)
+      if (
+        releasers.includes(c) &&
+        w.st[p] === 'live' &&
+        (pv(w, c) ||
+          (!w.cut[c] && w.st[c] !== 'unborn' && w.ep[c] === w.page[p]))
+      ) {
         const d = draft(w);
         const issues: Issue[] = [];
         d.up[c] = [];
         d.cut[c] = true;
+        d.rel[c] = w.page[p] + 1;
         fire(d, p, { type: 'releaseChild', child: c }, issues);
         push(d, `ParentRelease(${c})`, NONE, issues);
       }
@@ -1063,6 +1077,12 @@ export function explore(options: TreeExploreOptions): TreeReport {
       if (w.freed[c] && cv(w, c) === 'lost') {
         issues.push(['ReleaseRespected', `released ${c} is lost`]);
       }
+      if (relLives(w, c) && !w.gaveUp[c] && cv(w, c) === 'lost') {
+        issues.push([
+          'ReleaseRespected',
+          `${c} is lost while the page that released it lives`
+        ]);
+      }
       if (
         cv(w, c) === 'lost' &&
         w.st[PAR[c]] === 'live' &&
@@ -1134,6 +1154,17 @@ export function explore(options: TreeExploreOptions): TreeReport {
       label: c,
       p: (w) => cv(w, c) === 'waiting' && w.st[c] === 'live',
       q: (w) => cv(w, c) !== 'waiting' || w.st[c] !== 'live'
+    });
+    live.push({
+      name: 'ReleaseReaches',
+      label: c,
+      p: (w) => relLives(w, c) && w.st[c] === 'live',
+      q: (w) =>
+        w.freed[c] ||
+        w.gaveUp[c] ||
+        cv(w, c) === 'none' ||
+        w.st[c] !== 'live' ||
+        !relLives(w, c)
     });
     live.push({
       name: 'EdgeConverges',
@@ -1332,7 +1363,8 @@ function initialWorld(requests: number): World {
     early: false,
     freed: perKid(() => false),
     gaveUp: perKid(() => false),
-    cut: perKid(() => false)
+    cut: perKid(() => false),
+    rel: perKid(() => 0)
   };
 }
 
@@ -1398,7 +1430,8 @@ export function modelKey(
     w.early,
     KIDS.map((c) => w.freed[c]),
     KIDS.map((c) => w.gaveUp[c]),
-    KIDS.map((c) => w.cut[c])
+    KIDS.map((c) => w.cut[c]),
+    KIDS.map((c) => w.rel[c])
   ]);
 }
 

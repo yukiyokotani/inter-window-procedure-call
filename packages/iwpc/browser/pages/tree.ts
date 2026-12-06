@@ -18,7 +18,8 @@ import type {
  * open, attach, close and adopt others. Query: `parent=1` connects to the
  * opener or parent frame (`parentOrigin=` names its origin); `refuse=1`
  * refuses close requests;
- * `heartbeat=1` runs a heartbeat on the parent connection.
+ * `heartbeat=1` runs a heartbeat on the parent connection; `strict=1`
+ * creates and disposes an instance first, as React's StrictMode does.
  */
 export interface TreePage {
   readonly windowId: string;
@@ -38,6 +39,14 @@ export interface TreePage {
   ): Promise<string>;
   /** Adds an iframe and attaches it; resolves with its window id. */
   frame(url: string, lifetime?: Lifetime): Promise<string>;
+  /** As `frame()`, but the iframe goes before the one at `index`. */
+  frameBefore(index: number, url: string): Promise<string>;
+  /** The window id each iframe's own page reports, in document order. */
+  frameIds(): (string | null)[];
+  /** Reloads the iframe at `index`; resolves once its next page is ready. */
+  reloadFrame(index: number): Promise<void>;
+  /** Removes the iframe at `index`. */
+  removeFrame(index: number): void;
   closeChild(
     windowId: string,
     options?: CloseWindowOptions
@@ -77,6 +86,8 @@ const t: TreePage = {
   refuse: query.get('refuse') === '1'
 } as TreePage;
 
+if (query.get('strict') === '1') createIwpc(window).dispose();
+
 const iwpc: Iwpc = createIwpc(window, {
   serve: implement(api, { ping: (): string => iwpc.windowId }),
   onCloseRequest: () => !t.refuse,
@@ -93,6 +104,25 @@ const track = (peer: Peer<typeof api>): string => {
   return id;
 };
 let parentPeer: Peer<typeof api> | undefined;
+
+async function addFrame(
+  url: string,
+  lifetime: Lifetime | undefined,
+  before: Element | null
+): Promise<string> {
+  const frame = document.createElement('iframe');
+  frame.src = url;
+  document.body.insertBefore(frame, before);
+  const target = frame.contentWindow;
+  if (target === null) throw new Error('no frame');
+  return track(
+    await iwpc.attach(target, {
+      remote: api,
+      origin: new URL(url, location.href).origin,
+      ...(lifetime === undefined ? {} : { lifetime })
+    })
+  );
+}
 const parentOrigin = query.get('parentOrigin');
 
 Object.assign(t, {
@@ -124,19 +154,28 @@ Object.assign(t, {
         origin: new URL(url, location.href).origin
       })
     ),
-  frame: async (url, lifetime) => {
-    const frame = document.createElement('iframe');
-    frame.src = url;
-    document.body.append(frame);
-    const target = frame.contentWindow;
-    if (target === null) throw new Error('no frame');
-    return track(
-      await iwpc.attach(target, {
-        remote: api,
-        origin: new URL(url, location.href).origin,
-        ...(lifetime === undefined ? {} : { lifetime })
-      })
-    );
+  frame: (url, lifetime) => addFrame(url, lifetime, null),
+  frameBefore: (index, url) =>
+    addFrame(
+      url,
+      undefined,
+      document.querySelectorAll('iframe')[index] ?? null
+    ),
+  frameIds: () =>
+    [...document.querySelectorAll('iframe')].map(
+      (f) =>
+        (f.contentWindow as unknown as { t?: TreePage } | null)?.t?.windowId ??
+        null
+    ),
+  reloadFrame: (index) =>
+    new Promise<void>((resolve) => {
+      const frame = document.querySelectorAll('iframe')[index];
+      if (frame === undefined) throw new Error('no such frame');
+      frame.addEventListener('load', () => resolve(), { once: true });
+      frame.contentWindow?.location.reload();
+    }),
+  removeFrame: (index) => {
+    document.querySelectorAll('iframe')[index]?.remove();
   },
   closeChild: (windowId, options) => {
     const peer = peers.get(windowId);

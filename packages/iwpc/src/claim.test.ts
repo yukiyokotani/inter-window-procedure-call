@@ -10,7 +10,7 @@ import { defineContract } from './contract';
 import { IwpcDisposedError } from './errors';
 import { createIwpc } from './iwpc';
 import type { Iwpc } from './iwpc';
-import { PAGE_LOCK_PREFIX } from './tree/lock';
+import { PAGE_LOCK_PREFIX, WINDOW_LOCK_PREFIX } from './tree/lock';
 
 const parentApi = defineContract({});
 
@@ -28,6 +28,11 @@ function slowLocks() {
       // The window tree's page lock (layer 2) is not what these tests are
       // about: it is never granted here.
       if (name.startsWith(PAGE_LOCK_PREFIX)) return new Promise(() => {});
+      // Nor the lock of the window's id (finding 5): granted at once.
+      if (name.startsWith(WINDOW_LOCK_PREFIX)) {
+        void callback({ name });
+        return new Promise(() => {});
+      }
       requests += 1;
       return new Promise((resolve) => {
         queue.push(() => {
