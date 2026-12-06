@@ -1,6 +1,7 @@
 import { DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import type { Signal } from '@angular/core';
 
+import { openBus } from '../binding';
 import type { Bus, BusContract } from '../bus';
 import type { NotificationNames, ParamsOutput } from '../contract';
 import type { Iwpc } from '../iwpc';
@@ -37,7 +38,7 @@ export function injectBus<C extends BusContract>(
       replace(
         instance === null || instance === undefined
           ? null
-          : instance.bus(busName, contract)
+          : openBus(instance, busName, contract)
       );
     });
   });

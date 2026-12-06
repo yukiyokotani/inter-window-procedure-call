@@ -29,7 +29,13 @@ packages/iwpc/src/
   iwpc.ts      createIwpc(): public entry (open / attach / connect / parent / bus)
   bus.ts       validated fire-and-forget broadcast over a shared channel
   errors.ts    error classes
+  binding/     what the framework bindings share: no framework import, not
+               an entry point
   react/       hooks, published as the `@silurus/iwpc/react` subpath
+  vue/         composables: `@silurus/iwpc/vue`
+  solid/       primitives: `@silurus/iwpc/solid`
+  svelte/      stores: `@silurus/iwpc/svelte`
+  angular/     signal functions: `@silurus/iwpc/angular`
   index.ts     the public surface of `@silurus/iwpc`
   testing.ts   `@silurus/iwpc/testing`: the in-memory transport for users' tests
 ```
@@ -707,19 +713,60 @@ in SSR and after unmount:
   state is set in an effect, and render never sees a disposed instance. `null`
   on the server and in the first render.
 - `useParent(iwpc, options)` → `{ peer, state, error }` over `iwpc.parent()`
-  (memoized, so StrictMode and re-renders are harmless).
+  (memoized, so StrictMode and re-renders are harmless), through the
+  `parentSource` of the next section.
 - `usePeerState(peer)` follows `onStateChange` (`undefined` without a peer).
 - `useBus` / `useBusListener` wrap `iwpc.bus()`.
 
 The hooks never close a peer on their own unmount: a connection belongs to the
 `Iwpc` of the window.
 
+## Framework bindings
+
+`src/binding/` is the part the bindings share. It imports no framework and is
+not an entry point:
+
+- `Source<T>`: `get()` (a snapshot that keeps its identity until a change)
+  and `subscribe(onChange)`. A source that owns something acquires it on the
+  first subscribe and lets go on the last unsubscribe.
+- `parentSource(iwpc, options)`: `{ peer, state, error }` over
+  `iwpc.parent()`. When the peer closes for a reason other than `disposed`
+  (the parent page went away, R15), it calls `iwpc.parent()` again: the
+  snapshot is `{ peer: null, state: 'connecting' }` until there is a new
+  peer, or `'closed'` with the error when the attempt fails. A failed attempt
+  is not repeated.
+- `peerStateSource(peer)`, `createHostIwpc(options)` (the window as an
+  option, read when called) and `openBus(iwpc, name, contract)` (`null`
+  instead of `IwpcDisposedError`, because a binding opens a bus from an
+  effect).
+
+Each binding turns a source into its own reactive value and ties `subscribe`
+to its own teardown: `vue/` (refs, `onScopeDispose`), `solid/` (accessors,
+Solid 1 and 2), `svelte/` (stores, so the entry needs no Svelte compiler),
+`angular/` (signals, `DestroyRef`), and `react/` (`useSyncExternalStore`).
+Rules they share:
+
+- No binding creates an `Iwpc` on a server or subscribes to anything there.
+- A connection belongs to the `Iwpc`, not to the function that reads it:
+  only disposing the instance closes a peer.
+- A bus is opened per call and closed with its owner; on a name change the
+  new bus is open before the previous one closes.
+- An entry imports its framework and nothing else (`scripts/check-entries.mjs`
+  checks the built files).
+
 ## Public entry points
 
-`@silurus/iwpc` (`createIwpc`, contracts, `messagePortTransport`,
-`broadcastChannelTransport`, error classes, types), `@silurus/iwpc/react`,
-`@silurus/iwpc/testing` (`createMemoryTransportPair` and its types). Not
-exported: `core`, the wire parser, the `connect/` adapters, `validate`.
+Seven, one line each in `tsdown.config.ts` and in `exports`:
+
+- `@silurus/iwpc`: `createIwpc`, contracts, `messagePortTransport`,
+  `broadcastChannelTransport`, error classes, types.
+- `@silurus/iwpc/react`, `@silurus/iwpc/vue`, `@silurus/iwpc/solid`,
+  `@silurus/iwpc/svelte`, `@silurus/iwpc/angular`: the bindings. Each
+  framework is an optional peer dependency.
+- `@silurus/iwpc/testing`: `createMemoryTransportPair` and its types.
+
+Not exported: `core`, the wire parser, the `connect/` adapters, `validate`,
+`binding/`.
 
 ## Non-goals for v1
 

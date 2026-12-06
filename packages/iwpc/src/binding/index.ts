@@ -6,6 +6,7 @@
  */
 export type { Source } from './source';
 export { constantSource } from './source';
+export { openBus } from './bus';
 export { createHostIwpc } from './host';
 export type { HostIwpcOptions } from './host';
 export { peerStateSource } from './peer-state';

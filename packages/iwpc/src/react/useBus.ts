@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import { openBus } from '../binding';
 import type { Bus, BusContract } from '../bus';
 import type { NotificationNames, ParamsOutput } from '../contract';
 import type { Iwpc } from '../iwpc';
@@ -31,7 +32,7 @@ export function useBus<C extends BusContract>(
   });
   useEffect(() => {
     holder.replace(
-      iwpc === null ? null : iwpc.bus(name, latestContract.current)
+      iwpc === null ? null : openBus(iwpc, name, latestContract.current)
     );
   }, [holder, iwpc, name]);
   // Closes the bus on unmount (and on StrictMode's simulated unmount, after

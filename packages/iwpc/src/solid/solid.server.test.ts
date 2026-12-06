@@ -48,3 +48,24 @@ it('every primitive runs on a server with no DOM', async () => {
   // Nothing subscribed to the peer that was passed in.
   expect(fake.listeners.size).toBe(0);
 });
+
+// #82 finding 20(4): the claim was that an explicit `host` makes Solid
+// create an instance on a server. It does not: the instance is created in
+// an effect, and a server build runs none.
+it('createWindowIwpc with an explicit host creates nothing on a server', async () => {
+  const { createWindowIwpc } = await import('.');
+  let listened = 0;
+  const host = {
+    addEventListener: () => listened++,
+    removeEventListener: () => {}
+  } as unknown as Window;
+  const value = createRoot((dispose) => {
+    const iwpc = createWindowIwpc({ host });
+    if ('flush' in solid) solid.flush();
+    const current = iwpc();
+    dispose();
+    return current;
+  });
+  expect(value).toBeNull();
+  expect(listened).toBe(0);
+});

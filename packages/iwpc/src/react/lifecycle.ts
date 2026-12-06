@@ -35,7 +35,6 @@ export function createLifecycleStore<T>(
   };
 }
 
-export const noopSubscribe = (): (() => void) => () => {};
 export const getNull = (): null => null;
 
 /**

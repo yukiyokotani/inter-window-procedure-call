@@ -24,11 +24,16 @@ export interface ParentSignals<R extends ContractDefinition> {
 /**
  * Connects this window to the window that opened or embeds it
  * (`iwpc.parent(options)`), once `iwpc` returns an instance. `peer` is set
- * when the parent has connected and stays the same object across reloads of
- * either window; `state` follows its connection state.
+ * when the parent has connected; `state` follows its connection state.
  *
- * `options` are read once, when the connection is made; they are not
- * reactive. The connection ends when the instance is disposed (when the
+ * `peer` is the same object for as long as the parent page stays. When the
+ * parent page reloads or goes away, that peer closes for good and a new
+ * connection is started: `peer` is `null` and `state` is `'connecting'`,
+ * then there is a new `peer` once the new page has attached this window, or
+ * `state` is `'closed'` with `error` if nothing answers within the
+ * handshake timeout.
+ *
+ * `options` are read when a connection is made; they are not reactive. The connection ends when the instance is disposed (when the
  * context that called `injectIwpc` is destroyed), not when this one is.
  */
 export function injectParent<R extends ContractDefinition>(

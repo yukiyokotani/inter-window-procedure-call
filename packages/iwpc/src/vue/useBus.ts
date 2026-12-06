@@ -1,6 +1,7 @@
 import { onScopeDispose, shallowRef, toValue, watch } from 'vue';
 import type { MaybeRefOrGetter, ShallowRef } from 'vue';
 
+import { openBus } from '../binding';
 import type { Bus, BusContract } from '../bus';
 import type { NotificationNames, ParamsOutput } from '../contract';
 import type { Iwpc } from '../iwpc';
@@ -31,7 +32,7 @@ export function useBus<C extends BusContract>(
       replace(
         instance === null || instance === undefined
           ? null
-          : instance.bus(busName, contract)
+          : openBus(instance, busName, contract)
       );
     },
     { immediate: true, flush: 'sync' }

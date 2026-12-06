@@ -3,6 +3,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   EnvironmentInjector,
+  PLATFORM_ID,
   createEnvironmentInjector,
   isDevMode,
   provideZonelessChangeDetection,
@@ -112,6 +113,22 @@ describe('injectIwpc', () => {
     expect(removed).toHaveBeenCalledWith('pagehide', expect.any(Function));
     expect(isDisposed(iwpc)).toBe(true);
     expect(signalOfIwpc()).toBeNull();
+  });
+
+  // #82 finding 20(3): one rule for all five functions.
+  it('creates nothing where PLATFORM_ID is not "browser", like the other four functions', () => {
+    TestBed.overrideProvider(PLATFORM_ID, { useValue: 'unknown' });
+    const added = vi.spyOn(window, 'addEventListener');
+    const { result, unmount } = mount(() => {
+      const iwpc = injectIwpc();
+      const bus = injectBus(iwpc, 'angular-platform', events);
+      return { iwpc, bus };
+    });
+    TestBed.tick();
+    expect(result.iwpc()).toBeNull();
+    expect(result.bus()).toBeNull();
+    expect(added).not.toHaveBeenCalledWith('pagehide', expect.any(Function));
+    unmount();
   });
 
   it('a context destroyed before the next render creates nothing', () => {
@@ -262,6 +279,38 @@ describe('injectParent while parent() is pending', () => {
     expect(result.peer()).toBeNull();
   });
 
+  // #82: the parent page reloaded or went away.
+  it('connects anew when the peer closes for a reason other than dispose', async () => {
+    const pending = pendingParent();
+    const { result, unmount } = mount(() =>
+      injectParent(pending.iwpc, { remote: parentApi })
+    );
+    TestBed.tick();
+    const first = fakePeer('connected');
+    pending.calls[0]?.resolve(first.peer);
+    await tick();
+    TestBed.tick();
+    expect(result.peer()).toBe(first.peer);
+    first.set('closed', 'bye');
+    TestBed.tick();
+    expect(result.peer()).toBeNull();
+    expect(result.state()).toBe('connecting');
+    expect(pending.calls).toHaveLength(2);
+    const second = fakePeer('connected');
+    pending.calls[1]?.resolve(second.peer);
+    await tick();
+    TestBed.tick();
+    expect(result.peer()).toBe(second.peer);
+    expect(result.state()).toBe('connected');
+    // Its own dispose does not connect anew.
+    second.set('closed', 'disposed');
+    TestBed.tick();
+    expect(result.peer()).toBe(second.peer);
+    expect(result.state()).toBe('closed');
+    expect(pending.calls).toHaveLength(2);
+    unmount();
+  });
+
   it('swapping the instance ignores the answer of the previous one', async () => {
     const a = pendingParent();
     const b = pendingParent();
@@ -352,6 +401,50 @@ describe('injectBus and injectBusListener', () => {
     expect(nameOf(result())).toBe('b');
     unmount();
     expect(log).toEqual(['open a', 'open b', 'close a', 'close b']);
+  });
+
+  // #82 finding 26.
+  it('a name change after the instance was disposed gives null and does not throw', () => {
+    const iwpc = createIwpc(window);
+    const name = signal('a');
+    const { result, unmount } = mount(() => injectBus(iwpc, name, events));
+    expect(result()).not.toBeNull();
+    iwpc.dispose();
+    expect(() => {
+      name.set('b');
+      TestBed.tick();
+    }).not.toThrow();
+    expect(result()).toBeNull();
+    unmount();
+    // Opened on a disposed instance from the start.
+    const late = mount(() => injectBus(iwpc, 'c', events));
+    expect(late.result()).toBeNull();
+    late.unmount();
+  });
+
+  // #82 finding 20(5): `iwpc.bus()` opens a channel of its own per call, so
+  // two buses of one name in one window hear each other, against "a window
+  // does not receive its own emits". The fix belongs in the core (one
+  // channel per name per instance); when it lands this test passes and
+  // `.fails` must go.
+  it.fails('an emit does not reach a listener of another context in the same window', async () => {
+    const iwpc = createIwpc(window);
+    const received: number[] = [];
+    const a = mount(() => injectBus(iwpc, 'angular-same-window', events));
+    const b = mount(() => {
+      const bus = injectBus(iwpc, 'angular-same-window', events);
+      injectBusListener(bus, 'tick', ({ n }) => received.push(n));
+    });
+    TestBed.tick();
+    try {
+      a.result()?.emit.tick({ n: 1 });
+      await tick(30);
+      expect(received).toEqual([]);
+    } finally {
+      a.unmount();
+      b.unmount();
+      iwpc.dispose();
+    }
   });
 
   it('fast mount and unmount leaks no BroadcastChannel', () => {

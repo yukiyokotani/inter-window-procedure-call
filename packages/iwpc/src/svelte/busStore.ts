@@ -1,6 +1,7 @@
 import { readable } from 'svelte/store';
 import type { Readable } from 'svelte/store';
 
+import { openBus } from '../binding';
 import type { Bus, BusContract } from '../bus';
 import type { NotificationNames, ParamsOutput } from '../contract';
 import type { Iwpc } from '../iwpc';
@@ -37,7 +38,7 @@ export function busStore<C extends BusContract>(
       replace(
         instance === null || instance === undefined || busName === undefined
           ? null
-          : instance.bus(busName, contract)
+          : openBus(instance, busName, contract)
       );
     };
     const offName = follow(name, (value) => {
