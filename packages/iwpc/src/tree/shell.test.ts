@@ -248,6 +248,36 @@ describe('Obligation 4: the next page resumes the edge', () => {
   });
 });
 
+describe('Obligation 4 and the back/forward cache', () => {
+  // A page restored from the cache is the next page of its tab: its edge
+  // waits for the parent's `link` (adopt timer), the parent re-links it.
+  it('a bound child that froze and came back is linked again, not closed', async () => {
+    const { root, middle } = await threeLevels();
+    middle.window.freeze();
+    await settle(100);
+    middle.window.thaw();
+    await settle(2_000);
+    expect(middle.window.closed).toBe(false);
+    expect(of(middle.window).path).toHaveLength(2);
+    expect(of(root).children).toHaveLength(1);
+    // Still bound: its parent ending closes it.
+    root.closeFromOutside();
+    await settle(500);
+    expect(middle.window.closed).toBe(true);
+  });
+
+  it('a bound child whose parent ended while it was frozen: it sees the opener closed', async () => {
+    const root = world.tab(`${A}/root`);
+    const { window } = await open(root, '/child');
+    window.freeze();
+    root.crash();
+    await settle(100);
+    window.thaw();
+    await settle(500);
+    expect(window.closed).toBe(true);
+  });
+});
+
 describe('Obligation 5: the goodbye is honest', () => {
   it('dispose() says gone: a kept child closes at once', async () => {
     const root = world.tab(`${A}/root`);

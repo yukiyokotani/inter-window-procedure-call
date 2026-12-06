@@ -611,6 +611,13 @@ messages into `treeStep` events and runs the effects.
   for good (goodbye `gone`), which also ends a `keep` wait early. Firefox
   and WebKit clear `window.opener` when the opener closes; the shell keeps
   the reference it first found.
+- **Back/forward cache.** To the tree, a page restored from the cache is
+  the next page of its tab, as after a reload: its own freeze does not
+  count as its parent ending, and on `pageshow` an edge that was up waits
+  for the parent's `link` under the adopt timer (`resumedTreeState`); the
+  parent re-links it when the session comes back. A parent that goes into
+  the cache ends its children's sessions as a reload does: a bound child
+  under `close` closes, one under `keep` waits.
 - **Re-adoption (`keep`).** The parent's page records its `keep` children
   in `sessionStorage` (id, URL, origin; for `noopener`, the channel and
   connection id). While a child waits, it reconnects with its last

@@ -406,6 +406,7 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
   // `pagehide` is the end of this page (the model's reload): dispose.
   const onPageHide = (event: PageTransitionEvent): void => {
     if (event.persisted) {
+      tree.suspend();
       for (const item of [...live]) item.suspend();
     } else {
       // A reload looks the same as a close here: say `ending`, not `gone`.
@@ -414,6 +415,7 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
   };
   const onPageShow = (event: PageTransitionEvent): void => {
     if (!event.persisted) return;
+    tree.resume();
     for (const item of [...live]) item.resume();
   };
   host.addEventListener('pagehide', onPageHide);

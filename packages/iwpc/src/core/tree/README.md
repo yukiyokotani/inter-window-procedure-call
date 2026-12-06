@@ -32,7 +32,10 @@ keeps these. They are what the model assumes of the environment.
    or sent; without a report (the binding) it just ends the page. A window
    that cannot close itself (an iframe) is removed by its parent.
 4. **The next page resumes the edge.** A page keeps its `ParentLink` (in
-   `sessionStorage`) so that a reload starts from `resumedTreeState`.
+   `sessionStorage`) so that a reload starts from `resumedTreeState`. A
+   page restored from the back/forward cache counts as that next page: the
+   session its own freeze ended is not `parentEnded`, and on `pageshow` the
+   edge restarts from `resumedTreeState`.
 5. **The goodbye is honest.** `gone` only when the window is known to end
    for good (`closeWindow()`, `dispose()`); `pagehide` cannot tell a
    reload from a close and says `ending`.

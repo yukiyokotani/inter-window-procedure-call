@@ -238,6 +238,19 @@ export class FakeWindow extends Target {
     this.frameElements.length = 0;
   }
 
+  /**
+   * The page goes into the back/forward cache (`pagehide` with
+   * `persisted`); `thaw()` restores it. Its script state stays, and it
+   * runs nothing meanwhile: the test does not drive it.
+   */
+  freeze(): void {
+    this.dispatch('pagehide', { persisted: true });
+  }
+
+  thaw(): void {
+    this.dispatch('pageshow', { persisted: true });
+  }
+
   /** The page closes the window (`window.close()`). */
   close(): void {
     if (!this.scripted || this.parent !== this) return;

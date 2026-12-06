@@ -180,6 +180,10 @@ export class TreeShell {
   #running = false;
   #ending = false;
   #disposed = false;
+  /** In the back/forward cache: this page's own sessions end, not its parent. */
+  #frozen = false;
+  /** The parent edge was up when this page froze. */
+  #frozeLinked = false;
 
   constructor(config: TreeShellConfig) {
     this.#config = config;
@@ -412,6 +416,12 @@ export class TreeShell {
     const ended = (): void => {
       if (this.#parent !== edge || !edge.up) return;
       edge.up = false;
+      if (this.#frozen) {
+        // This page froze, its parent did not end: `resume()` decides.
+        edge.note = 'none';
+        this.#frozeLinked = true;
+        return;
+      }
       const goodbye = edge.note;
       edge.note = 'none';
       for (const [id, resolve] of this.#closeMe) {
@@ -510,6 +520,39 @@ export class TreeShell {
     for (const edge of this.#children.values()) {
       edge.handle.tree.send({ op: 'bye', gone } as unknown as JsonRpcParams);
     }
+  }
+
+  /**
+   * `pagehide` with `persisted`: the page goes into the back/forward cache
+   * and its sessions end. The tree takes no step for the session to the
+   * parent: a frozen page runs none.
+   */
+  suspend(): void {
+    this.#frozen = true;
+  }
+
+  /**
+   * `pageshow` with `persisted`: to the tree, a page restored from the
+   * cache is the next page of its tab (obligation 4). An edge that was up
+   * waits for the parent's `link` as after a reload (adopt timer); the
+   * parent re-links it when the session is back (Readopt). If the parent
+   * is gone, the adopt timer decides, as for a reload.
+   */
+  resume(): void {
+    if (!this.#frozen) return;
+    this.#frozen = false;
+    const link = this.#state.parent;
+    if (!this.#frozeLinked || link === null || this.#disposed) return;
+    this.#frozeLinked = false;
+    for (const [id, resolve] of this.#closeMe) {
+      this.#closeMe.delete(id);
+      resolve({ closed: false, reason: 'gone' });
+    }
+    const [state, effects] = resumedTreeState(link);
+    this.#state = state;
+    this.#run(effects);
+    this.#afterStep();
+    if (this.#ending) this.#config.endPage();
   }
 
   dispose(): void {
