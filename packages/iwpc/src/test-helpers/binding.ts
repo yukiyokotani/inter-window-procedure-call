@@ -6,6 +6,7 @@ import type { ContractDefinition, Implementation } from '../contract';
 import { createIwpc } from '../iwpc';
 import type { Iwpc } from '../iwpc';
 import type { CloseReason, Peer, PeerStatus, StateListener } from '../peer';
+import type { ChildInfo, CloseGuard, WindowNode } from '../tree/types';
 import { windowPair } from './windows';
 import type { WindowPair } from './windows';
 
@@ -176,3 +177,80 @@ export function isDisposed(iwpc: Iwpc): boolean {
 
 export const tick = (ms = 0): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The tree part of an `Iwpc` whose children and answers the test sets. */
+export interface FakeTree {
+  readonly iwpc: Iwpc;
+  readonly childListeners: Set<(children: readonly ChildInfo[]) => void>;
+  readonly guards: Set<CloseGuard>;
+  /** How many times `tree()` was asked. */
+  readonly asked: () => number;
+  /** Replaces the children and tells the listeners. */
+  setChildren(ids: readonly string[]): void;
+  /** Asks the guards as a close request would: `true` if all agree. */
+  ask(): Promise<boolean>;
+}
+
+export function fakeTree(): FakeTree {
+  const childListeners = new Set<(children: readonly ChildInfo[]) => void>();
+  const guards = new Set<CloseGuard>();
+  let children: readonly ChildInfo[] = Object.freeze([]);
+  let asked = 0;
+  const node = (): WindowNode => ({
+    windowId: 'root',
+    lifetime: 'root',
+    state: 'connected',
+    children: children.map((c) => ({
+      windowId: c.windowId,
+      lifetime: c.lifetime,
+      state: 'connected',
+      children: []
+    }))
+  });
+  const iwpc = {
+    get children() {
+      return children;
+    },
+    onChildrenChange(listener: (children: readonly ChildInfo[]) => void) {
+      childListeners.add(listener);
+      return () => {
+        childListeners.delete(listener);
+      };
+    },
+    tree() {
+      asked += 1;
+      return Promise.resolve(node());
+    },
+    addCloseGuard(guard: CloseGuard) {
+      guards.add(guard);
+      return () => {
+        guards.delete(guard);
+      };
+    }
+  } as unknown as Iwpc;
+  return {
+    iwpc,
+    childListeners,
+    guards,
+    asked: () => asked,
+    setChildren(ids) {
+      children = Object.freeze(
+        ids.map((windowId): ChildInfo => ({
+          windowId,
+          lifetime: 'bound',
+          peer: undefined as unknown as ChildInfo['peer']
+        }))
+      );
+      for (const listener of [...childListeners]) listener(children);
+    },
+    async ask() {
+      const signal = new AbortController().signal;
+      const answers = await Promise.all(
+        [...guards].map((guard) =>
+          Promise.resolve(guard({ from: ['root'], signal }))
+        )
+      );
+      return answers.every(Boolean);
+    }
+  };
+}

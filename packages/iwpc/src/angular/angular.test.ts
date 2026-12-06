@@ -29,9 +29,12 @@ import {
 import {
   injectBus,
   injectBusListener,
+  injectChildren,
+  injectCloseGuard,
   injectIwpc,
   injectParent,
-  injectPeerState
+  injectPeerState,
+  injectWindowTree
 } from '.';
 import type { Bus } from '../bus';
 import { implement } from '../contract';
@@ -42,6 +45,7 @@ import {
   childApi,
   events,
   fakePeer,
+  fakeTree,
   isDisposed,
   openNoopenerParent,
   parentApi,
@@ -518,5 +522,52 @@ describe('in a component (JIT, development mode)', () => {
     expect(errors).not.toHaveBeenCalled();
     pair.parent.close();
     pair.child.close();
+  });
+});
+
+describe('the window tree (#73)', () => {
+  it('injectChildren follows the signal and the children', () => {
+    const fake = fakeTree();
+    const iwpc = signal<Iwpc | null>(null);
+    const { result, unmount } = mount(() => injectChildren(iwpc));
+    expect(result()).toEqual([]);
+    iwpc.set(fake.iwpc);
+    TestBed.tick();
+    fake.setChildren(['a']);
+    expect(result().map((c) => c.windowId)).toEqual(['a']);
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('injectWindowTree shows the latest answer', async () => {
+    const fake = fakeTree();
+    const { result, unmount } = mount(() => injectWindowTree(fake.iwpc));
+    await tick();
+    expect(result()?.windowId).toBe('root');
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('injectCloseGuard holds the guard for the life of the context', async () => {
+    const fake = fakeTree();
+    const { unmount } = mount(() => injectCloseGuard(fake.iwpc, () => false));
+    expect(await fake.ask()).toBe(false);
+    unmount();
+    expect(fake.guards.size).toBe(0);
+  });
+
+  it('subscribes to nothing where PLATFORM_ID is not "browser"', () => {
+    TestBed.overrideProvider(PLATFORM_ID, { useValue: 'server' });
+    const fake = fakeTree();
+    const { result, unmount } = mount(() => ({
+      children: injectChildren(fake.iwpc),
+      tree: injectWindowTree(fake.iwpc),
+      guard: injectCloseGuard(fake.iwpc, () => false)
+    }));
+    expect(result.children()).toEqual([]);
+    expect(result.tree()).toBeUndefined();
+    expect(fake.guards.size).toBe(0);
+    expect(fake.asked()).toBe(0);
+    unmount();
   });
 });

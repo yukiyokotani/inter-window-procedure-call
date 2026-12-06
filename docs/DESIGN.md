@@ -442,7 +442,7 @@ Properties the model must establish (the verification work refines these):
 - **IdSpaces** — no call of a child page has the id of one of its
   `$/connect` attempts.
 
-## Window tree (#73; model checked; core and shell implemented)
+## Window tree (#73; model checked; core, shell, Web Lock liveness and bindings implemented)
 
 An application's windows form a tree: one root, the windows it opened or
 embeds, the windows those opened. This section is the protocol for that

@@ -14,3 +14,5 @@ export { peerStateStore } from './peerStateStore';
 export { busStore, onBus } from './busStore';
 export type { MaybeReadable } from './source';
 export type { ParentConnection } from '../binding';
+export { childrenStore, closeGuardStore, windowTreeStore } from './treeStores';
+export type { WindowTreeOptions } from '../binding';

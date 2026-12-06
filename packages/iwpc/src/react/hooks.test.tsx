@@ -4,13 +4,23 @@ import { renderToString } from 'react-dom/server';
 import * as v from 'valibot';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { useBus, useBusListener, useIwpc, useParent, usePeerState } from '.';
+import {
+  useBus,
+  useBusListener,
+  useChildren,
+  useCloseGuard,
+  useIwpc,
+  useParent,
+  usePeerState,
+  useWindowTree
+} from '.';
 import { defineContract, implement } from '../contract';
 import { createIwpc } from '../iwpc';
 import type { Iwpc } from '../iwpc';
 import type { Peer, PeerStatus, StateListener } from '../peer';
 import {
   fakePeer as scriptedPeer,
+  fakeTree,
   pendingParent,
   tick
 } from '../test-helpers/binding';
@@ -367,5 +377,70 @@ describe('#82: server render, disposed instances and the bus', () => {
       b.unmount();
       iwpc.dispose();
     }
+  });
+});
+
+describe('the window tree (#73)', () => {
+  it('useChildren re-renders when a child joins or leaves, [] without an instance', () => {
+    const fake = fakeTree();
+    const { result, rerender, unmount } = renderHook(
+      ({ iwpc }: { iwpc: Iwpc | null }) => useChildren(iwpc),
+      { initialProps: { iwpc: null as Iwpc | null } }
+    );
+    expect(result.current).toEqual([]);
+    rerender({ iwpc: fake.iwpc });
+    act(() => fake.setChildren(['a', 'b']));
+    expect(result.current.map((c) => c.windowId)).toEqual(['a', 'b']);
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('useWindowTree shows the latest answer', async () => {
+    const fake = fakeTree();
+    const { result, unmount } = renderHook(() => useWindowTree(fake.iwpc), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <StrictMode>{children}</StrictMode>
+      )
+    });
+    await waitFor(() => expect(result.current?.windowId).toBe('root'));
+    act(() => fake.setChildren(['a']));
+    await waitFor(() =>
+      expect(result.current?.children.map((c) => c.windowId)).toEqual(['a'])
+    );
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('useCloseGuard asks the latest guard while mounted, under StrictMode', async () => {
+    const fake = fakeTree();
+    const { rerender, unmount } = renderHook(
+      ({ dirty }: { dirty: boolean }) => useCloseGuard(fake.iwpc, () => !dirty),
+      {
+        initialProps: { dirty: true },
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <StrictMode>{children}</StrictMode>
+        )
+      }
+    );
+    expect(fake.guards.size).toBe(1);
+    expect(await fake.ask()).toBe(false);
+    rerender({ dirty: false });
+    expect(await fake.ask()).toBe(true);
+    unmount();
+    expect(fake.guards.size).toBe(0);
+  });
+
+  it('renders [] and undefined on the server, adding no guard', () => {
+    const fake = fakeTree();
+    function View() {
+      const children = useChildren(fake.iwpc);
+      const tree = useWindowTree(fake.iwpc);
+      useCloseGuard(fake.iwpc, () => false);
+      return (
+        <p>{`${children.length} ${tree === undefined ? 'undefined' : 'tree'}`}</p>
+      );
+    }
+    expect(renderToString(<View />)).toContain('0 undefined');
+    expect(fake.guards.size).toBe(0);
   });
 });

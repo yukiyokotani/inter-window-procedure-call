@@ -12,3 +12,5 @@ export type { UseParentReturn } from './useParent';
 export { usePeerState } from './usePeerState';
 export { useBus, useBusListener } from './useBus';
 export type { ParentConnection } from '../binding';
+export { useChildren, useCloseGuard, useWindowTree } from './useTree';
+export type { WindowTreeOptions } from '../binding';

@@ -2,7 +2,16 @@ import * as store from 'svelte/store';
 import { derived, get, writable } from 'svelte/store';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { busStore, iwpcStore, onBus, parentStore, peerStateStore } from '.';
+import {
+  busStore,
+  childrenStore,
+  closeGuardStore,
+  iwpcStore,
+  onBus,
+  parentStore,
+  peerStateStore,
+  windowTreeStore
+} from '.';
 import { implement } from '../contract';
 import { createIwpc } from '../iwpc';
 import type { Iwpc } from '../iwpc';
@@ -11,6 +20,7 @@ import {
   childApi,
   events,
   fakePeer,
+  fakeTree,
   isDisposed,
   openNoopenerParent,
   parentApi,
@@ -500,5 +510,57 @@ describe('busStore and onBus', () => {
     }
     await tick();
     expect(channels.open).toBe(0);
+  });
+});
+
+describe('the window tree (#73)', () => {
+  it('childrenStore follows the instance store and its children', () => {
+    const fake = fakeTree();
+    const iwpc = writable<Iwpc | null>(null);
+    const children = watch(childrenStore(iwpc));
+    expect(children.current()).toEqual([]);
+    iwpc.set(fake.iwpc);
+    fake.setChildren(['a']);
+    expect(children.current().map((c) => c.windowId)).toEqual(['a']);
+    children.stop();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('windowTreeStore asks while subscribed', async () => {
+    const fake = fakeTree();
+    const tree = windowTreeStore(fake.iwpc);
+    expect(fake.asked()).toBe(0);
+    const watched = watch(tree);
+    await tick();
+    expect(watched.current()?.windowId).toBe('root');
+    watched.stop();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('closeGuardStore holds the guard while subscribed', async () => {
+    const fake = fakeTree();
+    const guard = closeGuardStore(fake.iwpc, () => false);
+    expect(fake.guards.size).toBe(0);
+    const watched = watch(guard);
+    expect(watched.current()).toBe(true);
+    expect(await fake.ask()).toBe(false);
+    watched.stop();
+    expect(fake.guards.size).toBe(0);
+    // `get` subscribes for a moment: the guard is held only then.
+    expect(get(guard)).toBe(true);
+    expect(fake.guards.size).toBe(0);
+  });
+
+  it('with no `window` (a server render) they give their fallbacks', () => {
+    vi.stubGlobal('window', undefined);
+    const fake = fakeTree();
+    const children = watch(childrenStore(fake.iwpc));
+    const tree = watch(windowTreeStore(fake.iwpc));
+    const guard = watch(closeGuardStore(fake.iwpc, () => false));
+    expect(children.values).toEqual([[]]);
+    expect(tree.values).toEqual([undefined]);
+    expect(guard.values).toEqual([false]);
+    expect(fake.guards.size).toBe(0);
+    for (const watched of [children, tree, guard]) watched.stop();
   });
 });

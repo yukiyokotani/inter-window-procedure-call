@@ -46,6 +46,24 @@ windows); the API, the wire format and the guarantees are new, and there is
   compiler is needed to build the package). `@angular/core` is an optional
   peer dependency.
 - `@silurus/iwpc/testing`: `createMemoryTransportPair`.
+- The window tree (#73). Windows opened (`open()`) or attached (`attach()`)
+  are children of the window that opened them: `iwpc.windowId`, `path`,
+  `children`, `onChildrenChange` and `tree()` describe it. A child's
+  `lifetime` is `'bound'` (the default for `open()`: it closes when its
+  parent's page ends for good, and on its reload unless
+  `onParentReload: 'keep'`, which lets the next page `iwpc.adopt()` it) or
+  `'detached'` (the default for `attach()`: it becomes a root).
+  `peer.closeWindow()` and `iwpc.closeWindow()` close a window and its bound
+  descendants after asking each (`onCloseRequest`, `iwpc.addCloseGuard`),
+  or at once with `force`; `open()` and `attach()` reject with
+  `IwpcClosingError` during a close request. On the same origin a page's
+  end is noticed through a Web Lock it holds, also when its goodbye is
+  lost. The state machine is checked against `spec/tree/WindowTree.tla`.
+- Tree functions in every binding: `useChildren`, `useWindowTree`,
+  `useCloseGuard` (React, Vue), `createChildren`, `createWindowTree`,
+  `createCloseGuard` (Solid), `childrenStore`, `windowTreeStore`,
+  `closeGuardStore` (Svelte), `injectChildren`, `injectWindowTree`,
+  `injectCloseGuard` (Angular).
 - Contract types that work in generic code (`Peer<C>` for a constrained `C`,
   `Implementation<C>` widening to `Implementation<ContractDefinition>`), and
   contracts that cannot work at run time are rejected up front: hand-written
