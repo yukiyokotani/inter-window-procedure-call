@@ -62,6 +62,20 @@ export class IwpcHandshakeError extends IwpcError {
   override name = 'IwpcHandshakeError';
 }
 
+/**
+ * `open()` or `attach()` while this window takes part in a close request
+ * (T4 of the window tree): a window being asked to close opens nothing.
+ * Try again once the request is over.
+ */
+export class IwpcClosingError extends IwpcError {
+  override name = 'IwpcClosingError';
+  constructor(
+    message = 'This window is taking part in a close request; it opens no window until the request is over'
+  ) {
+    super(message);
+  }
+}
+
 /** `-32601`: the other window has no handler for the method. */
 export class IwpcMethodNotFoundError extends IwpcError {
   override name = 'IwpcMethodNotFoundError';

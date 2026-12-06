@@ -39,6 +39,12 @@ import {
 } from './errors';
 import type { IwpcError } from './errors';
 import type { Transport } from './transport';
+import type {
+  CloseResult,
+  CloseWindowOptions,
+  Lifetime,
+  WindowId
+} from './tree/types';
 import {
   ErrorCode,
   ReservedMethod,
@@ -106,6 +112,31 @@ export interface Peer<
   onStateChange(listener: StateListener): () => void;
   /** Sends `$/bye` if connected, rejects pending calls, aborts handlers. Idempotent. */
   close(): void;
+  /**
+   * The other window's id in the window tree, once it said hello; for
+   * `parent()` peers, the parent's. `undefined` for `connect()` peers.
+   */
+  readonly windowId: WindowId | undefined;
+  /**
+   * `open()` / `attach()` peers: whether the child closes with this window
+   * (`'bound'`) or outlives it (`'detached'`). `parent()` peers: this
+   * window's own binding to the parent. `undefined` for `connect()` peers.
+   */
+  readonly lifetime: Lifetime | undefined;
+  /**
+   * `open()` / `attach()` peers only: asks the child's closing set (the
+   * child and its bound descendants) to close, leaves first; any of them
+   * may refuse (`onCloseRequest`), and then nothing closes. With
+   * `force: true` nothing is asked. Rejects with `TypeError` on other peers.
+   */
+  closeWindow(options?: CloseWindowOptions): Promise<CloseResult>;
+}
+
+/** The window tree's side of a peer (`Peer.windowId`, `lifetime`, `closeWindow`). */
+export interface PeerTreeApi {
+  windowId(): WindowId | undefined;
+  lifetime(): Lifetime | undefined;
+  closeWindow(options?: CloseWindowOptions): Promise<CloseResult>;
 }
 
 export interface PeerConfig<R extends ContractDefinition> {
@@ -174,6 +205,27 @@ export interface PeerHandle<R extends ContractDefinition> {
    * listeners and `close()` are the connection's (#82, finding 5).
    */
   facade<C extends ContractDefinition>(remote: C, timeout?: number): Peer<C>;
+  /** The window tree's use of this peer's sessions (`src/tree`). */
+  readonly tree: TreeLink;
+  /** Gives the peer its tree properties (set once, by `createIwpc`). */
+  setTreeApi(api: PeerTreeApi): void;
+}
+
+/**
+ * What the window tree sees of a peer: its sessions start and end, and the
+ * `$/tree` messages on the current one, in order (E1 of `WindowTree.tla`).
+ */
+export interface TreeLink {
+  /** Sends a `$/tree` message on the current session; dropped when there is none. */
+  send(params: JsonRpcParams): void;
+  /** One listener: session up / down, and `$/tree` messages on it. */
+  listen(listener: TreeLinkListener | undefined): void;
+}
+
+export interface TreeLinkListener {
+  /** A session started (`true`) or ended (`false`). */
+  session(up: boolean): void;
+  message(params: JsonRpcParams | undefined): void;
 }
 
 /**
@@ -230,7 +282,12 @@ export function createPeer<R extends ContractDefinition>(
     facade: (remote, timeout) => shell.facade(remote, timeout),
     close: () => shell.dispose(),
     suspend: () => shell.feedLifecycle('suspend'),
-    resume: () => shell.feedLifecycle('resume')
+    resume: () => shell.feedLifecycle('resume'),
+    tree: {
+      send: (params) => shell.treeSend(params),
+      listen: (listener) => shell.treeListen(listener)
+    },
+    setTreeApi: (api) => shell.setTreeApi(api)
   };
 }
 
@@ -296,6 +353,11 @@ class PeerShell<R extends ContractDefinition> {
   #nextCall = 1;
   readonly #handlers = new Map<HandlerRef, HandlerEntry>();
   readonly #listeners = new Set<StateListener>();
+  #treeApi: PeerTreeApi | undefined;
+
+  /** The window tree's listener, and the session it last heard of. */
+  #tree: TreeLinkListener | undefined;
+  #treeSession: TransportId | null = null;
 
   #resolveReady: (peer: Peer<R>) => void = () => {};
   #rejectReady: (error: unknown) => void = () => {};
@@ -365,6 +427,7 @@ class PeerShell<R extends ContractDefinition> {
         // Obligation 1: every effect of this step, in order, before the
         // next event is taken from the queue.
         for (const effect of effects) this.#execute(effect, event);
+        this.#noticeSession();
         if (event.type === 'handshakeReceived' && event.offered !== undefined) {
           // Obligation 5: an offer `step` did not open in this step is
           // forgotten without closing it.
@@ -485,9 +548,14 @@ class PeerShell<R extends ContractDefinition> {
         this.#deliverNotification(effect.method, effect.params);
         return;
       case 'deliverTree':
-        // Nothing in this release sends `$/tree`; the window tree's shell
-        // consumes it (#73). Until then a `$/tree` message is ignored, as a
-        // newer peer's would be.
+        // `step` delivers only from the current session (E1). The tree
+        // heard of that session's start after the step that opened it.
+        if (this.#tree === undefined) return;
+        try {
+          this.#tree.message(effect.params);
+        } catch (error) {
+          rethrow(error);
+        }
         return;
       case 'protocolError':
         this.#reportProtocolError(
@@ -1004,6 +1072,36 @@ class PeerShell<R extends ContractDefinition> {
     }
   }
 
+  /**
+   * After each step: tell the tree when the current session changed (a
+   * session ending and the next starting in one step are two calls).
+   */
+  #noticeSession(): void {
+    const now = currentTransport(this.#state);
+    if (now === this.#treeSession) return;
+    const listener = this.#tree;
+    const had = this.#treeSession !== null;
+    this.#treeSession = now;
+    if (listener === undefined) return;
+    try {
+      if (had) listener.session(false);
+      if (now !== null) listener.session(true);
+    } catch (error) {
+      rethrow(error);
+    }
+  }
+
+  treeSend(params: JsonRpcParams): void {
+    this.#feed({ type: 'treeSend', params });
+  }
+
+  treeListen(listener: TreeLinkListener | undefined): void {
+    this.#tree = listener;
+    if (listener !== undefined && this.#treeSession !== null) {
+      listener.session(true);
+    }
+  }
+
   // -------------------------------------------------------------------------
   // Lifecycle
 
@@ -1044,6 +1142,10 @@ class PeerShell<R extends ContractDefinition> {
   // -------------------------------------------------------------------------
   // The user-facing object
 
+  setTreeApi(api: PeerTreeApi): void {
+    this.#treeApi ??= api;
+  }
+
   facade<C extends ContractDefinition>(
     remote: C,
     timeout: number | undefined
@@ -1077,6 +1179,7 @@ class PeerShell<R extends ContractDefinition> {
       }
     }
     const readStatus = (): PeerStatus => this.#status;
+    const treeApi = (): PeerTreeApi | undefined => this.#treeApi;
     const peer = {
       call: Object.freeze(call),
       notify: Object.freeze(notify),
@@ -1091,7 +1194,23 @@ class PeerShell<R extends ContractDefinition> {
           this.#listeners.delete(entry);
         };
       },
-      close: (): void => this.dispose()
+      close: (): void => this.dispose(),
+      get windowId(): WindowId | undefined {
+        return treeApi()?.windowId();
+      },
+      get lifetime(): Lifetime | undefined {
+        return treeApi()?.lifetime();
+      },
+      closeWindow: (options?: CloseWindowOptions): Promise<CloseResult> => {
+        const api = treeApi();
+        return api === undefined
+          ? Promise.reject(
+              new TypeError(
+                'closeWindow(): only peers from open() or attach() can close their window'
+              )
+            )
+          : api.closeWindow(options);
+      }
     };
     // `call` and `notify` are built from the contract's keys at run time;
     // their types come from `CallApi` / `NotifyApi` of the same contract.

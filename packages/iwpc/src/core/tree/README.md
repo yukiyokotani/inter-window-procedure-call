@@ -46,3 +46,23 @@ keeps these. They are what the model assumes of the environment.
    the order requests arrived in, which the rejoin order relies on.
 9. **A child that reported `closed` is dropped:** `dropChild` disposes its
    peer, rejecting calls to it (CallsSettle).
+
+### Where the shell keeps them
+
+The shell is `src/tree/shell.ts` (one `TreeShell` per `createIwpc`), fed by
+`src/peer.ts` (`PeerHandle.tree`: a peer's sessions and the `$/tree`
+messages on the current one) and `src/iwpc.ts`. Each obligation is marked
+`Obligation <n>` in the code, and `src/tree/shell.test.ts` has one
+`describe` per obligation.
+
+| #   | Where                                                                                                                                                                                                                             |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `addChild` / `setParent`: `childLinked` when a child's session comes up, `parentLinked` when the parent's `link` arrives on it; `childEnded` / `parentEnded` once per session, whether the session ends or the peer closes first. |
+| 2   | `PeerShell.#noticeSession` and `deliverTree` (`peer.ts`): a session change is reported before any message on it; `treeSend` is dropped while no session is up.                                                                    |
+| 3   | `#closeSelf` sets `#ending`; `#fire` runs no further event and ends the page (`endPage`: dispose saying `gone`, then `window.close()`). The parent removes an `iframe` or closes a popup on `dropChild`.                          |
+| 4   | `writeParent` after every step; `resumedTreeState` in the constructor.                                                                                                                                                            |
+| 5   | `goodbye(gone)` before the peers close: `true` from `dispose()` and `closeWindow()`, `false` from `pagehide`. A parent window seen closed (`watchClosed`) also counts as `gone`.                                                  |
+| 6   | `#armTimer`: adopt uses the `adoptTimeout` the parent sent; give-up uses the child's. A window known closed settles a forced close (and ends a wait) at once.                                                                     |
+| 7   | `refuseWhileHeld` in `open()`, `attach()` and `adopt()` (`iwpc.ts`).                                                                                                                                                              |
+| 8   | `requestId(windowId, n)`.                                                                                                                                                                                                         |
+| 9   | `#dropChild`: `handle.gone('windowClosed')`, which rejects the peer's calls.                                                                                                                                                      |

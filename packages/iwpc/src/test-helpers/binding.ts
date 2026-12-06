@@ -123,7 +123,11 @@ export function openNoopenerParent(): {
   const child = parentIwpc.open(`${window.location.origin}/child/`, {
     remote: childApi,
     noopener: true,
-    handshakeTimeout: 5000
+    handshakeTimeout: 5000,
+    // A bound child (the default) closes when this page ends (the window
+    // tree, #73); the binding tests reload the parent and expect the child
+    // to look for the next page, which is what a detached child does.
+    lifetime: 'detached'
   });
   child.catch(() => {});
   const url = new URL(String(opened.mock.calls.at(-1)?.[0]));
