@@ -193,17 +193,18 @@ DeepCalls first had two calls on each side: TLC passed 10 million distinct
 states with 5 million still queued after an hour, past the nightly job's
 budget, so the child makes one call. `pnpm test:model:deep` runs the explorer
 on every deep config except DeepCalls and DeepBfcache: the explorer keeps
-every world in memory, and 2.9 million states ran out of a 12 GB heap
-(DeepParentReload's 2.1 million fit; the four run in about 4 minutes).
+every world in memory, and DeepBfcache ran out of a 12 GB heap at 2.9
+million states (DeepHeartbeatChild's 2.4 million fit; the seven, with the two
+tree deep configs, run in about 8 minutes).
 
 | config                                | what it raises                                      | MaxEpoch | MaxParentEpoch | MaxAttempts | MaxSends | ParentCalls | ChildCalls | MaxFaults | MaxFreezes | distinct states | depth | TLC time |
 | ------------------------------------- | --------------------------------------------------- | -------- | -------------- | ----------- | -------- | ----------- | ---------- | --------- | ---------- | --------------- | ----- | -------- |
-| `deep/IwpcDeepEpochs.cfg`             | three child page loads                              | 3        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | 80,017          | 28    | 10 s     |
-| `deep/IwpcDeepCalls.cfg`              | two concurrent parent calls, with a fault           | 1        | 1              | 1           | 1        | 2           | 1          | 1         | 0          | 3,817,725       | 25    | 766 s    |
-| `deep/IwpcDeepParentReload.cfg`       | parent reload with calls both ways                  | 1        | 2              | 2           | 2        | 1           | 1          | 0         | 0          | 2,099,067       | 33    | 546 s    |
-| `deep/IwpcDeepParentReloadFaults.cfg` | parent reload with a lost or duplicated message     | 1        | 2              | 2           | 2        | 0           | 0          | 1         | 0          | 1,140           | 17    | 1 s      |
-| `deep/IwpcDeepHeartbeatChild.cfg`     | heartbeat on both sides, a child call               | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | 1,442,258       | 33    | 287 s    |
-| `deep/IwpcDeepBfcache.cfg`            | two freezes with calls both ways                    | 1        | 1              | 3           | 1        | 1           | 1          | 0         | 2          | 6,935,069       | 30    | 2849 s   |
+| `deep/IwpcDeepEpochs.cfg`             | three child page loads                              | 3        | 1              | 2           | 1        | 1           | 0          | 0         | 0          | 165,828         | 29    | 123 s    |
+| `deep/IwpcDeepCalls.cfg`              | two concurrent parent calls, with a fault           | 1        | 1              | 1           | 1        | 2           | 1          | 1         | 0          | 4,902,441       | 27    | 2308 s   |
+| `deep/IwpcDeepParentReload.cfg`       | parent reload with calls both ways                  | 1        | 2              | 2           | 2        | 1           | 1          | 0         | 0          | 1,404,491       | 33    | 860 s    |
+| `deep/IwpcDeepParentReloadFaults.cfg` | parent reload with a lost or duplicated message     | 1        | 2              | 2           | 2        | 0           | 0          | 1         | 0          | 2,523           | 18    | 5 s      |
+| `deep/IwpcDeepHeartbeatChild.cfg`     | heartbeat on both sides, a child call               | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | 2,391,621       | 37    | 1679 s   |
+| `deep/IwpcDeepBfcache.cfg`            | two freezes with calls both ways                    | 1        | 1              | 3           | 1        | 1           | 1          | 0         | 2          | 11,202,094      | 32    | 6191 s   |
 | `deep/IwpcDeepChildCalls.cfg`         | two `$/connect` sends per attempt, a child call     | 2        | 1              | 2           | 2        | 0           | 1          | 0         | 0          | 875,593         | 37    | 775 s    |
 | `deep/IwpcDeepFaults.cfg`             | two `$/connect` sends per attempt, with a fault     | 2        | 1              | 2           | 2        | 1           | 0          | 1         | 0          | 1,411,831       | 32    | 740 s    |
 | `deep/IwpcDeepHeartbeatChildOnly.cfg` | two child page loads, child heartbeat, a child call | 2        | 1              | 2           | 1        | 0           | 1          | 0         | 0          | 1,221,442       | 36    | 604 s    |
