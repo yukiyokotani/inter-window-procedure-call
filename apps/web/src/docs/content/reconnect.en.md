@@ -7,6 +7,8 @@ The `Peer` you hold stays the same object when the other window reloads. This pa
 - The new child page connects again, as the child always starts the handshake. It gets a new session and a new `MessagePort`.
 - The parent's peer goes `connected` → `reconnecting` → `connected`. You do not reopen anything.
 
+A child that is reconnecting keeps trying, with a new attempt every `handshakeTimeout`, until the parent answers, the parent page says goodbye, or you dispose it. A parent tab that was frozen or busy for a while is found again. Only the first connection gives up after `handshakeTimeout`.
+
 Calls are not queued or replayed. A call made while the peer is `reconnecting` rejects at once with `IwpcConnectionLostError`.
 
 <!-- example: reload.ts -->

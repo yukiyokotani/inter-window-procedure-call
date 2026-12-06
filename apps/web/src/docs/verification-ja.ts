@@ -102,7 +102,10 @@ export const CONFIGS_JA: Record<string, string> = {
     '双方向の同時呼び出し。$/connect の試行は 1 ページにつき 1 回、送信も 1 回。',
   'IwpcHeartbeat.cfg':
     'ハートビートあり（切れたリンクや消えた相手に気づく）。親からの呼び出し 1 回。',
-  'IwpcHeartbeatChild.cfg': 'ハートビートあり。子ページごとに呼び出し 1 回。',
+  'IwpcHeartbeatParent.cfg':
+    'ハートビートは親側だけ（#35）。親のタイムアウトで子も追従しなければならない。親からの呼び出し 1 回。',
+  'IwpcHeartbeatChild.cfg':
+    'ハートビートは子側だけ。子ページごとに呼び出し 1 回。両側で有効にした場合は deep/IwpcDeepHeartbeatChild.cfg。',
   'IwpcFaults.cfg':
     'セッションのメッセージが 1 通、消失または重複する。親からの呼び出し 1 回。',
   'IwpcFaultsChild.cfg':
@@ -119,9 +122,11 @@ export const CONFIGS_JA: Record<string, string> = {
     'ピン留めされた親（sandbox 付き iframe）。子がリロードや凍結をしても、最初のページにしか応じない。',
   'deep/IwpcDeepBfcache.cfg': '凍結 2 回と、双方向の呼び出し。',
   'deep/IwpcDeepCalls.cfg':
-    '両側で同時に 2 つずつの呼び出し、障害 1 回、子ページは 1 つ。',
+    '親からの同時呼び出し 2 つと子からの呼び出し 1 つ、障害 1 回、子ページは 1 つ。',
   'deep/IwpcDeepEpochs.cfg':
     '子ページの読み込み 3 回、試行 2 回、親からの呼び出し 1 回。',
+  'deep/IwpcDeepHeartbeatChild.cfg':
+    'ハートビートは両側。子ページごとに呼び出し 1 回（R19 の追加で通常の構成には大きくなりすぎた IwpcHeartbeatChild.cfg。状態数は約 140 万）。',
   'deep/IwpcDeepParentReload.cfg':
     '親のリロードに、双方向の呼び出しと、1 試行あたり 2 回の送信を組み合わせる。',
   'deep/IwpcDeepParentReloadFaults.cfg':

@@ -7,6 +7,8 @@
 - 新しい子ページが接続し直します。ハンドシェイクを始めるのは常に子だからです。新しいセッションと新しい `MessagePort` が割り当てられます。
 - 親側のピアは `connected` → `reconnecting` → `connected` と遷移します。開き直す必要はありません。
 
+再接続中の子は、親が応答するか、親ページが終了を通知するか、利用側が dispose するまで、`handshakeTimeout` ごとに新しい試行を続けます。しばらく凍結されていたり処理が詰まっていたりした親のタブも、あらためて見つけられます。`handshakeTimeout` で諦めるのは、最初の接続だけです。
+
 呼び出しがキューに積まれたり、再送されたりすることはありません。ピアが `reconnecting` の間に行った呼び出しは、ただちに `IwpcConnectionLostError` で reject されます。
 
 <!-- example: reload.ts -->

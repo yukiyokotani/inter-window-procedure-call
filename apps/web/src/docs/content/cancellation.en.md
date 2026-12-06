@@ -29,4 +29,6 @@ A call ends through one of four things, whichever comes first: its response, its
 
 If the other window disappears without a trace, for example a crashed tab in `noopener` mode, nothing announces it. The call then ends at its timeout. The default is 30 s; set `timeout` on `createIwpc` for all calls of a window, or per call.
 
-To notice a dead connection before a call times out, turn on the heartbeat with `heartbeat: { interval, timeout }` on a connection. When the heartbeat times out the session ends, pending calls reject with `IwpcConnectionLostError`, and a child starts to reconnect.
+To notice a dead connection before a call times out, turn on the heartbeat with `heartbeat: { interval, timeout }` on a connection. It may run on one side only: the side whose heartbeat gives up on the session tells the other side, and the two reconnect once both run again. Pending calls reject with `IwpcConnectionLostError`.
+
+The timeout counts only once a ping has gone unanswered for `timeout - interval`. A page whose timers ran late, such as a background tab or one in a long task, first reads the answers that arrived in the meantime, so throttling alone does not end a healthy session. A side that was only slow is reconnected, not lost.

@@ -27,6 +27,7 @@ Schemas may validate asynchronously. A schema that throws counts as a failed val
 - `params` must accept an object or an array (JSON-RPC by-name or by-position). A procedure without input omits `params` and is called with no argument.
 - Method names may not start with `$/`. That prefix is reserved for the protocol's own messages.
 - A contract for a [bus](doc:bus) holds notifications only.
+- Only `defineContract` makes a contract; a hand-written object is a compile error. From JavaScript, or through a cast, the same checks run again at run time: `open`, `attach`, `connect` and `parent` reject with a `TypeError` for a `remote` that is not a valid contract, before any window opens or message is sent. `bus()` and `createIwpc()` throw one for an invalid bus contract or `serve`.
 
 ## How values travel {#structured-clone}
 
