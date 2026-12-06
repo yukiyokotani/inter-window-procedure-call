@@ -13,13 +13,13 @@ function Page() {
       snippet={SNIPPET}
       intro={tr(
         <>
-          The same fan-out. Each child opens with{' '}
+          The same notification to every child. Each child opens with{' '}
           <code className='font-mono'>noopener</code> and has its own
           BroadcastChannel session, usually on its own event loop, so a stalled
           child does not block the parent or the other children.
         </>,
         <>
-          同じ一斉通知です。子はそれぞれ{' '}
+          通知の送り方は同じです。子はそれぞれ{' '}
           <code className='font-mono'>noopener</code> で開かれ、専用の
           BroadcastChannel
           セッションを持ちます。多くの場合イベントループも別なので、1

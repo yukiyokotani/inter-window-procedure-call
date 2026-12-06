@@ -50,8 +50,8 @@ const ideas: Idea[] = [
   {
     label: 'Call',
     title: {
-      en: 'Await a function that runs in another window',
-      ja: '別のウィンドウの関数を await で呼び出し'
+      en: 'Calls with return values, without postMessage code',
+      ja: 'postMessage のコードを書かずに、戻り値のある呼び出し'
     },
     description: tr(
       <>
@@ -99,18 +99,18 @@ const ideas: Idea[] = [
     description: tr(
       <>
         When the other window reloads or closes, calls that were in flight
-        reject with <code className={CODE}>IwpcConnectionLostError</code>. After
-        a reload, the same <code className={CODE}>Peer</code> object you hold
-        connects again. A timeout or an abort also reaches the handler in the
-        other window.
+        reject with an error and do not stay pending. When a child reloads, the{' '}
+        <code className={CODE}>Peer</code> object the parent holds stays the
+        same and connects to the new page. When the parent page reloads, the
+        child&apos;s <code className={CODE}>Peer</code> closes, and the child
+        connects to the new page with a new one.
       </>,
       <>
-        相手のウィンドウがリロードされたり閉じられたりすると、途中だった呼び出しは{' '}
-        <code className={CODE}>IwpcConnectionLostError</code>{' '}
-        で終わります。リロードの場合は、手元の同じ{' '}
+        相手のウィンドウがリロードされたり閉じられたりすると、応答待ちだった呼び出しはエラーで終わり、待ち続けることはありません。子がリロードされた場合は、親が持っている{' '}
         <code className={CODE}>Peer</code>{' '}
-        オブジェクトが再接続します。タイムアウトと abort
-        は、相手側のハンドラーにも伝わります。
+        オブジェクトが、そのまま新しいページにつながり直します。親ページがリロードされた場合は、子側の{' '}
+        <code className={CODE}>Peer</code> は閉じ、子は新しい{' '}
+        <code className={CODE}>Peer</code> で新しいページに接続します。
       </>
     )
   },
@@ -166,7 +166,7 @@ const demos: Demo[] = [
   },
   {
     id: 'fanout',
-    title: { en: 'Broadcast to all', ja: '全ウィンドウへの通知' },
+    title: { en: 'Notify every child', ja: 'すべての子への通知' },
     subtitle: { en: 'one notify per peer', ja: 'ピアごとに notify' },
     icon: Megaphone,
     description: {
@@ -289,8 +289,8 @@ function Verification() {
         </h2>
         <p className='max-w-2xl text-sm leading-relaxed text-muted-foreground'>
           {tr(
-            'What is verified is a model of the protocol, within fixed bounds. The implementation is tested against that model and is not itself proven.',
-            '検証の対象はプロトコルのモデルで、範囲には上限があります。実装はテストでモデルと突き合わせており、実装そのものの証明はしていません。'
+            'What is verified is a model of the protocol, within fixed bounds. The implementation is tested against that model.',
+            '検証の対象はプロトコルのモデルで、範囲には上限があります。実装は、テストでこのモデルと突き合わせています。'
           )}
         </p>
       </div>
@@ -307,14 +307,16 @@ function Verification() {
                 another call.
               </li>
               <li>
-                After the other window reloads, the two sides are connected
-                again or the connection is closed. They do not stay stuck in
-                between.
+                After the other window reloads, the two sides are connected to
+                each other again or the connection is closed. They do not stay
+                in a state where both show connected and no message gets
+                through.
               </li>
               <li>A request delivered twice runs its handler once.</li>
               <li>
                 When the caller times out or aborts, the handler on the other
-                side is told.
+                side is told through its{' '}
+                <code className={CODE}>ctx.signal</code> and can stop its work.
               </li>
               <li>
                 A disposed peer leaves no unanswered call and no timer behind,
@@ -327,7 +329,7 @@ function Verification() {
                 遅れて届いた応答や重複した応答が、別の呼び出しの結果として扱われることはありません。
               </li>
               <li>
-                相手のウィンドウがリロードされたあとは、再びつながるか、接続が閉じるかのどちらかになります。その中間で止まったままにはなりません。
+                相手のウィンドウがリロードされたあとは、両側がつながり直すか、接続が閉じるかのどちらかになります。両側とも接続済みなのにメッセージが届かない、という状態で止まることはありません。
               </li>
               <li>
                 同じリクエストが 2 回届いても、ハンドラーが実行されるのは 1
@@ -335,7 +337,9 @@ function Verification() {
               </li>
               <li>
                 呼び出し側がタイムアウトするか abort
-                すると、相手側のハンドラーにそれが伝わります。
+                すると、相手側のハンドラーに{' '}
+                <code className={CODE}>ctx.signal</code>{' '}
+                で伝わり、ハンドラーは処理を打ち切れます。
               </li>
               <li>
                 dispose
@@ -493,7 +497,7 @@ function Demos() {
         <h2 className={HEADING}>
           {tr(
             'Three demos, each in two connection modes',
-            '3 つのデモを、それぞれ 2 つの接続モードで'
+            '2 つの接続モードで試せる 3 つのデモ'
           )}
         </h2>
         <p className='max-w-2xl text-sm leading-relaxed text-muted-foreground'>

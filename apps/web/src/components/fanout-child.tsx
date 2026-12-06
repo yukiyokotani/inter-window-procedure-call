@@ -32,7 +32,7 @@ export function FanoutChildBody({ session, contract, snippet }: Props) {
 
   return (
     <WindowFrame
-      title={tr('Broadcast listener', '通知を受け取る側')}
+      title={tr('Notification receiver', '通知を受け取る側')}
       role='Child'
       session={session}
       status={state}

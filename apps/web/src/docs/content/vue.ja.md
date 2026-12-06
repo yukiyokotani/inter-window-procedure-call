@@ -10,7 +10,7 @@
 | `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`。それぞれ computed ref です。`state` は、ピアができる前は `'connecting'`、接続に失敗した場合は `'closed'` です。                                               |
 | `usePeerState(peer)`                    | ピアの状態を持つ ref。ピアがない間は `undefined` です。                                                                                                                                 |
 | `useBus(iwpc, name, contract)`          | インスタンスがある間は `Bus`、それ以外は `null` を持つ shallow ref。`name` には ref も渡せます。                                                                                        |
-| `useBusListener(bus, method, listener)` | スコープが生きている間、バスの通知 1 つを購読します。                                                                                                                                   |
+| `useBusListener(bus, method, listener)` | スコープが終了するまで、バスの通知 1 つを購読します。                                                                                                                                   |
 
 ## インスタンスと破棄 {#instance}
 

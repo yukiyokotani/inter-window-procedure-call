@@ -106,7 +106,7 @@ function ConnectionPill({ status }: { status: Status }) {
   return (
     <Badge variant='destructive' className='gap-1.5'>
       <WifiOff className='size-3' />
-      {tr('Disconnected', '切断')}
+      {tr('Closed', 'クローズ済み')}
     </Badge>
   );
 }

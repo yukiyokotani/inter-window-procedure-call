@@ -56,7 +56,7 @@ export function FanoutParentBody({
 
   return (
     <WindowFrame
-      title={tr('Broadcast to all', '全ウィンドウへの通知')}
+      title={tr('Notify every child', 'すべての子への通知')}
       role='Parent'
       session={session}
       status={null}
@@ -78,7 +78,7 @@ export function FanoutParentBody({
             </div>
             <div className='flex flex-col gap-1 text-right'>
               <span className='font-mono text-xs uppercase tracking-widest text-muted-foreground'>
-                {tr('Broadcasts sent', '通知した回数')}
+                {tr('Notifications sent', '通知した回数')}
               </span>
               <span className='font-mono text-3xl font-semibold tabular-nums'>
                 {broadcastCount}
@@ -96,7 +96,7 @@ export function FanoutParentBody({
               disabled={children.length === 0}
             >
               <Megaphone className='size-4' />
-              {tr('Broadcast +1 to ALL children', 'すべての子に +1 を通知')}
+              {tr('Send +1 to ALL children', 'すべての子に +1 を通知')}
             </Button>
           </div>
           {children.length > 0 && (
@@ -110,7 +110,7 @@ export function FanoutParentBody({
             {tr(
               <>
                 Open several popups, arrange them so that all are visible, and
-                click <em>Broadcast</em>. One click increments the counter in
+                click <em>Send +1</em>. One click increments the counter in
                 every child.
               </>,
               'ポップアップを複数開き、すべて見えるように並べてから通知のボタンを押してください。1 回のクリックで、すべての子のカウンターが増えます。'

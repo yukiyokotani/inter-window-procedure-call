@@ -7,10 +7,8 @@ A contract is an object of procedures. Each procedure may have a `params` schema
 The receiver validates. The sender does not.
 
 - The window that receives a request validates `params` before the handler runs. The handler gets the schema's output type, with defaults and transforms applied.
-- The window that made the call validates `result` when the response arrives, and the promise resolves with the schema's output type.
+- The window that made the call validates `result` when the response arrives, and the promise resolves with the schema's output type. The window that ran the handler does not validate the return value before sending it.
 - The sender passes the schema's input type and sends it as is. A peer that sends wrong data, by mistake or on purpose, is stopped by the receiver's own check.
-
-A handler's return value is not validated before it is sent. The caller validates it.
 
 ## When validation fails {#failures}
 
@@ -24,8 +22,9 @@ Schemas may validate asynchronously. A schema that throws counts as a failed val
 
 ## Rules for procedures {#rules}
 
-- `params` must accept an object or an array (JSON-RPC by-name or by-position). A procedure without input omits `params` and is called with no argument.
-- Method names may not start with `$/`. That prefix is reserved for the protocol's own messages.
+- `params` must accept an object or an array (JSON-RPC by-name or by-position). A schema whose input is `any`, `unknown` or a function is rejected. A procedure without input omits `params` and is called with no argument.
+- A method name is a string. These names are rejected: the empty string, a name that starts with `$/` (the prefix is reserved for the protocol's own messages), `__proto__`, `then` (it would make `peer.call` a thenable, so `await peer.call` would send a request), and a name that reads as a number.
+- A name or a `params` schema that breaks these rules is a compile error where the types can see it, and a `TypeError` from `defineContract` otherwise.
 - A contract for a [bus](doc:bus) holds notifications only.
 - Only `defineContract` makes a contract; a hand-written object is a compile error. From JavaScript, or through a cast, the same checks run again at run time: `open`, `attach`, `connect` and `parent` reject with a `TypeError` for a `remote` that is not a valid contract, before any window opens or message is sent. `bus()` and `createIwpc()` throw one for an invalid bus contract or `serve`.
 

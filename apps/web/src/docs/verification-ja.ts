@@ -83,12 +83,12 @@ export const PROPERTIES_JA: Record<
   },
   GiveUpReachesHandler: {
     says: '呼び出し側がタイムアウトか abort で呼び出しを打ち切ると、メッセージが失われない限り、相手側のそのハンドラーはいずれ abort されます。',
-    harm: 'タイムアウトのたびに再試行する呼び出し側がいると、相手側には終わらないハンドラーが積み上がり、セッションが終わるまでメモリ、タイマー、処理を抱え続けます（#43）。',
+    harm: 'タイムアウトのたびに再試行する呼び出し側がいると、相手側には終わらないハンドラーが積み上がり、セッションが終わるまでメモリ、タイマー、処理を抱え続けます。',
     mutant: '`MutantTimeoutNoCancel`: タイムアウト時に `$/cancel` を送らない。'
   },
   IdSpaces: {
     says: '子ページの呼び出しが、そのページの `$/connect` の試行と同じ id を持つことはありません。',
-    harm: '`iwpc.connect`（トランスポートが 1 本）で、子が呼び出しへの応答を `$/connect` の結果として受け取る。呼び出しと ping が 1 回おきにタイムアウトします（#38）。',
+    harm: '`iwpc.connect`（トランスポートが 1 本）で、子が呼び出しへの応答を `$/connect` の結果として受け取る。呼び出しと ping が 1 回おきにタイムアウトします。',
     mutant:
       '`MutantSharedIdSpace`: `$/connect` の id を、呼び出しの id と同じ形式の `<epoch>:<attempt>` にする。'
   }
@@ -104,7 +104,7 @@ export const CONFIGS_JA: Record<string, string> = {
   'IwpcHeartbeat.cfg':
     'ハートビートあり（切れたリンクや消えた相手に気づく）。親からの呼び出し 1 回。',
   'IwpcHeartbeatParent.cfg':
-    'ハートビートは親側だけ（#35）。親のタイムアウトで子も追従しなければならない。親からの呼び出し 1 回。',
+    'ハートビートは親側だけ。親のタイムアウトで子も追従しなければならない。親からの呼び出し 1 回。',
   'IwpcHeartbeatChild.cfg':
     'ハートビートは子側だけ。子ページごとに呼び出し 1 回。両側で有効にした場合は deep/IwpcDeepHeartbeatChild.cfg。',
   'IwpcFaults.cfg':

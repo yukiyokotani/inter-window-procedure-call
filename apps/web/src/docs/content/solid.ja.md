@@ -10,7 +10,7 @@
 | `createParent(iwpc, { remote, … })`        | `{ peer, state, error }`。それぞれアクセサーです。`state` は、ピアができる前は `'connecting'`、接続に失敗した場合は `'closed'` です。                  |
 | `createPeerState(peer)`                    | ピアの状態を返すアクセサー。ピアがない間は `undefined` です。                                                                                          |
 | `createBus(iwpc, name, contract)`          | インスタンスがある間は `Bus`、それ以外は `null` を返すアクセサー。`name` にはアクセサーも渡せます。                                                    |
-| `createBusListener(bus, method, listener)` | オーナーが生きている間、バスの通知 1 つを購読します。                                                                                                  |
+| `createBusListener(bus, method, listener)` | オーナーが破棄されるまで、バスの通知 1 つを購読します。                                                                                                |
 
 ## インスタンスと破棄 {#instance}
 

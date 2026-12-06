@@ -1,4 +1,4 @@
-`@silurus/iwpc/testing` は `createMemoryTransportPair()` をエクスポートしています。インメモリのパイプの両端を返す関数です。両端を `iwpc.connect(…, { role })` でつなぐと、ブラウザーのウィンドウやポップアップなしで、ハンドラーとコントラクトを実際のプロトコルに通して動かせます。
+`@silurus/iwpc/testing` の `createMemoryTransportPair()` は、インメモリのパイプの両端を返します。両端を `iwpc.connect(…, { role })` でつなぐと、ブラウザーのウィンドウやポップアップなしで、ハンドラーとコントラクトを実際のプロトコルに通して動かせます。
 
 このパイプは、テストで意味を持つ点については実際のポートと同じように振る舞います。
 
@@ -10,8 +10,8 @@
 
 <!-- example: testing.test.ts -->
 
-`createIwpc` は `Window` を受け取ります。happy-dom や jsdom のもので十分です。ウィンドウが使われるのは `pagehide` と、ウィンドウモードでの `postMessage` だけです。
+`createIwpc` に渡す `Window` は、happy-dom や jsdom のもので足ります。ライブラリがウィンドウを使うのは、`pagehide` の監視と、ウィンドウモードでの `postMessage` だけです。
 
-## このテストで確認できないこと {#limits}
+## インメモリのテストの対象外 {#limits}
 
 インメモリのパイプで確認できるのは、コントラクト、ハンドラー、検証、タイムアウト、キャンセルです。ブラウザーに関わる部分、つまり `window.open`、ポップアップのブロック、オリジンの確認、back/forward cache は対象になりません。これらを確認するには実際のブラウザーが必要です。ライブラリ自体は、これらを Chromium、Firefox、WebKit でテストしています。アプリ側で確認する場合は、実際のウィンドウを使った E2E テストを書いてください。

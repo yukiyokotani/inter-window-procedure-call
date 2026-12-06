@@ -15,15 +15,24 @@ Calls are not queued or replayed. A call made while the peer is `reconnecting` r
 
 ## Peer states {#states}
 
-| From                        | To             | When                                              |
-| --------------------------- | -------------- | ------------------------------------------------- |
-| `connecting`                | `connected`    | The handshake completed.                          |
-| `connecting`                | `closed`       | The handshake timed out.                          |
-| `connected`                 | `reconnecting` | The other window reloaded or said goodbye.        |
-| `reconnecting`              | `connected`    | The other window is back.                         |
-| `connected`, `reconnecting` | `closed`       | `close()`, `dispose()`, or the window was closed. |
+| From                        | To             | When                                                                                                           |
+| --------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------- |
+| `connecting`                | `connected`    | The handshake completed.                                                                                       |
+| `connecting`                | `closed`       | The handshake failed (timeout, or the window closed first), the connection's `signal` aborted, or `dispose()`. |
+| `connected`                 | `reconnecting` | The other window reloaded or said goodbye.                                                                     |
+| `reconnecting`              | `connected`    | The other window is back.                                                                                      |
+| `connected`, `reconnecting` | `closed`       | `close()`, `dispose()`, the window was closed, or the parent page went away.                                   |
 
-`closed` is final. The listener's second argument is the close reason, one of `disposed`, `bye`, `handshakeTimeout`, `attemptsExhausted`, `windowClosed` and `transportClosed`.
+`closed` is final. The listener's second argument is the close reason:
+
+| Reason              | Meaning                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `disposed`          | You called `close()` or `dispose()`.                                                                               |
+| `bye`               | The other page said goodbye for good: the parent page went away, or the first page of a sandboxed frame left.      |
+| `handshakeTimeout`  | The first connection did not complete within `handshakeTimeout`.                                                   |
+| `windowClosed`      | The parent saw that the child window was closed.                                                                   |
+| `transportClosed`   | The custom transport closed.                                                                                       |
+| `attemptsExhausted` | The child end of a custom transport lost its session. A transport carries one session, so it cannot connect again. |
 
 ## When a window closes {#closing}
 
@@ -39,15 +48,19 @@ A page that the browser keeps in its back/forward cache (`pagehide` with `persis
 - A bus stops listening.
 - When the page comes back (`pageshow` with `persisted`), a child reconnects on its own, a parent waits for its child to do so, and buses listen again. The instance and its `Peer` objects stay usable.
 
-Nothing that happened while the page was in the cache is delivered afterwards. A peer over a custom transport (`connect()`) cannot come back: its one session ends and it closes.
+Nothing that happened while the page was in the cache is delivered afterwards.
+
+A peer over a custom transport (`connect()`) cannot come back. A transport carries one session, so when that session ends the peer closes.
 
 ## When the parent page goes away {#parent-reload}
 
 A parent that reloads or navigates away says goodbye, and its children's peers close with reason `bye`. The new parent page is a different program with its own procedures and state, so it does not adopt the old connections.
 
-To connect to the new page:
+A popup outlives the parent page. To connect it to the new page:
 
 - The child calls `parent()` again once its peer has closed. It returns a new peer.
-- The new parent page attaches the window again: an iframe it renders, or a popup it finds again with `open('', 'name')`.
+- The new parent page gets the popup again with `open('', 'name')`, which needs the name the popup was opened with.
+
+An iframe goes away together with the parent page. The new page renders a new iframe and attaches it, and the page loaded in it connects as a first connection.
 
 `parent()` also connects anew after a failed handshake. While its connection is live it returns the same promise.

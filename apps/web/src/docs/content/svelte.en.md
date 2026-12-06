@@ -26,7 +26,7 @@ The stores follow the store contract of `svelte/store`, and `$store` works in co
 
 - It reads its options once per instance. They are not reactive.
 - It does not close the connection to the parent when it loses its subscribers. The connection belongs to the `Iwpc`.
-- A store's value is true whenever it is read. A `parentStore` that had no subscriber while its peer closed gives a new subscriber that peer with state `'closed'`, and then the new connection once there is one.
+- A store's value is current whenever it is read. A `parentStore` that had no subscriber while its peer closed gives a new subscriber that peer with state `'closed'`, and then the new connection once there is one.
 
 ## Peer state {#peer-state}
 

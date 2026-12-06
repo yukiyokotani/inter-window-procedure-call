@@ -22,8 +22,8 @@ To reach only the windows you opened, loop over their peers instead:
 for (const child of children) child.notify.increment();
 ```
 
-The fan-out demo does this. A notification to a peer that is not connected at that moment is dropped.
+The “Notify every child” demo does this. A notification to a peer that is not connected at that moment is dropped.
 
 ## What is checked {#checked}
 
-The bus is not part of the protocol model, because it keeps no protocol state. Its behaviour is checked by a test on the real implementation that goes through every interleaving of three emits, a close, and the deliveries and validations they cause. See [Formal verification](doc:verification#not-proven).
+The bus is not part of the protocol model, because it keeps no protocol state. The behaviour listed above is checked by a test on the real implementation. The test goes through every order in which three emits, a close, and the deliveries and validations they cause can happen, validations that are still running when the bus closes included. In every order, a bus does not receive its own emits, and nothing reaches a listener after `bus.close()`. See [Formal verification](doc:verification#not-proven).

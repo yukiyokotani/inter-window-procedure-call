@@ -168,10 +168,9 @@ function English() {
         <p>
           The model is <Repo path={`${SPEC}/Iwpc.tla`}>Iwpc.tla</Repo>. It was
           written before the implementation, and the core of the implementation
-          is written to mirror it. The figures on this page are not typed in by
-          hand: the properties, configurations and state counts are read from{' '}
-          <Repo path={SPEC} /> when the site is built, and the CI commands from
-          the workflow files.
+          is written to mirror it. The properties, configurations and state
+          counts on this page are read from <Repo path={SPEC} /> when the site
+          is built, and the CI commands from the workflow files.
         </p>
 
         <h2 id='modelled'>What is modelled</h2>
@@ -342,8 +341,7 @@ function English() {
         <p>
           This comparison has corrected the model once. The explorer fired a
           heartbeat timeout while both sides were connected and the answer was
-          only slow, which the model did not allow. The model was changed to
-          allow it.
+          only slow. The model had no such transition then, and it was added.
         </p>
         <p>
           Around <code>step</code> is a shell, <code>peer.ts</code>, that runs
@@ -504,10 +502,12 @@ function English() {
             settle, and the user may never abort or dispose.
           </li>
           <li>
-            A dead connection is noticed only with the heartbeat on. Browsers do
-            not reliably report that a <code>MessagePort</code> closed, and
-            nobody is told when the other end of a <code>BroadcastChannel</code>{' '}
-            goes away.
+            In the model, a side notices that the other side went away without
+            sending anything only if it runs the heartbeat. Browsers do not
+            reliably report that a <code>MessagePort</code> closed, and nobody
+            is told when the other end of a <code>BroadcastChannel</code> goes
+            away. The implementation has one more source: a parent that holds a
+            window reference checks <code>closed</code> on it every 250 ms.
           </li>
           <li>
             A reloaded parent page always attaches to the same child window
@@ -550,7 +550,7 @@ function Japanese() {
       <div className='doc-prose'>
         <p>
           モデルは <Repo path={`${SPEC}/Iwpc.tla`}>Iwpc.tla</Repo>{' '}
-          です。実装より先に書かれ、実装の中核部分はこのモデルに対応する形で書かれています。このページの数値は手で入力したものではありません。性質、構成、状態数はサイトのビルド時に{' '}
+          です。実装より先に書かれ、実装の中核部分はこのモデルに対応する形で書かれています。このページの性質、構成、状態数はサイトのビルド時に{' '}
           <Repo path={SPEC} /> から、CI
           のコマンドはワークフローのファイルから読み込んでいます。
         </p>
@@ -704,7 +704,7 @@ function Japanese() {
         </ul>
         <p>
           この照合によって、モデルの側を 1
-          度修正しています。両側が接続中で応答が遅れているだけの状況で、探索器がハートビートのタイムアウトを発火させましたが、当時のモデルはこれを許していませんでした。モデルを、これを許すように変更しました。
+          度修正しています。両側が接続中で応答が遅れているだけの状況で、探索器がハートビートのタイムアウトを発火させましたが、当時のモデルにはこの遷移がありませんでした。そこで、モデルにこの遷移を加えました。
         </p>
         <p>
           <code>step</code> の外側には、シェルにあたる <code>peer.ts</code>{' '}
@@ -856,21 +856,23 @@ function Japanese() {
             送信中のメッセージは、障害で失われないかぎり、いずれ配送されます。タイマーはいずれ発火します。
           </li>
           <li>
-            利用者とハンドラーについては何も仮定しません。ハンドラーは終わらないかもしれず、利用者は
-            abort も dispose もしないかもしれません。
+            利用者とハンドラーの振る舞いには、仮定を置いていません。ハンドラーが終わらない場合も、利用者が
+            abort も dispose もしない場合も、検査の対象に含まれます。
           </li>
           <li>
-            切れた接続に気づけるのは、ハートビートが有効な場合だけです。ブラウザーは{' '}
+            モデルでは、相手が何も送らずにいなくなったことに気づけるのは、ハートビートを有効にしている側だけです。ブラウザーは{' '}
             <code>MessagePort</code> のクローズを確実には通知せず、
             <code>BroadcastChannel</code>{' '}
-            の相手がいなくなっても誰にも通知されません。
+            の相手がいなくなっても誰にも通知されません。実装にはもう 1
+            つ手段があり、ウィンドウへの参照を持つ親は、その <code>closed</code>{' '}
+            を 250 ms ごとに確認します。
           </li>
           <li>
             リロードされた親ページは、必ず同じ子ウィンドウに接続し直すものとします。これは最悪の場合を取った仮定で、実際には新しいページがそうした場合にだけ起こります。
           </li>
         </ul>
 
-        <h2 id='run'>手元で実行する</h2>
+        <h2 id='run'>手元での実行</h2>
         <p>
           <code>check.sh</code> の実行には Java 11
           以降が必要です。バージョンを固定した <code>tla2tools.jar</code>（v

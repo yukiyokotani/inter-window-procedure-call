@@ -15,7 +15,8 @@ function Page() {
         <>
           Either side tells the other to{' '}
           <code className='font-mono'>increment</code>: a notification, so no
-          return value. The popup is opened normally, so the two windows
+          return value. The popup is opened without{' '}
+          <code className='font-mono'>noopener</code>, so the two windows
           handshake over <code className='font-mono'>window.opener</code> and
           then talk over a{' '}
           <strong className='font-semibold text-foreground'>
@@ -25,7 +26,8 @@ function Page() {
         </>,
         <>
           どちらの側からも、相手に <code className='font-mono'>increment</code>{' '}
-          を送れます。これは通知なので、戻り値はありません。ポップアップは通常の方法で開くので、2
+          を送れます。これは通知なので、戻り値はありません。ポップアップは{' '}
+          <code className='font-mono'>noopener</code> なしで開くので、2
           つのウィンドウは <code className='font-mono'>window.opener</code>{' '}
           経由でハンドシェイクを行い、その後は
           <strong className='font-semibold text-foreground'>

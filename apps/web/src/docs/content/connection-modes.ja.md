@@ -21,13 +21,13 @@
 
 `open()` は `window.open` を同期的に呼び出します。ユーザーの操作（クリックなど）の中で呼んでください。そうしないとブラウザーがポップアップをブロックし、Promise は `IwpcHandshakeError` で reject されます。
 
-`open()` と `attach()` は、同じ `createIwpc` インスタンスの生きたピアがすでにあるウィンドウに対しては失敗します（`IwpcHandshakeError`）。1 つのウィンドウにピアが 2 つあると、両方が子に応答してしまうためです。
+同じ `createIwpc` インスタンスに、閉じていないピアがすでにあるウィンドウを `open()` や `attach()` に渡すと、`IwpcHandshakeError` で reject されます。1 つのウィンドウにピアが 2 つあると、両方が子に応答してしまうためです。
 
 ## noopener モード {#noopener}
 
 `noopener` で開いたウィンドウは別の browsing context group に属し、多くの場合はイベントループも別になります。そのため、片方のウィンドウで重い処理をしても、もう片方は止まりません。その代わり、ウィンドウへの参照は得られません。
 
-親は、1 回限りの接続 id を子の URL に入れます（`__iwpc` パラメーター）。両側は、その id から名前を決めた `BroadcastChannel` を開いてハンドシェイクを行い、受理された接続ごとに専用のセッション用チャンネルを使います。このモードは同一オリジン限定です。1 つの接続 ID で接続できる生きたタブは 1 つだけで、利用者が子のタブを複製した場合、複製側の `parent()` は `IwpcHandshakeError` で reject されます。また、同一オリジンのほかのスクリプトからは通信を隠せません。[セキュリティ上の注意](doc:security#noopener)を参照してください。
+親は、1 回限りの接続 id を子の URL に入れます（`__iwpc` パラメーター）。両側は、その id から名前を決めた `BroadcastChannel` を開いてハンドシェイクを行い、受理された接続ごとに専用のセッション用チャンネルを使います。このモードは同一オリジン限定です。1 つの接続 id で同時に接続できるタブは 1 つだけで、利用者が子のタブを複製した場合、複製側の `parent()` は `IwpcHandshakeError` で reject されます。また、同一オリジンのほかのスクリプトからは通信を隠せません。[セキュリティ上の注意](doc:security#noopener)を参照してください。
 
 ウィンドウへの参照がないので、親は子が閉じたことを直接は検知できません。子からの終了通知（`pagehide` で送信）、有効にした場合のハートビート、または呼び出しのタイムアウトによって知ることになります。
 
@@ -47,7 +47,7 @@
 
 ## カスタムトランスポート {#custom}
 
-`iwpc.connect(transport, { remote, role })` を使うと、任意の通信路の上で同じプロトコルを動かせます。`messagePortTransport(port)` は `MessagePort` を包むものです。それ以外（WebSocket、Worker、テスト用の代替実装など）では、`Transport` インターフェース（`send`、`onMessage`、`onClose`、`close`、`closed`）を実装します。
+`iwpc.connect(transport, { remote, role })` を使うと、任意の通信路の上で同じプロトコルを動かせます。`MessagePort` には、付属の `messagePortTransport(port)` を使います。それ以外（WebSocket、Worker、テスト用の代替実装など）では、`Transport` インターフェース（`send`、`onMessage`、`onClose`、`close`、`closed`）を実装します。
 
 カスタムトランスポート上のピアが持つセッションは 1 つだけです。再接続はできず、トランスポートが閉じるとピアも閉じます。
 

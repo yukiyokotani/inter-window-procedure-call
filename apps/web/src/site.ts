@@ -246,7 +246,7 @@ const DEMOS = [
   },
   {
     id: 'fanout',
-    title: { en: 'Broadcast to all', ja: '全ウィンドウへの通知' },
+    title: { en: 'Notify every child', ja: 'すべての子への通知' },
     description: {
       en: 'Demo: one parent notifies every child window it opened.',
       ja: 'デモ: 親が、自分の開いたすべての子ウィンドウへ通知を送ります。'

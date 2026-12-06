@@ -148,16 +148,19 @@ export function CounterParentBody({
                 anything else (<code className='font-mono'>0</code>,{' '}
                 <code className='font-mono'>-3</code>,{' '}
                 <code className='font-mono'>1.5</code>): the child rejects it
-                before its handler runs, and the call fails here with the
-                schema&apos;s issues.
+                before its handler runs, and the call here rejects with{' '}
+                <code className='font-mono'>IwpcInvalidParamsError</code>, which
+                carries the schema&apos;s issues.
               </>,
               <>
                 子のコントラクトが受け付けるのは正の整数です。それ以外の値（
                 <code className='font-mono'>0</code>、
                 <code className='font-mono'>-3</code>、
                 <code className='font-mono'>1.5</code>
-                ）を送ると、子はハンドラーを実行する前にそれを拒否し、こちら側の呼び出しはスキーマの
-                issues とともに失敗します。
+                ）を送ると、子はハンドラーを実行する前にそれを拒否します。こちら側の呼び出しは{' '}
+                <code className='font-mono'>IwpcInvalidParamsError</code> で
+                reject
+                され、スキーマが報告した問題点（issues）がそこに入ります。
               </>
             )}
           </CardDescription>

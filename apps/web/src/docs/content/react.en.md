@@ -2,13 +2,13 @@
 
 ## Functions {#api}
 
-| Hook                                    | Returns                                                                                                                                                                                      |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `useIwpc(options?)`                     | The window's `Iwpc`, created after mount and disposed on unmount. `null` on the server and during the first render. Options are read once.                                                   |
-| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`. Connects to the opener, the parent frame or the `noopener` channel. `state` follows the peer: `'connecting'` before there is one, `'closed'` if connecting failed. |
-| `usePeerState(peer)`                    | The peer's state, re-rendering on every change. `undefined` while there is no peer.                                                                                                          |
-| `useBus(iwpc, name, contract)`          | A `Bus` while mounted, otherwise `null`.                                                                                                                                                     |
-| `useBusListener(bus, method, listener)` | Subscribes to one bus notification. The latest `listener` is the one called.                                                                                                                 |
+| Hook                                    | Returns                                                                                                                                                                                                                                                    |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useIwpc(options?)`                     | The window's `Iwpc`, created after mount and disposed on unmount. `null` on the server and during the first render. Options are read once.                                                                                                                 |
+| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`. Does nothing while `iwpc` is `null`; once it is the instance, connects to the opener, the parent frame or the `noopener` channel. `state` follows the peer: `'connecting'` before there is one, `'closed'` if connecting failed. |
+| `usePeerState(peer)`                    | The peer's state, re-rendering on every change. `undefined` while there is no peer.                                                                                                                                                                        |
+| `useBus(iwpc, name, contract)`          | A `Bus` while mounted, otherwise `null`.                                                                                                                                                                                                                   |
+| `useBusListener(bus, method, listener)` | Subscribes to one bus notification. The latest `listener` is the one called.                                                                                                                                                                               |
 
 ## The instance and its teardown {#instance}
 
@@ -16,7 +16,7 @@
 
 - `useIwpc` creates the instance after mount and disposes it on unmount. Use one per window.
 - StrictMode double mounting is safe: the instance of the discarded mount is disposed before the next one is created.
-- `serve` handlers run outside render. They should close over stable things such as state setters and refs.
+- `useIwpc` reads its options once, on the first render, so the `serve` handlers created then stay in use. Inside a handler, refer to things that are the same across renders, such as state setters and refs. A state value read directly stays at its value from the first render.
 
 ## The parent connection {#parent}
 

@@ -30,7 +30,9 @@ function table(readme: string, heading: string): string[][] {
         line
           .slice(1, -1)
           .split('|')
-          .map((cell) => cell.trim())
+          // Issue references such as "(#43)" mean nothing to a reader of the
+          // site, which shows these cells as they are.
+          .map((cell) => cell.trim().replace(/ \(#\d+\)/g, ''))
       );
     } else if (seen) break;
   }

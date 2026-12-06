@@ -9,7 +9,14 @@
 - When the other window reloads or closes, the promises waiting on it stay pending.
 - A `noopener` window has no `window.opener` to post to.
 
-The library covers these four points: request and response are correlated, the receiving side validates every payload, a call always ends (response, timeout, abort, or the session ending), and `noopener` windows connect over a `BroadcastChannel`. The state transitions of the connection protocol, reloads and races included, are formally verified for correctness (specified in TLA+, checked with TLC). This covers the protocol model within fixed bounds, not the implementation itself; see [Formal verification](doc:verification).
+The library covers these four points:
+
+- Each response is matched to its request.
+- The receiving side validates every payload against a schema.
+- A call always ends: with its response, a timeout, an abort, or the end of the session.
+- A `noopener` window connects over a `BroadcastChannel`.
+
+The state transitions of the connection protocol, reloads and races included, are formally verified for correctness (specified in TLA+, checked with TLC). What is verified is a model of the protocol within fixed bounds, not the implementation itself; see [Formal verification](doc:verification).
 
 ## Install {#install}
 
@@ -49,11 +56,11 @@ The child serves its side and connects to the window that opened it:
 - `implement(contract, handlers)` is the serving side. The handlers are type-checked against the contract and receive params that have already been validated.
 - `createIwpc(window, { serve })` is the entry point, one per window. On the parent side `open`, `attach` and `connect` each resolve with a `Peer`; on the child side `parent` does. A `Peer` is the typed handle on one connection.
 
-Handlers are passed when the instance is created, so a peer can call as soon as it connects. There is no separate registration step that could run too late.
+Handlers are passed when the instance is created, so every procedure is served from the moment a peer connects.
 
 ## With a UI framework {#frameworks}
 
-The core entry point has no framework dependency. Create the instance once, when the page or the component that owns the connection starts, and call `dispose()` when it is torn down. The demos on this site are built that way: the iwpc part of each one is a plain TypeScript module, and the page's UI only calls it.
+The core entry point has no framework dependency. Create one instance per window, when the page starts or in its root component, and call `dispose()` when that is torn down. The demos on this site are built that way: the iwpc part of each one is a plain TypeScript module, and the page's UI only calls it.
 
 There are entry points for [Angular](doc:angular), [React](doc:react), [Solid](doc:solid), [Svelte](doc:svelte) and [Vue](doc:vue). Each wraps the same five things in that framework's own form: the instance, the parent connection, peer state, the bus, and a bus listener.
 

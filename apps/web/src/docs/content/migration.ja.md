@@ -21,9 +21,9 @@ v1 は書き直しです。考え方は 0.x と同じですが、ワイヤーフ
 | `AbortSignal` は手元の Promise を放棄するだけ                                                      | abort すると、相手側のハンドラーもキャンセルされます（`ctx.signal`）。                                                                                                   |
 | `postMessage` での子のリロード: 親からの呼び出しがタイムアウトした                                 | 同じ `Peer` が再接続します。実行中の呼び出しは `IwpcConnectionLostError` で reject されます。                                                                            |
 
-## プロシージャ 1 つの移行 {#procedure}
+## プロシージャの移行例 {#procedure}
 
-0.x では、プロシージャを id で登録し、誰も検査しない型引数を付けて呼び出していました。
+0.x では、プロシージャを id で登録し、どこでも検査されない型引数を付けて呼び出していました。
 
 ```text
 // 0.x
@@ -37,4 +37,4 @@ v1 では、これが 3 つの部分になります。
 2. 提供する側のハンドラー: `implement(childApi, { greet: ({ name }) => … })`
 3. 呼び出し: `await child.call.greet({ name })`
 
-3 つの全体は[はじめに](doc:getting-started#example)にあります。
+3 つをそろえた例は[はじめに](doc:getting-started#example)にあります。

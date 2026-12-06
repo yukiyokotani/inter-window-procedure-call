@@ -10,14 +10,14 @@
 | `injectParent(iwpc, { remote, … })`        | `{ peer, state, error }`。それぞれシグナルです。`state` は、ピアができる前は `'connecting'`、接続に失敗した場合は `'closed'` です。            |
 | `injectPeerState(peer)`                    | ピアの状態を持つシグナル。ピアがない間は `undefined` です。                                                                                    |
 | `injectBus(iwpc, name, contract)`          | インスタンスがある間は `Bus`、それ以外は `null` を持つシグナル。`name` にはシグナルも渡せます。                                                |
-| `injectBusListener(bus, method, listener)` | コンテキストが生きている間、バスの通知 1 つを購読します。                                                                                      |
+| `injectBusListener(bus, method, listener)` | コンテキストが破棄されるまで、バスの通知 1 つを購読します。                                                                                    |
 
 ## インスタンスと破棄 {#instance}
 
 <!-- example: angular.ts -->
 
 - `injectIwpc` は `afterNextRender` でインスタンスを作成し、コンテキストの破棄時に dispose します。
-- ルートで提供されるサービスの中で呼ぶと、アプリケーションに 1 つのインスタンスになり、アプリケーションの破棄時に dispose されます。
+- ルートで提供されるサービスの中で呼ぶと、インスタンスはアプリケーション全体で 1 つになり、アプリケーションの破棄時に dispose されます。
 
 ## 親との接続 {#parent}
 
