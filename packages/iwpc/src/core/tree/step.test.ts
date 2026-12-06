@@ -397,3 +397,54 @@ test('events for an edge that is down change nothing', () => {
     []
   ]);
 });
+
+describe('ids that are Object.prototype names (#82, finding 21)', () => {
+  test.each(['toString', 'constructor', '__proto__', 'hasOwnProperty'])(
+    "request id '%s' runs the whole close, and so does a child with that key",
+    (req) => {
+      let [r] = run(initialTreeState(), {
+        type: 'childLinked',
+        child: req,
+        bound: true
+      });
+      let [a] = run(initialTreeState(), {
+        type: 'parentLinked',
+        bound: true,
+        policy: 'close'
+      });
+      let fx: TreeEffect[];
+      [r, fx] = run(r, { type: 'request', req, child: req, forced: false });
+      expect(sends(fx)).toEqual([
+        {
+          type: 'send',
+          to: 'child',
+          child: req,
+          message: { op: 'ask', req }
+        }
+      ]);
+      [a, fx] = run(a, fromParent({ op: 'ask', req }));
+      expect(fx).toEqual([{ type: 'askUser', req }]);
+      [a, fx] = run(a, { type: 'decide', req, yes: true });
+      expect(sends(fx)).toEqual([
+        { type: 'send', to: 'parent', message: { op: 'yes', req } }
+      ]);
+      [r, fx] = run(r, fromChild(req, { op: 'yes', req }));
+      expect(sends(fx)).toEqual([
+        {
+          type: 'send',
+          to: 'child',
+          child: req,
+          message: { op: 'close', req, forced: false }
+        }
+      ]);
+      [a, fx] = run(a, fromParent({ op: 'close', req, forced: false }));
+      expect(fx).toEqual([{ type: 'closeSelf', report: req }]);
+      [r, fx] = run(r, fromChild(req, { op: 'closed', req }));
+      expect(fx).toEqual([
+        { type: 'dropChild', child: req },
+        { type: 'settle', req, result: { closed: true } }
+      ]);
+      expect(Object.keys(r.own)).toEqual([]);
+    }
+  );
+});

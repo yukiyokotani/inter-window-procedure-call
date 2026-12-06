@@ -11,7 +11,12 @@ import {
   IwpcProtocolError,
   IwpcTransportError
 } from './errors';
-import { isReservedMethod, notification, parseMessage } from './wire';
+import {
+  checkParams,
+  isReservedMethod,
+  notification,
+  parseMessage
+} from './wire';
 import type { JsonRpcParams } from './wire';
 
 /**
@@ -215,6 +220,7 @@ export function createBusChannel(
       for (const method of Object.keys(contract)) {
         emit[method] = (params?: JsonRpcParams) => {
           if (bus.closed) throw new IwpcDisposedError('The bus is closed');
+          checkParams(method, params);
           // The page is going into the back/forward cache: nobody would
           // see it as sent by a live page.
           if (channel === null) return;

@@ -190,3 +190,30 @@ defineContract({
 });
 // array params
 defineContract({ a: { params: v.array(v.string()) } });
+
+// Params that are objects but not records or arrays (#82, finding 25).
+defineContract({
+  // @ts-expect-error a Date is not by-name params
+  a: { params: v.date() }
+});
+defineContract({
+  // @ts-expect-error a Map is not by-name params
+  a: { params: v.map(v.string(), v.number()) }
+});
+defineContract({
+  // @ts-expect-error a Set is not by-position params
+  a: { params: v.set(v.string()) }
+});
+defineContract({
+  // @ts-expect-error a typed array is not by-position params
+  a: { params: v.instance(Uint8Array) }
+});
+// A record whose values are such objects is fine.
+defineContract({ a: { params: v.object({ when: v.date() }) } });
+// An interface-typed record is fine.
+interface Point {
+  readonly x: number;
+}
+defineContract({
+  a: { params: v.custom<Point>((p) => typeof p === 'object') }
+});

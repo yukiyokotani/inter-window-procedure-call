@@ -576,6 +576,19 @@ describe('obligation 6: unsendable payloads', () => {
     }
   });
 
+  it('params that are not an object or an array are refused before sending (#82, finding 25)', async () => {
+    const s = await connectedParent();
+    const sent = s.last.length;
+    await expect(
+      s.peer.call.work('x' as unknown as { n: number })
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(() => s.peer.notify.tell(7 as unknown as { line: string })).toThrow(
+      TypeError
+    );
+    await flush();
+    expect(s.last).toHaveLength(sent);
+  });
+
   it('a notification that cannot be sent is reported, not thrown', async () => {
     const s = await connectedParent();
     s.peer.notify.tell({ line: (() => 'x') as unknown as string });

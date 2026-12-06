@@ -1,6 +1,7 @@
 export {
   ErrorCode,
   ReservedMethod,
+  checkParams,
   createEpoch,
   failure,
   isReservedMethod,

@@ -42,6 +42,7 @@ import type { Transport } from './transport';
 import {
   ErrorCode,
   ReservedMethod,
+  checkParams,
   createEpoch,
   failure,
   parseMessage
@@ -690,6 +691,7 @@ class PeerShell<R extends ContractDefinition> {
     const signal = options?.signal;
     try {
       checkDuration(timeout, 'timeout');
+      checkParams(method, params);
     } catch (error) {
       return Promise.reject(error);
     }
@@ -1067,8 +1069,10 @@ class PeerShell<R extends ContractDefinition> {
               this.#call(remote, fallback, method, undefined, options);
       } else {
         notify[method] = hasParams
-          ? (params: JsonRpcParams) =>
-              this.#feed({ type: 'notify', method, params })
+          ? (params: JsonRpcParams) => {
+              checkParams(method, params);
+              this.#feed({ type: 'notify', method, params });
+            }
           : () => this.#feed({ type: 'notify', method });
       }
     }

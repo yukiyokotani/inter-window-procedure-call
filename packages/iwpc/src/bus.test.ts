@@ -107,6 +107,13 @@ describe('bus', () => {
     ).toThrow(IwpcTransportError);
   });
 
+  it('refuses params that are not an object or an array (#82, finding 25)', () => {
+    const a = bus(crypto.randomUUID());
+    expect(() =>
+      a.emit.counterChanged(3 as unknown as { value: number })
+    ).toThrow(TypeError);
+  });
+
   it('refuses a contract with requests', () => {
     const withRequest = defineContract({ q: { result: v.number() } });
     expect(() => createBus('x', withRequest as never)).toThrow(TypeError);
