@@ -36,6 +36,10 @@ windows); the API, the wire format and the guarantees are new, and there is
 - `@silurus/iwpc/solid`: `createWindowIwpc`, `createParent`,
   `createPeerState`, `createBus`, `createBusListener` as primitives returning
   accessors (Solid 1.9 and 2). `solid-js` is an optional peer dependency.
+- `@silurus/iwpc/svelte`: `iwpcStore`, `parentStore`, `peerStateStore`,
+  `busStore` and `onBus`, as stores of `svelte/store` (Svelte 4 and 5; a
+  resource lives while its store has a subscriber). `svelte` is an optional
+  peer dependency.
 - `@silurus/iwpc/testing`: `createMemoryTransportPair`.
 - Contract types that work in generic code (`Peer<C>` for a constrained `C`,
   `Implementation<C>` widening to `Implementation<ContractDefinition>`), and
