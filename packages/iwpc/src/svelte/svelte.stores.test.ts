@@ -14,6 +14,7 @@ import {
   isDisposed,
   openNoopenerParent,
   parentApi,
+  pendingParent,
   reloadablePeer,
   tick,
   trackChannels
@@ -126,7 +127,9 @@ describe('iwpcStore', () => {
   });
 
   it('with no `window` (a server render) it stays null', async () => {
+    const host = window;
     vi.stubGlobal('window', undefined);
+    const withHost = watch(iwpcStore({ host }));
     const iwpc = watch(iwpcStore());
     const parent = watch(parentStore(iwpcStore(), { remote: parentApi }));
     const bus = watch(busStore(iwpcStore(), 'ssr', events));
@@ -134,6 +137,9 @@ describe('iwpcStore', () => {
     const state = watch(peerStateStore(fake.peer));
     await tick();
     expect(iwpc.values).toEqual([null]);
+    // Not with an explicit host either.
+    expect(withHost.values).toEqual([null]);
+    withHost.stop();
     expect(parent.values).toEqual([
       { peer: null, state: 'connecting', error: null }
     ]);
@@ -251,7 +257,8 @@ describe('parentStore', () => {
     parent.stop();
     await tick(30);
     expect(child.state).toBe('connected');
-    // A new subscriber finds the same peer, with no 'connecting' in between.
+    // A new subscriber finds the same peer, still connected, with no
+    // 'connecting' in between.
     const again = watch(store);
     await tick();
     expect(again.values.map((value) => value.state)).not.toContain(
@@ -262,6 +269,108 @@ describe('parentStore', () => {
     root.stop();
     await vi.waitFor(() => expect(child.state).not.toBe('connected'));
     parentIwpc.dispose();
+  });
+});
+
+describe('parentStore and what happens while nobody is subscribed', () => {
+  // Review of #80.
+  it('a later subscriber sees the state the peer has then, not the one it had', async () => {
+    const pending = pendingParent();
+    const store = parentStore(pending.iwpc, { remote: parentApi });
+    const first = watch(store);
+    const fake = fakePeer('connected');
+    pending.calls[0]?.resolve(fake.peer);
+    await tick();
+    expect(first.current()).toMatchObject({
+      peer: fake.peer,
+      state: 'connected'
+    });
+    first.stop();
+
+    // The peer closes while the store has no subscriber.
+    fake.set('closed');
+    expect(get(store)).toEqual({
+      peer: fake.peer,
+      state: 'closed',
+      error: null
+    });
+    const second = watch(store);
+    expect(second.values).toEqual([
+      { peer: fake.peer, state: 'closed', error: null }
+    ]);
+    // `parent()` was asked again and its new connection replaces the old.
+    const next = fakePeer('connected');
+    pending.calls.at(-1)?.resolve(next.peer);
+    await tick();
+    expect(second.current()).toEqual({
+      peer: next.peer,
+      state: 'connected',
+      error: null
+    });
+    second.stop();
+    expect(fake.listeners.size).toBe(0);
+    expect(next.listeners.size).toBe(0);
+  });
+
+  it('a subscriber that leaves when it sees the peer leaves no listener on it', async () => {
+    const pending = pendingParent();
+    const store = parentStore(pending.iwpc, { remote: parentApi });
+    const off = store.subscribe((connection) => {
+      if (connection.peer !== null) off();
+    });
+    const fake = fakePeer('connected');
+    pending.calls[0]?.resolve(fake.peer);
+    await tick();
+    expect(fake.listeners.size).toBe(0);
+    const again = watch(store);
+    pending.calls.at(-1)?.resolve(fake.peer);
+    await tick();
+    expect(fake.listeners.size).toBe(1);
+    again.stop();
+    expect(fake.listeners.size).toBe(0);
+  });
+
+  it('unsubscribing while parent() is pending leaves nothing on the peer that arrives later', async () => {
+    const pending = pendingParent();
+    const parent = watch(parentStore(pending.iwpc, { remote: parentApi }));
+    expect(pending.calls).toHaveLength(1);
+    parent.stop();
+    const fake = fakePeer('connected');
+    pending.calls[0]?.resolve(fake.peer);
+    await tick();
+    expect(fake.listeners.size).toBe(0);
+    expect(parent.values).toEqual([
+      { peer: null, state: 'connecting', error: null }
+    ]);
+  });
+
+  it('swapping the instance ignores the answer of the previous one', async () => {
+    const a = pendingParent();
+    const b = pendingParent();
+    const iwpc = writable<Iwpc | null>(a.iwpc);
+    const parent = watch(parentStore(iwpc, { remote: parentApi }));
+    iwpc.set(b.iwpc);
+    const stale = fakePeer('connected');
+    a.calls[0]?.resolve(stale.peer);
+    await tick();
+    expect(stale.listeners.size).toBe(0);
+    expect(parent.current()).toEqual({
+      peer: null,
+      state: 'connecting',
+      error: null
+    });
+
+    const live = fakePeer('connected');
+    b.calls[0]?.resolve(live.peer);
+    await tick();
+    expect(parent.current()).toMatchObject({
+      peer: live.peer,
+      state: 'connected'
+    });
+    live.set('reconnecting');
+    expect(parent.current().state).toBe('reconnecting');
+    parent.stop();
+    expect(live.listeners.size).toBe(0);
   });
 });
 

@@ -39,7 +39,8 @@ export function iwpcStore<S extends ContractDefinition = ContractDefinition>(
   options: IwpcStoreOptions<S> = {}
 ): Readable<Iwpc | null> {
   return readable<Iwpc | null>(null, (set) => {
-    if (isServer() && options.host === undefined) return;
+    // No global `window`: a server. Nothing is created, whatever `host` is.
+    if (isServer()) return;
     let instance: Iwpc | null = null;
     let stopped = false;
     queueMicrotask(() => {

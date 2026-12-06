@@ -879,6 +879,7 @@ What to know:
 
 - Stores, not runes. A library that uses runes has to be compiled by the Svelte compiler in the application that installs it, which this package cannot arrange; stores are plain JavaScript. In runes mode use `$store`, or `fromStore(store)` from `svelte/store` for an object with `.current`.
 - Because the instance is created a microtask after the first subscriber, the first client render sees `null`, like the server render. A subscriber that leaves at once creates nothing: `get(iwpc)` on a store nobody else subscribes to returns `null`. Call `get` from code that runs while a component is subscribed (as `open` above does).
+- A store's value is true whenever it is read: a `parentStore` that had no subscriber while its peer closed gives a new subscriber that peer with state `'closed'`, then the new connection once `iwpc.parent()` made one.
 - When the last subscriber leaves, the instance is disposed and its connections end. A later subscriber gets a new instance. If the instance must outlive individual components, subscribe to the store in the root component (`$iwpc` in the root layout).
 - Options are plain objects read once per instance. They are not reactive.
 - `parentStore` and `busStore` do not close the connection to the parent when they lose their subscribers: it belongs to the `Iwpc`. `busStore` closes its bus.
