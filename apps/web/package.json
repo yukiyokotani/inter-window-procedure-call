@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "lint": "oxlint --type-aware --deny-warnings",
     "typecheck": "tsc --noEmit",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "favicon": "node scripts/favicon.mjs"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.4",
