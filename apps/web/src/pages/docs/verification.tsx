@@ -134,7 +134,7 @@ function Mutants() {
   );
 }
 
-/** The limits of the check, set apart so they are not read past. */
+/** What the model leaves out, set apart so it is not read past. */
 function NotProven({ children }: { children: React.ReactNode }) {
   return (
     <section
@@ -143,13 +143,16 @@ function NotProven({ children }: { children: React.ReactNode }) {
     >
       <div className='flex flex-col gap-2'>
         <span className='font-mono text-[11px] uppercase tracking-widest text-amber-300'>
-          {tr('Limits', '限界')}
+          {tr('Not modelled', 'モデルの対象外')}
         </span>
         <h2
           id='not-proven'
           className='scroll-mt-10 text-xl font-semibold tracking-tight sm:text-2xl'
         >
-          {tr('What this does not prove', 'この検査で証明していないこと')}
+          {tr(
+            'Left outside the formal verification',
+            '形式検証の対象外としたもの'
+          )}
         </h2>
       </div>
       <div className='doc-prose text-foreground/80'>{children}</div>
@@ -378,28 +381,49 @@ function English() {
       <NotProven>
         <ul>
           <li>
-            <strong>Sizes beyond the bounds.</strong> A pass covers the
-            configurations above: a small number of page loads, calls and
-            faults. It is not a proof for every size.
+            <strong>More reloads, calls and faults than the bounds.</strong> The
+            model is one connection between two windows, so the bounds are not a
+            number of windows. They count what happens on that connection. On
+            every pull request that is up to {spec.bounds.MaxEpoch} loads of the
+            child page or {spec.bounds.MaxParentEpoch} of the parent page,{' '}
+            {spec.bounds.MaxAttempts} handshake attempts per page,{' '}
+            {spec.bounds.ParentCalls} call from the parent and{' '}
+            {spec.bounds.ChildCalls} from each child page,{' '}
+            {spec.bounds.MaxFaults} lost or duplicated message, and{' '}
+            {spec.bounds.MaxFreezes} freezes into the back/forward cache. No
+            single configuration has all of these at once. These are the
+            smallest numbers at which each kind of interleaving occurs: one
+            reload gives an old page whose messages can reach the new one, a
+            second handshake attempt gives a duplicate <code>$/connect</code>,
+            one call in each direction gives calls that cross. That is a
+            judgment about where the errors are, not a proof for larger numbers.
+            Larger numbers are covered by the nightly configurations (up to{' '}
+            {spec.deepBounds.MaxEpoch} child page loads and{' '}
+            {spec.deepBounds.ParentCalls} concurrent calls from the parent) and
+            by a load test in real browsers:{' '}
+            {count.format(spec.load.concurrentCalls)} concurrent calls, and{' '}
+            {spec.load.reloads} reloads of the child while the parent keeps
+            calling.
           </li>
           <li>
             <strong>The browser.</strong> The model assumes how{' '}
             <code>MessagePort</code>, <code>BroadcastChannel</code> and the page
-            lifecycle events behave. Whether real browsers behave that way is
-            covered by tests in Chromium, Firefox and WebKit (
+            lifecycle events behave. Tests in Chromium, Firefox and WebKit (
             <Repo path='packages/iwpc/browser'>packages/iwpc/browser/</Repo> and
-            this site&apos;s Playwright suite), not by the model.
+            this site&apos;s Playwright suite) confirm that real browsers behave
+            that way.
           </li>
           <li>
-            <strong>Payloads and schema validation.</strong> Abstract in the
-            model. The message parser and the validation are unit-tested.
+            <strong>Payloads and schema validation.</strong> Unit tests cover
+            the message parser and the validation. The model treats a payload as
+            abstract.
           </li>
           <li>
             <strong>
               Origin and <code>event.source</code> checks.
             </strong>{' '}
-            The model is about ordering and lifecycles, not about who may
-            connect. Those checks are tested in unit tests and in real browsers.
+            Unit tests and tests in real browsers cover who may connect. The
+            model is about ordering and lifecycles.
           </li>
           <li>
             <strong>Real time.</strong> Timeouts fire nondeterministically.
@@ -421,8 +445,8 @@ function English() {
             <strong>
               The shell around <code>step</code>.
             </strong>{' '}
-            <code>peer.ts</code> is tested against its obligations, not
-            verified.
+            Unit tests check <code>peer.ts</code> against each of its
+            obligations. These are tests, not a verification.
           </li>
           <li>
             <strong>A peer that does not follow the protocol</strong>, beyond
@@ -696,13 +720,31 @@ function Japanese() {
       <NotProven>
         <ul>
           <li>
-            <strong>上限を超える規模。</strong>
-            検査が通ったと言えるのは上記の構成、つまり少数のページ読み込み、呼び出し、障害の範囲です。あらゆる規模についての証明ではありません。
+            <strong>上限より多い回数のリロード、呼び出し、障害。</strong>
+            モデルが扱うのは 2 つのウィンドウ間の接続 1
+            つです。上限はウィンドウの数ではなく、その接続の上で起こる出来事の回数です。プルリクエストごとの検査では、子ページの読み込みが{' '}
+            {spec.bounds.MaxEpoch} 回または親ページの読み込みが{' '}
+            {spec.bounds.MaxParentEpoch}{' '}
+            回まで、ページごとのハンドシェイクの試行が {spec.bounds.MaxAttempts}{' '}
+            回まで、親からの呼び出しが {spec.bounds.ParentCalls}{' '}
+            回と子ページごとの呼び出しが {spec.bounds.ChildCalls}{' '}
+            回、メッセージの消失または重複が {spec.bounds.MaxFaults}{' '}
+            回、back/forward cache への凍結が {spec.bounds.MaxFreezes}{' '}
+            回までです。これらすべてを同時に含む構成はありません。この回数は、それぞれの種類の競合が起こる最小の値として選んでいます。リロードが
+            1 回あれば古いページのメッセージが新しいページに届く状況が、試行が 2
+            回あれば <code>$/connect</code> の重複が、双方向に 1
+            回ずつ呼び出しがあれば呼び出しの行き違いが起こります。これは誤りが現れる場所についての判断であり、より多い回数についての証明ではありません。より多い回数は、毎晩実行する構成（子ページの読み込み{' '}
+            {spec.deepBounds.MaxEpoch} 回まで、親からの同時呼び出し{' '}
+            {spec.deepBounds.ParentCalls}{' '}
+            回まで）と、実際のブラウザーでの負荷テスト（同時{' '}
+            {count.format(spec.load.concurrentCalls)}{' '}
+            件の呼び出し、親が呼び出しを続ける間の子の {spec.load.reloads}{' '}
+            回のリロード）で確認しています。
           </li>
           <li>
             <strong>ブラウザー。</strong>モデルは <code>MessagePort</code>、
             <code>BroadcastChannel</code>
-            、ページのライフサイクルイベントの挙動を仮定として置いています。実際のブラウザーがそのとおりに動くかどうかは、モデルではなく、Chromium、Firefox、WebKit
+            、ページのライフサイクルイベントの挙動を仮定として置いています。実際のブラウザーがそのとおりに動くことは、Chromium、Firefox、WebKit
             でのテスト（
             <Repo path='packages/iwpc/browser'>
               packages/iwpc/browser/
@@ -711,13 +753,13 @@ function Japanese() {
           </li>
           <li>
             <strong>ペイロードとスキーマ検証。</strong>
-            モデルでは抽象化しています。メッセージのパーサーと検証はユニットテストの対象です。
+            メッセージのパーサーと検証は、単体テストで確認しています。モデルではペイロードを抽象化しています。
           </li>
           <li>
             <strong>
               オリジンと <code>event.source</code> の確認。
             </strong>
-            モデルが扱うのは順序とライフサイクルで、誰が接続してよいかは扱いません。これらの確認は、ユニットテストと実ブラウザーでテストしています。
+            誰が接続してよいかは、単体テストと実際のブラウザーでのテストで確認しています。モデルが扱うのは順序とライフサイクルです。
           </li>
           <li>
             <strong>実時間。</strong>
@@ -739,7 +781,7 @@ function Japanese() {
               <code>step</code> の外側のシェル。
             </strong>
             <code>peer.ts</code>{' '}
-            は義務に照らしてテストしていますが、検証はしていません。
+            は、義務ごとの単体テストで確認しています。これはテストであり、検証ではありません。
           </li>
           <li>
             <strong>プロトコルに従わないピア。</strong>メッセージ 1

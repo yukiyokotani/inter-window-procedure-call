@@ -16,6 +16,24 @@ export type SpecConfig = {
   depth?: number;
 };
 
+/** Bounds of the model, by the name of the constant in the `.cfg` files. */
+export type SpecBounds = {
+  /** Child page loads (2 = one reload). */
+  MaxEpoch: number;
+  /** Parent page loads (2 = one reload). */
+  MaxParentEpoch: number;
+  MaxAttempts: number;
+  MaxSends: number;
+  /** Calls the parent makes over the run. */
+  ParentCalls: number;
+  /** Calls each child page makes. */
+  ChildCalls: number;
+  /** Session messages lost or delivered twice. */
+  MaxFaults: number;
+  /** Times a page goes into the back/forward cache. */
+  MaxFreezes: number;
+};
+
 export type SpecProperty = {
   name: string;
   kind: 'invariant' | 'temporal';
@@ -40,6 +58,14 @@ export type SpecData = {
     deepJob: string;
     deepCommands: string[];
   };
+  /**
+   * The largest value of each bound across the configurations checked on
+   * every pull request, and across those plus the nightly `deep/` ones.
+   */
+  bounds: SpecBounds;
+  deepBounds: SpecBounds;
+  /** Figures of the browser load test (`browser/load.spec.ts`). */
+  load: { concurrentCalls: number; reloads: number };
   /** How many obligations `src/core/README.md` puts on the shell (`peer.ts`). */
   shellObligations: number;
   /** How many request ids the code remembers per session, if the spec says. */

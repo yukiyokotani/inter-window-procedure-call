@@ -4,7 +4,12 @@ import { join } from 'node:path';
 import type { Plugin } from 'vite';
 
 import { CONFIGS_JA, PROPERTIES_JA } from '../src/docs/verification-ja';
-import type { SpecConfig, SpecData, SpecProperty } from '../src/lib/spec';
+import type {
+  SpecBounds,
+  SpecConfig,
+  SpecData,
+  SpecProperty
+} from '../src/lib/spec';
 
 const ID = 'virtual:iwpc-spec';
 
@@ -125,6 +130,49 @@ function read(root: string): SpecData {
     }
   }
 
+  const largest = (paths: string[]): SpecBounds => {
+    const max = (name: keyof SpecBounds) =>
+      Math.max(
+        ...paths.map((path) => {
+          const value = new RegExp(`^ +${name} = (\\d+)$`, 'm').exec(
+            file(path)
+          )?.[1];
+          return value === undefined
+            ? fail(`${path} does not set ${name}`)
+            : Number(value);
+        })
+      );
+    return {
+      MaxEpoch: max('MaxEpoch'),
+      MaxParentEpoch: max('MaxParentEpoch'),
+      MaxAttempts: max('MaxAttempts'),
+      MaxSends: max('MaxSends'),
+      ParentCalls: max('ParentCalls'),
+      ChildCalls: max('ChildCalls'),
+      MaxFaults: max('MaxFaults'),
+      MaxFreezes: max('MaxFreezes')
+    };
+  };
+
+  // The figures the pages quote from the browser load test.
+  const loadTest = readFileSync(
+    join(root, 'packages/iwpc/browser/load.spec.ts'),
+    'utf8'
+  );
+  const concurrentCalls = number(
+    /test\('([\d,]+) concurrent calls all resolve'/.exec(loadTest)?.[1]
+  );
+  const reloads = number(
+    /for \(let i = 0; i < (\d+); i\+\+\) \{\n +await child\.reload\(\);/.exec(
+      loadTest
+    )?.[1]
+  );
+  if (concurrentCalls === undefined || reloads === undefined) {
+    return fail(
+      'browser/load.spec.ts no longer has the figures the site quotes'
+    );
+  }
+
   const mutants = cfgs('mutants').map((path) => {
     const cfg = file(path);
     const expect = /^\\\* expect: *(\w+)/m.exec(cfg)?.[1];
@@ -177,6 +225,9 @@ function read(root: string): SpecData {
       deepJob,
       deepCommands: commands(deep)
     },
+    bounds: largest(cfgs('')),
+    deepBounds: largest([...cfgs(''), ...cfgs('deep')]),
+    load: { concurrentCalls, reloads },
     shellObligations,
     requestMemory: number(
       /remembers the last ([\d,]+) ids \(`REQUEST_MEMORY`\)/.exec(readme)?.[1]

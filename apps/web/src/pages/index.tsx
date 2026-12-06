@@ -1,5 +1,6 @@
 import { ArrowRight, Megaphone, MessagesSquare, Repeat } from 'lucide-react';
 import type { ReactNode } from 'react';
+import spec from 'virtual:iwpc-spec';
 
 import { SpecFacts } from '@/components/docs/spec-facts';
 import { PageBackground, SiteFooter, SiteNav } from '@/components/site-chrome';
@@ -12,7 +13,7 @@ import {
   CardHeader,
   CardTitle
 } from '@/components/ui/card';
-import { href, text, tr } from '@/lib/i18n';
+import { href, lang, text, tr } from '@/lib/i18n';
 import { mount } from '@/mount';
 import type { Text } from '@/site';
 
@@ -272,6 +273,10 @@ function Concept() {
   );
 }
 
+const count = new Intl.NumberFormat(lang === 'ja' ? 'ja-JP' : 'en-US');
+const pageLoads = Math.max(spec.bounds.MaxEpoch, spec.bounds.MaxParentEpoch);
+const calls = Math.max(spec.bounds.ParentCalls, spec.bounds.ChildCalls);
+
 function Verification() {
   return (
     <section id='verification' className='flex flex-col gap-6'>
@@ -389,42 +394,62 @@ function Verification() {
         </div>
       </Block>
       <Block
-        label='Limits'
-        title={tr('Outside the verification', '検証の範囲外')}
+        label='Not modelled'
+        title={tr(
+          'Left outside the formal verification',
+          '形式検証の対象外としたもの'
+        )}
       >
         <ul className={`${LIST} list-disc md:grid md:grid-cols-2 md:gap-x-10`}>
           {tr(
             <>
               <li>
-                Sizes beyond the bounds. A pass covers a small number of page
-                loads, calls and faults.
+                More reloads, calls and faults than the model has. The model is
+                one connection between two windows, with up to {pageLoads} page
+                loads of the child or of the parent, {calls} call in each
+                direction and {spec.bounds.MaxFaults} lost or duplicated
+                message; one reload is enough for messages of an old page to
+                reach a new one. Larger numbers are covered by a nightly check
+                with higher bounds and by load tests in real browsers (
+                {count.format(spec.load.concurrentCalls)} concurrent calls).
               </li>
               <li>
-                Browser behaviour. It is tested in Chromium, Firefox and WebKit,
-                not modelled.
+                Browser behaviour. Playwright tests in Chromium, Firefox and
+                WebKit confirm that the browsers behave as the model assumes.
               </li>
               <li>
-                Payloads, schema validation and origin checks. They are tested,
-                not modelled.
+                Payloads, schema validation and origin checks. Unit tests and
+                tests in real browsers cover them, without a TLA+ model.
               </li>
               <li>
-                The implementation. It is tested against the model, not proven
-                to match it.
+                The match between the code and the model. A test explores the
+                state machine of the implementation over the same configurations
+                and requires the same number of states and the same depth as the
+                model, and it requires every mutant to be caught. This is a
+                test, not a proof.
               </li>
             </>,
             <>
               <li>
-                上限を超える規模。検査が通ったと言えるのは、少数のページ読み込み、呼び出し、障害の範囲です。
+                モデルより多い回数のリロード、呼び出し、障害。モデルが扱うのは 2
+                つのウィンドウ間の接続 1 つで、子または親のページ読み込みが{' '}
+                {pageLoads} 回まで、呼び出しが双方向に各 {calls}{' '}
+                回、メッセージの消失または重複が {spec.bounds.MaxFaults}{' '}
+                回までです（リロードが 1
+                回あれば、古いページのメッセージが新しいページに届く状況が起こります）。これより多い回数は、上限を上げた毎晩の検査と、実際のブラウザーでの負荷テスト（同時{' '}
+                {count.format(spec.load.concurrentCalls)}{' '}
+                件の呼び出し）で確認しています。
               </li>
               <li>
-                ブラウザーの挙動。モデル化はせず、Chromium、Firefox、WebKit
-                でテストしています。
+                ブラウザーの挙動。ブラウザーがモデルの想定どおりに動くことを、Chromium、Firefox、WebKit
+                での Playwright テストで確認しています。
               </li>
               <li>
-                ペイロード、スキーマ検証、オリジンの確認。テストはしていますが、モデル化はしていません。
+                ペイロード、スキーマ検証、オリジンの確認。TLA+
+                でのモデル化はせず、単体テストと実際のブラウザーでのテストで確認しています。
               </li>
               <li>
-                実装。テストでモデルと突き合わせていますが、モデルと一致することの証明はしていません。
+                コードとモデルの一致。実装の状態機械を同じ構成で探索し、状態数と深さがモデルと同じになること、ミュータントがすべて検出されることをテストで確認しています。これはテストであり、証明ではありません。
               </li>
             </>
           )}
@@ -434,8 +459,8 @@ function Verification() {
         <Button asChild variant='outline' className='gap-2'>
           <a href={href('/docs/verification/')}>
             {tr(
-              'Properties, state counts and limits',
-              '性質、状態数、限界の一覧'
+              'Properties, state counts and what is left outside',
+              '性質、状態数、対象外としたものの一覧'
             )}
             <ArrowRight className='size-4' />
           </a>
