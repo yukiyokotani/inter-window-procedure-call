@@ -30,7 +30,8 @@ export const CONNECTING: ParentConnection<never> = Object.freeze({
  * then, once. The connection belongs to `iwpc` and ends when that is
  * disposed: unsubscribing only stops listening. Subscribing again later
  * calls `iwpc.parent()` again, which returns the same connection while it is
- * live.
+ * live and connects anew once it is over. `get()` is true at any time: with
+ * no subscriber it still reports the state the last peer has now.
  */
 export function parentSource<R extends ContractDefinition>(
   iwpc: Pick<Iwpc, 'parent'>,
@@ -46,16 +47,31 @@ export function parentSource<R extends ContractDefinition>(
     for (const listener of [...listeners]) listener();
   };
 
+  /**
+   * The peer's state is read from the peer, so the snapshot is true even
+   * when the peer changed while nobody was subscribed (and no listener was
+   * on it). The snapshot object changes only when the state did.
+   */
+  const refresh = (): ParentConnection<R> => {
+    const { peer } = current;
+    if (peer !== null && peer.state !== current.state) {
+      current = { peer, state: peer.state, error: null };
+    }
+    return current;
+  };
+
   const start = (): (() => void) => {
     let active = true;
     let offState: (() => void) | undefined;
     iwpc.parent(options).then(
       (peer) => {
         if (!active) return;
-        set({ peer, state: peer.state, error: null });
+        // Listen first: a listener of this source may unsubscribe (and so
+        // call the function returned below) while `set` announces the peer.
         offState = peer.onStateChange((state) => {
-          set({ peer, state, error: null });
+          if (active) set({ peer, state, error: null });
         });
+        set({ peer, state: peer.state, error: null });
       },
       (error: unknown) => {
         if (active) set({ peer: null, state: 'closed', error });
@@ -68,12 +84,14 @@ export function parentSource<R extends ContractDefinition>(
   };
 
   return {
-    get: () => current,
+    get: refresh,
     subscribe: (onChange) => {
       listeners.add(onChange);
       if (stop === undefined) {
-        // A peer that connected while nobody listened is picked up again by
-        // `iwpc.parent()`; until it answers, the last snapshot stands.
+        // `iwpc.parent()` answers with the live connection, or starts a new
+        // one if the last is over; until it does, the snapshot is the last
+        // peer with the state it has now.
+        refresh();
         stop = start();
       }
       return () => {

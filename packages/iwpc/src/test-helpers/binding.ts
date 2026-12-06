@@ -71,6 +71,30 @@ export async function reloadablePeer(): Promise<{
   return { peer, pair };
 }
 
+/**
+ * An `Iwpc` whose `parent()` settles when the test says so: each call
+ * returns a new promise, kept in `calls`.
+ */
+export function pendingParent(): {
+  readonly iwpc: Iwpc;
+  readonly calls: {
+    resolve(peer: FakePeer['peer']): void;
+    reject(error: unknown): void;
+  }[];
+} {
+  const calls: {
+    resolve(peer: FakePeer['peer']): void;
+    reject(error: unknown): void;
+  }[] = [];
+  const iwpc = {
+    parent: () =>
+      new Promise((resolve, reject) => {
+        calls.push({ resolve, reject });
+      })
+  } as unknown as Iwpc;
+  return { iwpc, calls };
+}
+
 /** A child page of the `noopener` kind: it learns its parent from the URL. */
 export function childHost(connectionId: string): Window {
   return {

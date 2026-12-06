@@ -16,6 +16,7 @@ import {
   isDisposed,
   openNoopenerParent,
   parentApi,
+  pendingParent,
   reloadablePeer,
   tick
 } from '../test-helpers/binding';
@@ -162,5 +163,60 @@ describe('parentSource', () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(source.get()).toBe(CONNECTING);
     expect(fake.listeners.size).toBe(0);
+  });
+
+  // Review of #77: the listener that unsubscribes when it sees the peer.
+  it('a listener that unsubscribes when the peer arrives leaves nothing on the peer', async () => {
+    const pending = pendingParent();
+    const source = parentSource(pending.iwpc, { remote: parentApi });
+    const off = source.subscribe(() => {
+      if (source.get().peer !== null) off();
+    });
+    const fake = fakePeer('connected');
+    pending.calls[0]?.resolve(fake.peer);
+    await tick();
+    expect(source.get().peer).toBe(fake.peer);
+    expect(fake.listeners.size).toBe(0);
+
+    // A second subscription listens once.
+    const again = source.subscribe(() => {});
+    pending.calls[1]?.resolve(fake.peer);
+    await tick();
+    expect(fake.listeners.size).toBe(1);
+    again();
+    expect(fake.listeners.size).toBe(0);
+  });
+
+  // Review of #80: what the peer did while nobody listened.
+  it('a snapshot read or subscribed to later shows the state the peer has then', async () => {
+    const pending = pendingParent();
+    const source = parentSource(pending.iwpc, { remote: parentApi });
+    const off = source.subscribe(() => {});
+    const fake = fakePeer('connected');
+    pending.calls[0]?.resolve(fake.peer);
+    await tick();
+    off();
+    const before = source.get();
+    expect(before).toMatchObject({ peer: fake.peer, state: 'connected' });
+    expect(source.get()).toBe(before);
+
+    fake.set('closed');
+    expect(source.get()).toEqual({
+      peer: fake.peer,
+      state: 'closed',
+      error: null
+    });
+    expect(source.get()).toBe(source.get());
+
+    // A new subscriber starts from that, and then follows the new attempt.
+    const seen: string[] = [];
+    const again = source.subscribe(() => seen.push(source.get().state));
+    expect(source.get().state).toBe('closed');
+    const next = fakePeer('connected');
+    pending.calls[1]?.resolve(next.peer);
+    await tick();
+    expect(source.get()).toMatchObject({ peer: next.peer, state: 'connected' });
+    expect(seen).toEqual(['connected']);
+    again();
   });
 });
