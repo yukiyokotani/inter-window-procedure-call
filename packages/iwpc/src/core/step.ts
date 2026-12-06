@@ -744,6 +744,11 @@ function onHandshakeTimeout(state: PeerState): StepResult {
       ? isHandshaking(state) && !state.suspended
       : state.conn.status === 'connecting';
   if (!handshaking) return [state, NO_EFFECTS];
+  // A child that was connected keeps looking for its parent: a new attempt
+  // (new id) for every handshake timeout, up to `maxAttempts` (R19).
+  if (state.role === 'child' && state.conn.status === 'reconnecting') {
+    return nextAttempt(state, [clear(CONNECT_RETRY)], null);
+  }
   const effects: PeerEffect[] =
     state.role === 'child' ? [clear(CONNECT_RETRY)] : [];
   effects.push(stateChanged('closed', 'handshakeTimeout'));
@@ -885,12 +890,24 @@ function onTimer(state: PeerState, timer: TimerId): StepResult {
     case 'heartbeat':
       return onHeartbeat(state);
     case 'heartbeatTimeout': {
-      // HeartbeatTimeout(r)
+      // HeartbeatTimeout(r): the other side may merely be slow (a long task,
+      // a throttled page) and still connected; tell it the session is over
+      // so that it reconnects too, also when it runs no heartbeat (R18).
       const conn = state.conn;
       if (conn.status !== 'connected' || state.heartbeat === null) {
         return [state, NO_EFFECTS];
       }
-      return loseSession(state, conn);
+      const [next, effects] = loseSession(state, conn);
+      return [
+        next,
+        [
+          send(
+            conn.session.transport,
+            notification(ReservedMethod.Bye, { suspended: true })
+          ),
+          ...effects
+        ]
+      ];
     }
     default:
       exhaustive(timer);

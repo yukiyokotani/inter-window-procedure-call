@@ -215,6 +215,40 @@ const noPin: Step = (pre, event) => {
   ];
 };
 
+/**
+ * MutantReconnectGivesUp: a reconnecting child closes when its handshake
+ * timer fires (the code before R19), however many attempts are left.
+ */
+const reconnectGivesUp: Step = (pre, event) => {
+  if (
+    pre.role === 'child' &&
+    pre.conn.status === 'reconnecting' &&
+    !pre.suspended &&
+    event.type === 'timer' &&
+    event.timer.kind === 'handshake'
+  ) {
+    return [
+      { ...pre, suspended: false, conn: { status: 'closed' } },
+      [
+        { type: 'clearTimer', timer: { kind: 'connectRetry' } },
+        { type: 'stateChanged', status: 'closed', reason: 'handshakeTimeout' }
+      ]
+    ];
+  }
+  return step(pre, event);
+};
+
+/** `mutants/HeartbeatConverges.cfg` and `ReconnectConverges.cfg`: one page, no calls. */
+const RECONNECT: Bounds = {
+  maxEpoch: 1,
+  maxAttempts: 2,
+  maxSends: 1,
+  parentCalls: 0,
+  childCalls: 0,
+  maxFaults: 0,
+  heartbeat: false
+};
+
 const CALLS: Bounds = {
   maxEpoch: 2,
   maxAttempts: 1,
@@ -415,6 +449,29 @@ export const MUTANTS: readonly Mutant[] = [
     ),
     smallBounds: { ...CALLS, maxEpoch: 1 },
     bounds: { ...CALLS, maxEpoch: 1 }
+  },
+  {
+    name: 'MutantSilentHeartbeat',
+    property: 'HandshakeConverges',
+    machine: both(
+      filterEffects(
+        (event) =>
+          event.type === 'timer' && event.timer.kind === 'heartbeatTimeout',
+        (e) =>
+          e.type === 'send' &&
+          'method' in e.message &&
+          e.message.method === ReservedMethod.Bye
+      )
+    ),
+    smallBounds: { ...RECONNECT, heartbeat: 'parent' },
+    bounds: { ...RECONNECT, heartbeat: 'parent' }
+  },
+  {
+    name: 'MutantReconnectGivesUp',
+    property: 'HandshakeConverges',
+    machine: childOnly(reconnectGivesUp),
+    smallBounds: { ...RECONNECT, heartbeat: 'child' },
+    bounds: { ...RECONNECT, heartbeat: 'child' }
   }
 ];
 

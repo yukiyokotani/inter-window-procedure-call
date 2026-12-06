@@ -55,8 +55,14 @@ const CONFIGS: readonly {
   {
     name: 'IwpcHeartbeat.cfg',
     bounds: { ...BASE, maxSends: 1, heartbeat: true },
-    tlc: { states: 50_224, depth: 25 },
-    fast: true
+    tlc: { states: 282_143, depth: 28 },
+    fast: false
+  },
+  {
+    name: 'IwpcHeartbeatParent.cfg',
+    bounds: { ...BASE, maxSends: 1, heartbeat: 'parent' },
+    tlc: { states: 92_832, depth: 27 },
+    fast: false
   },
   {
     name: 'IwpcHeartbeatChild.cfg',
@@ -65,9 +71,9 @@ const CONFIGS: readonly {
       maxSends: 1,
       parentCalls: 0,
       childCalls: 1,
-      heartbeat: true
+      heartbeat: 'child'
     },
-    tlc: { states: 193_267, depth: 29 },
+    tlc: { states: 402_093, depth: 32 },
     fast: false
   },
   {
@@ -103,7 +109,7 @@ const CONFIGS: readonly {
       maxSends: 1,
       heartbeat: true
     },
-    tlc: { states: 13_190, depth: 23 },
+    tlc: { states: 28_438, depth: 23 },
     fast: true
   },
   {
@@ -115,7 +121,7 @@ const CONFIGS: readonly {
       maxSends: 1,
       maxFreezes: 2
     },
-    tlc: { states: 67_688, depth: 24 },
+    tlc: { states: 100_109, depth: 24 },
     fast: false
   },
   {
@@ -129,7 +135,7 @@ const CONFIGS: readonly {
       childCalls: 1,
       maxFreezes: 2
     },
-    tlc: { states: 59_158, depth: 24 },
+    tlc: { states: 87_879, depth: 24 },
     fast: false
   },
   {
@@ -147,15 +153,15 @@ const DEEP_CONFIGS: readonly {
   tlc: { states: number; depth: number };
   /**
    * The explorer keeps every world in memory (about 4 KB each): configs much
-   * past a million states are TLC-only. DeepBfcache (2.9 M) ran out of a
-   * 12 GB heap.
+   * past two million states are TLC-only. DeepParentReload (2.1 M) fits a
+   * 12 GB heap; DeepBfcache ran out of it at 2.9 M.
    */
   explorer: boolean;
 }[] = [
   {
     name: 'deep/IwpcDeepEpochs.cfg',
     bounds: { ...BASE, maxEpoch: 3, maxSends: 1 },
-    tlc: { states: 69_850, depth: 28 },
+    tlc: { states: 80_017, depth: 28 },
     explorer: true
   },
   {
@@ -169,13 +175,13 @@ const DEEP_CONFIGS: readonly {
       childCalls: 1,
       maxFaults: 1
     },
-    tlc: { states: 1_555_195, depth: 25 },
-    explorer: true
+    tlc: { states: 3_817_725, depth: 25 },
+    explorer: false
   },
   {
     name: 'deep/IwpcDeepParentReload.cfg',
     bounds: { ...BASE, maxEpoch: 1, maxParentEpoch: 2, childCalls: 1 },
-    tlc: { states: 1_370_227, depth: 33 },
+    tlc: { states: 2_099_067, depth: 33 },
     explorer: true
   },
   {
@@ -191,6 +197,18 @@ const DEEP_CONFIGS: readonly {
     explorer: true
   },
   {
+    name: 'deep/IwpcDeepHeartbeatChild.cfg',
+    bounds: {
+      ...BASE,
+      maxSends: 1,
+      parentCalls: 0,
+      childCalls: 1,
+      heartbeat: true
+    },
+    tlc: { states: 1_442_258, depth: 33 },
+    explorer: true
+  },
+  {
     name: 'deep/IwpcDeepBfcache.cfg',
     bounds: {
       ...BASE,
@@ -200,7 +218,7 @@ const DEEP_CONFIGS: readonly {
       childCalls: 1,
       maxFreezes: 2
     },
-    tlc: { states: 2_905_336, depth: 30 },
+    tlc: { states: 6_935_069, depth: 30 },
     explorer: false
   }
 ];
@@ -244,10 +262,10 @@ describe('explorer on the spec configs', () => {
       // TLC's counts for IwpcHeartbeat / IwpcHeartbeatChild with
       // `HeartbeatTimeout(r)` guarded by `PeerAway(r)`, as it was before
       // "spec: let the heartbeat timeout fire spuriously while connected"
-      // (recounted for R17).
+      // (recounted for R18 and R19).
       for (const [name, states] of [
-        ['IwpcHeartbeat.cfg', 39_175],
-        ['IwpcHeartbeatChild.cfg', 49_448]
+        ['IwpcHeartbeat.cfg', 75_443],
+        ['IwpcHeartbeatChild.cfg', 13_950]
       ] as const) {
         const config = CONFIGS.find((c) => c.name === name);
         if (config === undefined) throw new Error(name);

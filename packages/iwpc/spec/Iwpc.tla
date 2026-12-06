@@ -41,7 +41,7 @@ CONSTANTS
     ChildCalls,    \* calls each child page makes
     MaxFaults,     \* session messages lost or duplicated in one behaviour
     MaxFreezes,    \* back/forward-cache freezes (either page) in one behaviour
-    Heartbeat,     \* TRUE: $/ping heartbeat on, so a dead link or peer is eventually noticed
+    Heartbeat,     \* roles whose peer runs the $/ping heartbeat (a dead link or peer is then eventually noticed)
     PinChild,      \* TRUE: the parent serves only the first child page it accepted (sandboxed iframes)
     \* Mutation switches.  All FALSE is the protocol; each TRUE removes one rule
     \* so that check.sh --mutants can show the property guarding it fails.
@@ -58,7 +58,9 @@ CONSTANTS
     MutantFreezeKeepsSession, \* pagehide/pageshow with persisted do nothing (the session is kept)
     MutantNoPin,            \* a pinned parent accepts $/connect from any child page
     MutantSharedIdSpace,    \* $/connect ids and call ids are drawn from one space
-    MutantTimeoutNoCancel   \* a call's timeout sends no $/cancel
+    MutantTimeoutNoCancel,  \* a call's timeout sends no $/cancel
+    MutantSilentHeartbeat,  \* a heartbeat timeout ends the session without telling the other side
+    MutantReconnectGivesUp  \* a reconnecting child closes when its handshake timer fires
 
 ASSUME
     /\ MaxEpoch \in Nat \ {0}
@@ -69,7 +71,7 @@ ASSUME
     /\ ChildCalls \in Nat
     /\ MaxFaults \in Nat
     /\ MaxFreezes \in Nat
-    /\ Heartbeat \in BOOLEAN
+    /\ Heartbeat \subseteq {"parent", "child"}
     /\ PinChild \in BOOLEAN
 
 Roles == {"parent", "child"}
@@ -125,14 +127,16 @@ VARIABLES
     runs,       \* [Uids -> Nat]  handlers the callee started for that call
     loud,       \* [Roles -> BOOLEAN]  the peer sent something while closed
     faults,     \* session messages lost or duplicated so far
-    firstPage   \* (PinChild) epoch of the first child page this parent page accepted
+    firstPage,  \* (PinChild) epoch of the first child page this parent page accepted
+    quit        \* the live child page closed itself while reconnecting (its handshake timer)
 
 vars == <<epoch, pageAlive, pepoch, frozen, freezes, st, link, calls, issued,
           handlers, seen, attempt, sends, accepted, pinned, open, nextLink, hs,
-          hsBack, held, chan, nextUid, aborts, answers, runs, loud, faults, firstPage>>
+          hsBack, held, chan, nextUid, aborts, answers, runs, loud, faults, firstPage,
+          quit>>
 
 \* Variables no peer action touches (the pages, the fault budget, the ghost pin).
-envVars == <<epoch, pageAlive, pepoch, frozen, freezes, faults, firstPage>>
+envVars == <<epoch, pageAlive, pepoch, frozen, freezes, faults, firstPage, quit>>
 
 -----------------------------------------------------------------------------
 (* Helpers *)
@@ -263,6 +267,7 @@ Init ==
     /\ loud = [r \in Roles |-> FALSE]
     /\ faults = 0
     /\ firstPage = 0
+    /\ quit = FALSE
 
 -----------------------------------------------------------------------------
 (* step() events: caller side *)
@@ -485,13 +490,17 @@ TransportClosed(r) ==
 \* heartbeatTimeout: no valid $/ping answer in time.  Its timer runs for the
 \* whole session, so it can fire whenever r is connected: spuriously, while
 \* an answer is merely slow, and for certain (Fairness) when the other side is
-\* not on this link.
+\* not on this link.  r posts $/bye with `suspended: true` on the session it
+\* ends, so that the other side, if it is merely slow, ends it too and the
+\* two reconnect (R18); a heartbeat may run on one side only.
 HeartbeatTimeout(r) ==
-    /\ Heartbeat
+    /\ r \in Heartbeat
     /\ Runs(r)
     /\ st[r] = "connected"
+    /\ chan' = IF MutantSilentHeartbeat THEN chan
+               ELSE Post(chan, link[r], Other(r), Msg("byeS", NoId, 0, link[r]))
     /\ LoseSession(r)
-    /\ UNCHANGED <<envVars, issued, accepted, pinned, nextLink, hs, hsBack, held, chan,
+    /\ UNCHANGED <<envVars, issued, accepted, pinned, nextLink, hs, hsBack, held,
                    nextUid, answers, runs, loud>>
 
 -----------------------------------------------------------------------------
@@ -520,7 +529,7 @@ Suspend(r) ==
                  /\ UNCHANGED <<attempt, sends>>
             ELSE UNCHANGED <<st, link, calls, handlers, seen, aborts, open, chan,
                              attempt, sends>>
-    /\ UNCHANGED <<epoch, pageAlive, pepoch, faults, firstPage, issued, accepted,
+    /\ UNCHANGED <<epoch, pageAlive, pepoch, faults, firstPage, quit, issued, accepted,
                    pinned, nextLink, hs, hsBack, held, nextUid, answers, runs, loud>>
 
 \* resume: pageshow with `persisted` (environment Restore).  A child that is
@@ -535,7 +544,7 @@ Resume(r) ==
           /\ ~MutantFreezeKeepsSession
        THEN NextAttempt(st["child"])
        ELSE UNCHANGED <<st, attempt, sends>>
-    /\ UNCHANGED <<epoch, pageAlive, pepoch, freezes, faults, firstPage, link,
+    /\ UNCHANGED <<epoch, pageAlive, pepoch, freezes, faults, firstPage, quit, link,
                    calls, issued, handlers, seen, accepted, pinned, open,
                    nextLink, hs, hsBack, held, chan, nextUid, aborts, answers, runs,
                    loud>>
@@ -555,15 +564,23 @@ ConnectRetry ==
                    accepted, pinned, open, nextLink, hsBack, held, chan, nextUid,
                    aborts, answers, runs, loud>>
 
-\* handshakeTimeout (child): no matching result in time; fails with
-\* IwpcHandshakeError.
+\* handshakeTimeout (child): no matching result in time.  The first
+\* connection fails with IwpcHandshakeError; a child that is reconnecting
+\* starts a new attempt instead, so that a parent that was unresponsive for
+\* a while is found again (R19).
 ChildHandshakeTimeout ==
     /\ Runs("child")
     /\ st["child"] \in {"connecting", "reconnecting"}
-    /\ st' = [st EXCEPT !["child"] = "closed"]
-    /\ UNCHANGED <<envVars, link, calls, issued, handlers, seen, attempt, sends,
-                   accepted, pinned, open, nextLink, hs, hsBack, held, chan, nextUid,
-                   aborts, answers, runs, loud>>
+    /\ IF st["child"] = "connecting" \/ MutantReconnectGivesUp
+       THEN /\ st' = [st EXCEPT !["child"] = "closed"]
+            /\ quit' = (st["child"] = "reconnecting")
+            /\ UNCHANGED <<attempt, sends>>
+       ELSE /\ NextAttempt("reconnecting")
+            /\ UNCHANGED quit
+    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, faults, firstPage,
+                   link, calls, issued, handlers, seen, accepted, pinned, open,
+                   nextLink, hs, hsBack, held, chan, nextUid, aborts, answers, runs,
+                   loud>>
 
 \* handshakeTimeout (parent): open()/attach() saw no $/connect in time
 \* (rule R4).
@@ -605,7 +622,7 @@ RecvConnect(e) ==
           /\ nextLink' = nextLink + 1
           /\ hsBack' = IF reaches THEN Append(hsBack, [cid |-> cid, link |-> g])
                        ELSE hsBack
-    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, faults, issued,
+    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, faults, quit, issued,
                    attempt, sends, held, chan, nextUid, answers, runs, loud>>
 
 \* inbound $/connect (parent), ignored: a retry of the attempt it already
@@ -695,6 +712,7 @@ ChildReload ==
     /\ open' = {}
     /\ hsBack' = <<>>
     /\ held' = {}
+    /\ quit' = FALSE
     /\ UNCHANGED <<pageAlive, pepoch, freezes, faults, firstPage, accepted,
                    pinned, nextLink, hs, nextUid, aborts, answers, runs, loud>>
 
@@ -713,7 +731,7 @@ ChildGone ==
     /\ hsBack' = <<>>
     /\ held' = {}
     /\ chan' = [g \in Links |-> [chan[g] EXCEPT !["child"] = <<>>]]
-    /\ UNCHANGED <<epoch, pepoch, freezes, faults, firstPage, issued, attempt,
+    /\ UNCHANGED <<epoch, pepoch, freezes, faults, firstPage, quit, issued, attempt,
                    sends, accepted, pinned, nextLink, hs, nextUid, aborts,
                    answers, runs, loud>>
 
@@ -744,7 +762,7 @@ ParentReload ==
     /\ open' = {}
     /\ hs' = [e \in Epochs |-> <<>>]
     /\ loud' = [loud EXCEPT !["parent"] = FALSE]
-    /\ UNCHANGED <<epoch, pageAlive, freezes, faults, attempt, sends, nextLink,
+    /\ UNCHANGED <<epoch, pageAlive, freezes, faults, quit, attempt, sends, nextLink,
                    hsBack, held, nextUid, aborts, answers, runs>>
 
 \* A posted $/connect is lost because the parent is not listening: not yet
@@ -764,7 +782,7 @@ LoseMessage(g, r) ==
     /\ HasMsg(r, g)
     /\ chan' = Pop(chan, g, r)
     /\ faults' = faults + 1
-    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, firstPage, st, link,
+    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, firstPage, quit, st, link,
                    calls, issued, handlers, seen, attempt, sends, accepted,
                    pinned, open, nextLink, hs, hsBack, held, nextUid, aborts, answers,
                    runs, loud>>
@@ -777,7 +795,7 @@ DuplicateMessage(g, r) ==
     /\ Head(chan[g][r]).t \in {"req", "res", "cancel"}
     /\ chan' = [chan EXCEPT ![g][r] = <<Head(@)>> \o @]
     /\ faults' = faults + 1
-    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, firstPage, st, link,
+    /\ UNCHANGED <<epoch, pageAlive, pepoch, frozen, freezes, firstPage, quit, st, link,
                    calls, issued, handlers, seen, attempt, sends, accepted,
                    pinned, open, nextLink, hs, hsBack, held, nextUid, aborts, answers,
                    runs, loud>>
@@ -838,7 +856,7 @@ Fairness ==
     /\ WF_vars(ChildHandshakeTimeout)
     /\ WF_vars(ParentHandshakeTimeout)
     /\ \A r \in Roles : WF_vars(\E k \in Slots(r) : CallTimeout(r, k))
-    /\ \A r \in {x \in Roles : Heartbeat} :
+    /\ \A r \in Heartbeat :
            WF_vars(TransportClosed(r) \/ (PeerAway(r) /\ HeartbeatTimeout(r)))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
@@ -864,6 +882,7 @@ TypeOK ==
     /\ nextLink \in 1..(MaxLinks + 1)
     /\ nextUid \in 1..(MaxUid + 1)
     /\ faults \in 0..MaxFaults
+    /\ quit \in BOOLEAN
 
 \* Every call settles at most once, and a settled call has settled exactly once.
 SettleOnce ==
@@ -926,12 +945,13 @@ Converged ==
     /\ link["parent"] = link["child"]
 
 \* Eventually, for good, both sides are connected on the same link, or one
-\* side has closed, or the child page is gone, or a page stays in the
-\* back/forward cache (a page frozen for good is as gone as a vanished one).
+\* side has closed (the child not of its own accord while reconnecting),
+\* or the child page is gone, or a page stays in the back/forward cache (a
+\* page frozen for good is as gone as a vanished one).
 HandshakeConverges ==
     <>[](\/ Converged
          \/ st["parent"] = "closed"
-         \/ st["child"] = "closed"
+         \/ st["child"] = "closed" /\ ~quit
          \/ ~pageAlive
          \/ frozen["parent"]
          \/ frozen["child"])

@@ -39,7 +39,7 @@ import {
 } from './errors';
 import type { IwpcError } from './errors';
 import type { Transport } from './transport';
-import { createEpoch, parseMessage } from './wire';
+import { ReservedMethod, createEpoch, parseMessage } from './wire';
 import type { JsonRpcMessage, JsonRpcParams } from './wire';
 
 /**
@@ -214,6 +214,10 @@ class PeerShell<R extends ContractDefinition> {
   readonly #offers = new Map<TransportId, SessionOffer>();
   #nextOffer = 1;
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The `$/ping` last sent and when (`Date.now()`), for the heartbeat grace. */
+  #pingSent: { readonly id: unknown; readonly at: number } | undefined;
+  /** The heartbeat timeout already waited once for a late wake-up (#36). */
+  #heartbeatWaited = false;
   readonly #calls = new Map<CallRef, PendingCallEntry>();
   /** Results being validated: each ends its call with this error on close. */
   readonly #validating = new Set<(error: unknown) => void>();
@@ -347,9 +351,18 @@ class PeerShell<R extends ContractDefinition> {
 
   #execute(effect: PeerEffect, cause: PeerEvent | undefined): void {
     switch (effect.type) {
-      case 'send':
-        this.#send(effect.transport, effect.message, cause);
+      case 'send': {
+        const message = effect.message;
+        if (
+          'method' in message &&
+          message.method === ReservedMethod.Ping &&
+          'id' in message
+        ) {
+          this.#pingSent = { id: message.id, at: Date.now() };
+        }
+        this.#send(effect.transport, message, cause);
         return;
+      }
       case 'sendHandshake': {
         const session =
           effect.transport === undefined
@@ -384,6 +397,11 @@ class PeerShell<R extends ContractDefinition> {
         return;
       }
       case 'armTimer':
+        // `step` arms the heartbeat timeout at the session start and on
+        // every valid answer: a new period, with its own grace.
+        if (effect.timer.kind === 'heartbeatTimeout') {
+          this.#heartbeatWaited = false;
+        }
         this.#armTimer(effect.timer, effect.ms);
         return;
       case 'clearTimer':
@@ -480,15 +498,56 @@ class PeerShell<R extends ContractDefinition> {
   #armTimer(timer: TimerId, ms: number): void {
     const key = timerKey(timer);
     this.#clearTimer(timer);
-    const handle = setTimeout(
-      () => {
-        if (this.#timers.get(key) !== handle) return;
-        this.#timers.delete(key);
-        this.#feed({ type: 'timer', timer });
-      },
-      Math.min(Math.max(ms, 0), MAX_DELAY)
-    );
+    const delay = Math.min(Math.max(ms, 0), MAX_DELAY);
+    const due = Date.now() + delay;
+    const handle = setTimeout(() => {
+      if (this.#timers.get(key) !== handle) return;
+      this.#timers.delete(key);
+      if (timer.kind === 'heartbeatTimeout') {
+        const wait = this.#heartbeatGrace(due);
+        if (wait > 0) {
+          this.#armTimer(timer, wait);
+          return;
+        }
+      }
+      this.#feed({ type: 'timer', timer });
+    }, delay);
     this.#timers.set(key, handle);
+  }
+
+  /**
+   * Obligation 3 (#36): how much longer the heartbeat timeout that fired
+   * now (it was due at `due`) waits before it counts. Waiting is a timer
+   * that fires late, which the model allows; a peer that never answers is
+   * still declared lost, at most one grace period later.
+   *
+   * - It counts only once a `$/ping` has gone unanswered for
+   *   `timeout - interval` ms. In a page whose timers run normally that is
+   *   always so when it fires (the ping went out at most `interval` after the
+   *   last answer). In a page whose timers are throttled (a hidden tab wakes
+   *   up once a minute) the tick and the timeout run back to back, and the
+   *   ping just sent has had no time to be answered.
+   * - A timeout that fires late (by `interval` or more: this page was
+   *   frozen, throttled or busy) waits once more, so that an answer already
+   *   queued behind it is read first.
+   */
+  #heartbeatGrace(due: number): number {
+    const state = this.#state;
+    const heartbeat = state.heartbeat;
+    if (heartbeat === null || state.conn.status !== 'connected') return 0;
+    const now = Date.now();
+    const need = heartbeat.timeout - heartbeat.interval;
+    const ping = state.conn.session.ping;
+    const sent = this.#pingSent;
+    // No ping out: the tick has not run since the last answer.
+    if (ping === null || sent === undefined || sent.id !== ping) return need;
+    const left = sent.at + need - now;
+    if (left > 0) return left;
+    if (!this.#heartbeatWaited && now - due >= heartbeat.interval) {
+      this.#heartbeatWaited = true;
+      return need;
+    }
+    return 0;
   }
 
   #clearTimer(timer: TimerId): void {
