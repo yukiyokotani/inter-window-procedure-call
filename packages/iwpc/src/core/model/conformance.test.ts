@@ -153,8 +153,8 @@ const DEEP_CONFIGS: readonly {
   tlc: { states: number; depth: number };
   /**
    * The explorer keeps every world in memory (about 4 KB each): configs much
-   * past two million states are TLC-only. DeepBfcache (2.9 M at the time)
-   * ran out of a 12 GB heap.
+   * past two million states are TLC-only. DeepParentReload (2.1 M) fits a
+   * 12 GB heap; DeepBfcache ran out of it at 2.9 M.
    */
   explorer: boolean;
 }[] = [

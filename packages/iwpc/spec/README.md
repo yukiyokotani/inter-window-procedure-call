@@ -171,8 +171,9 @@ and on demand. Every one must pass.
 DeepCalls first had two calls on each side: TLC passed 10 million distinct
 states with 5 million still queued after an hour, past the nightly job's
 budget, so the child makes one call. `pnpm test:model:deep` runs the explorer
-on every deep config except DeepBfcache: the explorer keeps every world in
-memory, and 2.9 million states ran out of a 12 GB heap.
+on every deep config except DeepCalls and DeepBfcache: the explorer keeps
+every world in memory, and 2.9 million states ran out of a 12 GB heap
+(DeepParentReload's 2.1 million fit; the four run in about 4 minutes).
 
 | config                                | what it raises                                  | MaxEpoch | MaxParentEpoch | MaxAttempts | MaxSends | ParentCalls | ChildCalls | MaxFaults | MaxFreezes | distinct states | depth | TLC time |
 | ------------------------------------- | ----------------------------------------------- | -------- | -------------- | ----------- | -------- | ----------- | ---------- | --------- | ---------- | --------------- | ----- | -------- |
