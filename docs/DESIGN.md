@@ -343,8 +343,9 @@ with `IwpcConnectionLostError`, aborts every in-flight inbound handler, and
 switches to the new transport/epoch. `Peer` identity is stable across reloads.
 
 **Parent reload.** A parent page that reloads or navigates away sends a final
-`$/bye` on `pagehide` and its children close (reason `bye`, R15). Nothing
-adopts them: the new page has new procedures, state and epoch, and
+`$/bye` on `pagehide` and its children's peers close (reason `bye`, R15).
+The protocol adopts nothing (the window tree's `keep` policy reconnects a
+child to the next page on purpose, see "Window tree"): the new page has new procedures, state and epoch, and
 re-attaching silently would answer the child's old calls with a different
 page. A child page that wants the new parent calls `parent()` again once its
 peer has closed; the new page re-attaches the window (a named `open()` target
@@ -441,21 +442,23 @@ Properties the model must establish (the verification work refines these):
 - **IdSpaces** — no call of a child page has the id of one of its
   `$/connect` attempts.
 
-## Window tree (#73; model checked; core implemented, shell not yet)
+## Window tree (#73; model checked; core and shell implemented)
 
 An application's windows form a tree: one root, the windows it opened or
 embeds, the windows those opened. This section is the protocol for that
 tree. It is checked in `spec/tree/WindowTree.tla`. Its state machine,
 `treeStep` in `src/core/tree/`, is explored against the model state for
-state (`src/core/tree/model/`); the shell that feeds it (step 3 of #73)
-follows.
+state (`src/core/tree/model/`). The shell that feeds it is `src/tree/`
+(see "Shell" below); what it must guarantee for the model's result to hold
+is listed in `src/core/tree/README.md`, one test per obligation.
 
 **Where the tree lives.** In the windows themselves, edge by edge: each
 parent-child edge is one iwpc session, and the tree's messages are reserved
 messages on it. This works cross-origin and has no single point of failure.
-A same-origin `SharedWorker` hub (layer 3 of #73) may add a directory and
-calls between windows that are not parent and child; it never decides
-whether a window closes.
+A same-origin `SharedWorker` hub (layer 3 of #73) is planned and not
+implemented: it would add a directory and calls between windows that are
+not parent and child, and would never decide whether a window closes.
+Nothing in the library uses a `SharedWorker` today.
 
 **Why a companion module.** `WindowTree.tla` models each edge's session by
 what `Iwpc.tla` proves about it, not by its handshake: (E1) messages on a
@@ -571,6 +574,59 @@ opened on another site from the start keeps both (#82 finding 11).
   `closed` without rejecting the call to it) leaves the call pending for
   ever (CallsSettle).
 
+### Shell (`src/tree/`)
+
+One `TreeShell` per `createIwpc` holds the window's `TreeState`, its edge
+to its parent and one edge per child peer (`open()` or `attach()`; a
+`connect()` peer is not part of the tree). It turns sessions and `$/tree`
+messages into `treeStep` events and runs the effects.
+
+- **Ids.** A window's id is a random id kept in `sessionStorage`, so it
+  survives a reload of the tab. A request id is the asking window's id and
+  a counter (`<windowId>:<n>`).
+- **Wire.** Besides the model's messages (`ask`, `close`, `release`,
+  `yes`, `no`, `closed`), `$/tree` carries: `link` (parent to child at each
+  session start: binding, policy, adopt timeout, the parent's path),
+  `hello` (the child's id), `bye` (`gone` or not, sent before the peers
+  close), `path` (a parent's path changed, e.g. it became a root), `query`
+  / `reply` (`tree()`), `closeMe` / `closeMeResult` (`iwpc.closeWindow()`
+  asks the parent to close this window). An `ask` or `close` carries the
+  asking window's path and the request's timeout; a `no` carries the path
+  of the window that refused. Malformed messages are ignored.
+- **Joining.** `open()` and `attach()` resolve once the child said `hello`;
+  `parent()` once the parent's `link` arrived. A page that gets no answer
+  from an older library version on the other side does not resolve.
+- **Answers.** `onCloseRequest` and every guard from `addCloseGuard` run
+  for an `ask`; any `false`, error, or no answer within
+  `closeRequestTimeout` (or the request's own `timeout`) is a refusal.
+- **Closing a window.** A window that closes for a request posts `closed`,
+  disposes its instance (saying `gone`) and calls `window.close()`. Its
+  parent then removes its `iframe` or closes the popup, for windows that
+  cannot close themselves. A window not opened by script (the user's tab)
+  cannot close itself: it is disposed and stays open. `iwpc.closeWindow()`
+  on a window with a parent asks the parent to close it; on a root, the
+  window asks its own closing set, standing in for its parent.
+- **Noticing.** A child watches its parent's window (`opener` or
+  `parent`) as a parent watches its children: a window seen closed ended
+  for good (goodbye `gone`), which also ends a `keep` wait early. Firefox
+  and WebKit clear `window.opener` when the opener closes; the shell keeps
+  the reference it first found.
+- **Re-adoption (`keep`).** The parent's page records its `keep` children
+  in `sessionStorage` (id, URL, origin; for `noopener`, the channel and
+  connection id). While a child waits, it reconnects with its last
+  `parent()` options and, for a window child, posts a beacon
+  (`{ 'iwpc:adopt': windowId }`, not JSON-RPC) to its opener every 200 ms.
+  The next page lists the kept children (`iwpc.keptWindows`) and calls
+  `iwpc.adopt(windowId, { remote })`, which takes the window that posted
+  the beacon (with the kept origin) and connects to it as `attach()` would;
+  a `noopener` child is found on its channel again. A frame cannot be kept:
+  it ends with its parent's page.
+- **Limits.** A duplicated tab copies `sessionStorage`, so it starts with
+  the same window id and parent edge; it has no opener, so a bound
+  duplicate closes after its adopt timeout. A child whose next page never
+  calls `parent()` is treated as gone at the adopt timeout (a bound one
+  closes).
+
 ### Properties (`spec/tree/`)
 
 Safety: **RefusalClosesNothing**, **NoUnaskedClose** (a request that is
@@ -624,6 +680,27 @@ bus.emit.counterChanged({ value: 3 });
 const off = bus.on.counterChanged(({ value }) => { … });
 
 iwpc.dispose(); // also on pagehide: $/bye to every peer
+
+// window tree
+const iwpc = createIwpc(window, {
+  onCloseRequest: ({ from, signal }) => !hasUnsavedWork(), // false refuses
+  closeRequestTimeout: 10_000 // no answer in time is a refusal
+});
+const editor = await iwpc.open('/editor/', {
+  remote: editorApi,
+  lifetime: 'bound', // default for open(); attach() defaults to 'detached'
+  onParentReload: 'keep', // default 'close'
+  adoptTimeout: 10_000
+});
+editor.windowId; editor.lifetime;
+await editor.closeWindow(); // { closed: true } | { closed: false, reason: 'refused', by } | …
+await editor.closeWindow({ force: true });
+iwpc.windowId; iwpc.path; iwpc.children; iwpc.onChildrenChange(render);
+await iwpc.tree(); // { windowId, lifetime, state, children }
+await iwpc.closeWindow(); // this window, as its parent would
+const off = iwpc.addCloseGuard(() => confirm('Close?'));
+// after a reload under 'keep'
+for (const kept of iwpc.keptWindows) await iwpc.adopt(kept.windowId, { remote: editorApi });
 ```
 
 - `open`, `attach`, `connect` and `parent` resolve with the `Peer` once it is

@@ -23,8 +23,9 @@ import { gzipSync } from 'node:zlib';
 const ENTRIES = {
   // The #82 hardening (per-caller parent() facades, one bus channel per
   // name, option checks, the handler cap) took it from about 29 kB to
-  // 30.7 kB in 2026-12. Measured unminified, comments included.
-  index: { allowed: [], limit: 32_000 },
+  // 31 kB, and the window tree (src/tree, src/core/tree) added about 13 kB,
+  // both in 2026-12. Measured unminified, comments included.
+  index: { allowed: [], limit: 46_000 },
   testing: { allowed: [], limit: 1_500 },
   react: { allowed: ['react'], limit: 5_000 },
   vue: { allowed: ['vue'], limit: 5_000 },
