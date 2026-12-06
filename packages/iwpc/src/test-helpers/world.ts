@@ -40,27 +40,59 @@ class Target {
 export type PortTap = (data: unknown) => readonly unknown[];
 let portTap: PortTap | undefined;
 
+/**
+ * The page whose code runs now (its script, or a message delivered to
+ * it): a port it creates or receives is that page's. A port of a page
+ * that is gone (a crash, a reload) neither sends nor receives, as in a
+ * browser; outside any page (a timer) a port has no owner and lives on.
+ * A window that closes itself still delivers what it posted before.
+ */
+interface PageRef {
+  readonly window: FakeWindow;
+  readonly page: number;
+}
+let running: PageRef | undefined;
+
+function inPage<T>(page: PageRef | undefined, run: () => T): T {
+  const prev = running;
+  running = page ?? prev;
+  try {
+    return run();
+  } finally {
+    running = prev;
+  }
+}
+
+function gone(page: PageRef | undefined): boolean {
+  return (
+    page !== undefined &&
+    (page.window.pages !== page.page || page.window.crashed)
+  );
+}
+
 class FakePort extends Target {
   other: FakePort | undefined;
+  owner: PageRef | undefined = running;
   #started = false;
   #closed = false;
   readonly #queue: unknown[] = [];
   start(): void {
     this.#started = true;
     for (const data of this.#queue.splice(0))
-      this.dispatch('message', { data });
+      inPage(this.owner, () => this.dispatch('message', { data }));
   }
   postMessage(data: unknown): void {
     const other = this.other;
-    if (this.#closed || other === undefined) return;
+    if (this.#closed || other === undefined || gone(this.owner)) return;
     for (const message of portTap === undefined ? [data] : portTap(data)) {
       const copy = structuredClone(message);
       setTimeout(() => other.receive(copy), 0);
     }
   }
   receive(data: unknown): void {
-    if (this.#closed) return;
-    if (this.#started) this.dispatch('message', { data });
+    if (this.#closed || gone(this.owner)) return;
+    if (this.#started)
+      inPage(this.owner, () => this.dispatch('message', { data }));
     else this.#queue.push(data);
   }
   close(): void {
@@ -82,6 +114,7 @@ const channels = new Map<string, Set<FakeBroadcastChannel>>();
 class FakeBroadcastChannel extends Target {
   readonly #name: string;
   #closed = false;
+  readonly owner: PageRef | undefined = running;
   constructor(name: string) {
     super();
     this.#name = name;
@@ -90,14 +123,15 @@ class FakeBroadcastChannel extends Target {
     set.add(this);
   }
   postMessage(data: unknown): void {
-    if (this.#closed) return;
+    if (this.#closed || gone(this.owner)) return;
     const messages = portTap === undefined ? [data] : portTap(data);
     for (const other of channels.get(this.#name) ?? []) {
       if (other === this) continue;
       for (const message of messages) {
         const copy = structuredClone(message);
         setTimeout(() => {
-          if (!other.#closed) other.dispatch('message', { data: copy });
+          if (other.#closed || gone(other.owner)) return;
+          inPage(other.owner, () => other.dispatch('message', { data: copy }));
         }, 0);
       }
     }
@@ -157,6 +191,10 @@ export interface FakeFrame {
   readonly localName: 'iframe';
   readonly shadowRoot: null;
   readonly contentWindow: unknown;
+  /** The element's attributes (they stay across the frame's reloads). */
+  readonly attributes: Map<string, string>;
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
   remove(): void;
 }
 
@@ -187,6 +225,18 @@ export class FakeWindow extends Target {
   readonly #frameOf = new Map<FakeWindow, FakeFrame>();
   readonly frameElements: FakeFrame[] = [];
   readonly navigator = {};
+  /**
+   * How the current page was loaded (`PerformanceNavigationTiming.type`):
+   * `navigate` for a new window's first page and a navigation, `reload`
+   * for a reload (also one after a crash).
+   */
+  navigation: 'navigate' | 'reload' | 'back_forward' = 'navigate';
+  /** `history.length`: a new browsing context starts with one entry. */
+  historyLength = 1;
+  /** The current page was restored after the browser discarded the tab. */
+  wasDiscarded = false;
+  /** The `iframe` element this frame is in, as the frame sees it. */
+  #element: FakeFrame | undefined;
 
   constructor(
     world: World,
@@ -225,9 +275,39 @@ export class FakeWindow extends Target {
 
   get document(): {
     readonly nodeType: 9;
+    readonly wasDiscarded: boolean;
     querySelectorAll(selector: string): FakeFrame[];
   } {
-    return { nodeType: 9, querySelectorAll: () => [...this.frameElements] };
+    return {
+      nodeType: 9,
+      wasDiscarded: this.wasDiscarded,
+      querySelectorAll: () => [...this.frameElements]
+    };
+  }
+
+  get performance(): {
+    getEntriesByType(type: string): { readonly type: string }[];
+  } {
+    return {
+      getEntriesByType: (type) =>
+        type === 'navigation' ? [{ type: this.navigation }] : []
+    };
+  }
+
+  get history(): { readonly length: number } {
+    return { length: this.historyLength };
+  }
+
+  /** `window.frameElement`: the element, to a frame of its embedder's origin. */
+  get frameElement(): FakeFrame | null {
+    const parent = this.parentWindow;
+    if (parent === undefined || parent.origin !== this.origin) return null;
+    return this.#element ?? null;
+  }
+
+  /** Set by the embedder when it creates the element. */
+  inElement(element: FakeFrame): void {
+    this.#element = element;
   }
 
   /**
@@ -258,24 +338,32 @@ export class FakeWindow extends Target {
     const page = this.pages;
     setTimeout(() => {
       if (this.closed || this.crashed || this.pages !== page) return;
-      this.dispatch('message', {
-        data: copy,
-        origin: sender.origin,
-        source: sender.refFor(this),
-        ports
-      });
+      const ref = { window: this, page };
+      for (const port of ports) {
+        if (port instanceof FakePort) port.owner = ref;
+      }
+      inPage(ref, () =>
+        this.dispatch('message', {
+          data: copy,
+          origin: sender.origin,
+          source: sender.refFor(this),
+          ports
+        })
+      );
     }, 0);
   }
 
   /** Loads the page script registered for `url` (a new page of this window). */
   load(): void {
     this.pages += 1;
-    this.world.script(this.url)?.(this);
+    const script = this.world.script(this.url);
+    inPage({ window: this, page: this.pages }, () => script?.(this));
   }
 
   /** `pagehide`, then the same URL loads again; `sessionStorage` stays. */
   reload(): void {
     this.unload();
+    this.navigation = 'reload';
     this.load();
   }
 
@@ -283,7 +371,24 @@ export class FakeWindow extends Target {
   navigate(url: string): void {
     this.unload();
     this.url = url;
+    this.navigation = 'navigate';
+    this.historyLength += 1;
     this.load();
+  }
+
+  /**
+   * The page dies without `pagehide` (a crashed renderer, a discarded
+   * tab), then the user reloads it (`discarded`: the browser restores it):
+   * the window and its `sessionStorage` stay.
+   */
+  crashReload(discarded = false): void {
+    this.clear();
+    for (const frame of this.frames.splice(0)) frame.destroy();
+    this.frameElements.length = 0;
+    this.navigation = 'reload';
+    this.wasDiscarded = discarded;
+    this.load();
+    this.wasDiscarded = false;
   }
 
   unload(persisted = false): void {
@@ -350,10 +455,16 @@ export class FakeWindow extends Target {
     });
     this.world.windows.push(child);
     this.frames.push(child);
+    const attributes = new Map<string, string>();
     const element: FakeFrame = {
       localName: 'iframe',
       shadowRoot: null,
       contentWindow: child.refFor(this),
+      attributes,
+      getAttribute: (name) => attributes.get(name) ?? null,
+      setAttribute: (name, value) => {
+        attributes.set(name, value);
+      },
       remove: () => {
         const i = this.frameElements.indexOf(element);
         if (i >= 0) this.frameElements.splice(i, 1);
@@ -362,8 +473,23 @@ export class FakeWindow extends Target {
     };
     this.frameElements.push(element);
     this.#frameOf.set(child, element);
+    child.inElement(element);
     child.load();
     return child.refFor(this);
+  }
+
+  /**
+   * Adds an `iframe` before the frame at `index` (the frames after it move
+   * one place on); returns its window as this page sees it.
+   */
+  frameBefore(index: number, url: string): object {
+    const view = this.frame(url);
+    const child = this.frames.pop();
+    const element = this.frameElements.pop();
+    if (child === undefined || element === undefined) return view;
+    this.frames.splice(index, 0, child);
+    this.frameElements.splice(index, 0, element);
+    return view;
   }
 
   /** A duplicated tab: a copy of `sessionStorage`, no opener. */
@@ -371,6 +497,8 @@ export class FakeWindow extends Target {
     const copy = new FakeWindow(this.world, this.url, {
       storage: this.tabStorage.copy()
     });
+    // The copy has the original's history; its page loads as a navigation.
+    copy.historyLength = this.historyLength;
     this.world.windows.push(copy);
     copy.load();
     return copy;
