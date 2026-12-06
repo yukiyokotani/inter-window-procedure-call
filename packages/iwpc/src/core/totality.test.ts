@@ -156,6 +156,8 @@ function oddEvents(): PeerEvent[] {
 }
 
 describe('step is total', () => {
+  // About 25 s alone since R20 added the `$/ready` step, and slower on CI
+  // runners, so it has its own timeout.
   test('over every reachable state of both roles', () => {
     const states = new Map<string, PeerState>();
     const collect = (world: { parent: PeerState; child: PeerState }): void => {
@@ -190,5 +192,5 @@ describe('step is total', () => {
         expect(() => step(state, event)).not.toThrow();
       }
     }
-  });
+  }, 120_000);
 });

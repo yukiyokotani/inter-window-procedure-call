@@ -29,7 +29,7 @@ IWPC fills that gap. Use it when you spawn a popup, a detached tab or an iframe 
 - **Cancellation that works.** Aborting a call cancels the remote handler (`ctx.signal`); every call ends by response, timeout, abort or the end of the session.
 - **Reload-tolerant.** The `Peer` object is the same across reloads of the other window, and a page restored from the back/forward cache reconnects.
 - **A typed error hierarchy** (`IwpcTimeoutError`, `IwpcInvalidParamsError`, `IwpcConnectionLostError`, …) and a validated broadcast **bus**.
-- **React hooks** in `@silurus/iwpc/react`: StrictMode and SSR safe.
+- **Framework bindings**, each its own entry point that imports only its framework: `@silurus/iwpc/react` (hooks), `/vue` (composables), `/solid` (primitives), `/svelte` (stores) and `/angular` (signal functions). All render on a server and create nothing there.
 - **A verified protocol.** The state machine was model-checked in TLA+ before it was implemented ([`packages/iwpc/spec/`](./packages/iwpc/spec/README.md)).
 - No runtime dependencies.
 
@@ -108,7 +108,7 @@ const parent = await iwpc.parent({ remote: parentApi });
 parent.notify.log({ line: 'child is ready' });
 ```
 
-Contracts and validation, connection modes and custom transports, the error table, cancellation, reload behaviour, the bus, the React hooks, testing, security notes and **migrating from 0.x** are in the **[package README](./packages/iwpc/README.md)** (the npm page).
+Contracts and validation, connection modes and custom transports, the error table, cancellation, reload behaviour, the bus, the React, Vue, Solid, Svelte and Angular bindings, testing, security notes and **migrating from 0.x** are in the **[package README](./packages/iwpc/README.md)** (the npm page).
 
 ## Repository
 

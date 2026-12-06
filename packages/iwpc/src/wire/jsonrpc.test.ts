@@ -4,7 +4,6 @@ import {
   ErrorCode,
   ReservedMethod,
   createEpoch,
-  createIdGenerator,
   failure,
   isReservedMethod,
   notification,
@@ -344,6 +343,165 @@ describe('parseMessage: hostile inputs', () => {
     }
   });
 
+  // #82 finding 24.
+  describe('own properties only, each touched once, result and error alike', () => {
+    /** Counts every trap that can observe a key. */
+    function counting<T extends object>(target: T) {
+      const touched: Record<string, number> = {};
+      const count = (key: string | symbol): void => {
+        const k = String(key);
+        touched[k] = (touched[k] ?? 0) + 1;
+      };
+      const proxy = new Proxy(target, {
+        get(t, key) {
+          count(key);
+          return Reflect.get(t, key);
+        },
+        has(t, key) {
+          count(key);
+          return Reflect.has(t, key);
+        },
+        getOwnPropertyDescriptor(t, key) {
+          count(key);
+          return Reflect.getOwnPropertyDescriptor(t, key);
+        }
+      });
+      return { proxy, touched };
+    }
+
+    it.each([
+      [
+        'a success with an undefined result',
+        { jsonrpc: '2.0', id: 1, result: undefined },
+        true
+      ],
+      ['a success', { jsonrpc: '2.0', id: 1, result: 1 }, true],
+      [
+        'a failure',
+        { jsonrpc: '2.0', id: 1, error: { code: 1, message: 'x' } },
+        true
+      ],
+      ['a request', { jsonrpc: '2.0', id: 1, method: 'm', params: [1] }, true],
+      ['a notification', { jsonrpc: '2.0', method: 'm' }, true],
+      ['nothing valid', { jsonrpc: '2.0', id: 1 }, false]
+    ])('touches no key of %s more than once', (_name, message, ok) => {
+      const { proxy, touched } = counting(message);
+      expect(parseMessage(proxy).ok).toBe(ok);
+      expect(Object.entries(touched).filter(([, n]) => n > 1)).toEqual([]);
+    });
+
+    it('touches no key of an error object more than once', () => {
+      const { proxy, touched } = counting({ code: 1, message: 'x', data: 1 });
+      expect(parseMessage({ jsonrpc: '2.0', id: 1, error: proxy }).ok).toBe(
+        true
+      );
+      expect(Object.entries(touched).filter(([, n]) => n > 1)).toEqual([]);
+    });
+
+    it('ignores keys on the prototype chain', () => {
+      // The whole message inherited: not a message.
+      invalidWith(Object.create({ jsonrpc: '2.0', id: 1, method: 'm' }));
+      // An inherited `result` does not make a response...
+      const inheritedResult = Object.assign(Object.create({ result: 1 }), {
+        jsonrpc: '2.0',
+        id: 1
+      }) as unknown;
+      invalidWith(inheritedResult, 1);
+      // ...and does not spoil a request, nor does an inherited `error`.
+      const request = Object.assign(
+        Object.create({ result: 1, error: { code: 1, message: 'x' } }),
+        { jsonrpc: '2.0', id: 1, method: 'm' }
+      ) as unknown;
+      expect(parseMessage(request)).toMatchObject({
+        ok: true,
+        message: { kind: 'request', id: 1, method: 'm' }
+      });
+      // An inherited `code` / `message` is not an error object's.
+      invalidWith(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          error: Object.create({ code: 1, message: 'x' }) as unknown
+        },
+        1
+      );
+    });
+
+    it('is not misled by keys on Object.prototype', () => {
+      const proto = Object.prototype as Record<string, unknown>;
+      proto['result'] = 1;
+      proto['method'] = 'm';
+      try {
+        invalidWith({ jsonrpc: '2.0', id: 1 }, 1);
+        expect(
+          parseMessage({
+            jsonrpc: '2.0',
+            id: 1,
+            error: { code: 1, message: 'x' }
+          })
+        ).toMatchObject({ ok: true, message: { kind: 'failure' } });
+      } finally {
+        delete proto['result'];
+        delete proto['method'];
+      }
+    });
+
+    it('a present key counts whatever its value: both result and error is invalid', () => {
+      invalidWith(
+        { jsonrpc: '2.0', id: 1, result: undefined, error: undefined },
+        1
+      );
+      invalidWith({ jsonrpc: '2.0', id: 1, result: 1, error: undefined }, 1);
+      invalidWith(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          result: undefined,
+          error: { code: 1, message: 'x' }
+        },
+        1
+      );
+      invalidWith(
+        { jsonrpc: '2.0', id: 1, result: 1, error: { code: 1, message: 'x' } },
+        1
+      );
+    });
+
+    it('a method call with a result key or an error key is invalid, alike', () => {
+      for (const extra of [
+        { result: undefined },
+        { error: undefined },
+        { result: 1 },
+        { error: { code: 1, message: 'x' } }
+      ]) {
+        expect(
+          parseMessage({ jsonrpc: '2.0', id: 1, method: 'm', ...extra })
+        ).toMatchObject({ ok: false, error: { id: 1, request: true } });
+      }
+    });
+
+    it('an error key with an undefined value is a malformed failure', () => {
+      invalidWith({ jsonrpc: '2.0', id: 1, error: undefined }, 1);
+    });
+
+    it('reads an own accessor once', () => {
+      let reads = 0;
+      const message = {
+        jsonrpc: '2.0',
+        id: 1,
+        get result() {
+          reads++;
+          return reads;
+        }
+      };
+      expect(parseMessage(message)).toMatchObject({
+        ok: true,
+        message: { kind: 'success', result: 1 }
+      });
+      expect(reads).toBe(1);
+    });
+  });
+
   it('never touches the input after returning', () => {
     let live = true;
     const input = new Proxy(
@@ -419,18 +577,6 @@ describe('parseMessage: hostile inputs', () => {
 });
 
 describe('ids', () => {
-  it('generates "<epoch>:<counter>" strings that never repeat', () => {
-    const next = createIdGenerator('abc');
-    expect([next(), next(), next()]).toEqual(['abc:0', 'abc:1', 'abc:2']);
-  });
-
-  it('keeps generators independent', () => {
-    const a = createIdGenerator('a');
-    const b = createIdGenerator('b');
-    a();
-    expect(b()).toBe('b:0');
-  });
-
   it('creates distinct epochs', () => {
     const a = createEpoch();
     expect(a).not.toBe(createEpoch());

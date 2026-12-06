@@ -8,6 +8,10 @@
 // 2. Size: what a binding adds on top of the core entry (its own file and
 //    the chunks the core entry does not load), gzipped as built (not minified),
 //    must stay under its limit.
+// 3. Directive: `dist/react.js` starts with `'use client'`, so a React
+//    Server Components bundler treats the hooks as client code. No other
+//    entry carries it: Vue, Solid, Svelte and Angular have no such
+//    directive, and the core entry is usable on a server.
 //
 // One line per entry of tsdown.config.ts.
 import { existsSync, readFileSync } from 'node:fs';
@@ -17,13 +21,16 @@ import { gzipSync } from 'node:zlib';
 
 /** entry → the packages it may import, and its gzip limit in bytes. */
 const ENTRIES = {
-  index: { allowed: [], limit: 30_000 },
+  // The #82 hardening (per-caller parent() facades, one bus channel per
+  // name, option checks, the handler cap) took it from about 29 kB to
+  // 30.7 kB in 2026-12. Measured unminified, comments included.
+  index: { allowed: [], limit: 32_000 },
   testing: { allowed: [], limit: 1_500 },
-  react: { allowed: ['react'], limit: 4_000 },
-  vue: { allowed: ['vue'], limit: 4_000 },
-  solid: { allowed: ['solid-js'], limit: 4_000 },
-  svelte: { allowed: ['svelte'], limit: 4_000 },
-  angular: { allowed: ['@angular/core'], limit: 4_000 }
+  react: { allowed: ['react'], limit: 5_000 },
+  vue: { allowed: ['vue'], limit: 5_000 },
+  solid: { allowed: ['solid-js'], limit: 5_000 },
+  svelte: { allowed: ['svelte'], limit: 5_000 },
+  angular: { allowed: ['@angular/core'], limit: 5_000 }
 };
 
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '../dist');
@@ -61,6 +68,15 @@ const gzipped = (files) =>
     0
   );
 
+/**
+ * Whether the first statement of `source` is the `'use client'` directive.
+ * Only comments and blank lines may come before a directive.
+ */
+function startsWithUseClient(source) {
+  const code = source.replace(/^(?:\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/, '');
+  return /^(['"])use client\1\s*(?:;|\n)/.test(code);
+}
+
 const failures = [];
 const core = closure(join(dist, 'index.js'));
 for (const [entry, { allowed, limit }] of Object.entries(ENTRIES)) {
@@ -79,6 +95,17 @@ for (const [entry, { allowed, limit }] of Object.entries(ENTRIES)) {
       }
     }
     if (extension !== 'js') continue;
+    const directive = startsWithUseClient(readFileSync(file, 'utf8'));
+    if (entry === 'react' && !directive) {
+      failures.push(
+        `react: dist/react.js does not start with the 'use client' directive`
+      );
+    }
+    if (entry !== 'react' && directive) {
+      failures.push(
+        `${entry}: dist/${entry}.js starts with 'use client' (only the React entry may)`
+      );
+    }
     const own =
       entry === 'index'
         ? files

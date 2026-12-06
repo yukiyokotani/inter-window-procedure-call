@@ -19,7 +19,9 @@ a behaviour the model forbids.
 - **Transports** are numbers. The parent allocates them (`nextTransport` =
   the model's `nextLink`) and emits `openTransport` with the `$/connect` id
   (R1 names the broadcast channel after it); the child adopts the one its
-  shell offered with the result.
+  shell offered with the result and sends `$/ready` on it. The parent keeps
+  the transport it offered in `conn.offered` while `connecting` or
+  `reconnecting` (the model's `link["parent"]` before `RecvReady`, R20).
 - **Timers** are named (`TimerId`) and armed exactly while the action they
   fire is enabled: `armedTimers(state)` states it and the explorer checks it
   against the effects after every step. Durations come from the options
@@ -35,7 +37,7 @@ a behaviour the model forbids.
 - **Heartbeat.** `heartbeat` fires every `interval` and sends `$/ping` unless
   one is unanswered. `heartbeatTimeout` runs for the whole session and is
   re-armed by each answer that is exactly `null`; any other answer is a
-  protocol error and does not count. When it fires the session is lost
+  protocol error and does not count: the ping stays out (#82, finding 3). When it fires the session is lost
   (`HeartbeatTimeout`) and a `$/bye` with `{ suspended: true }` goes out on
   it, so that a peer that is merely slow, or runs no heartbeat, reconnects
   too (R18). It can fire while the peer is fine but slow: the model now
@@ -135,9 +137,10 @@ The proof covers `step` composed with an environment that behaves as below.
    that throws for that reason is ignored). Session transports are FIFO per
    direction; the handshake path is FIFO per sending page.
 6. **Unsendable payloads.** If sending a call's request throws for its
-   payload, feed `sendFailed`. Check that a handler's result can be cloned
-   before reporting `handlerSettled` (report `threw` with the clone error if
-   not), so its one response is always sendable.
+   payload, feed `sendFailed`. If sending a handler's response throws for
+   its payload (the transport is open), send a failure response with the
+   same id instead, so the call still gets its one response (nothing went
+   out on the throw).
 7. **The handshake path** delivers `$/connect` to the parent and results to
    the child; on `pagehide` the shell feeds `dispose` (the model's reload
    posts `$/bye` exactly when connected), except that `pagehide` with
@@ -152,21 +155,31 @@ The proof covers `step` composed with an environment that behaves as below.
 Each obligation is marked `Obligation <n>` in `src/peer.ts` where it is
 enforced; `src/peer.test.ts` has one `describe` per obligation.
 
-| #   | enforced in `peer.ts`                                                                                                                                                                                                             | tested                                                                                                             |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| 1   | `#drain`: a queue and a `#running` flag; all effects of a step run before the next event is taken. Re-entrant feeds (listeners, abort listeners, synchronous `onClose`) wait.                                                     | `peer.test.ts` "obligation 1"                                                                                      |
-| 2   | `#register`: each transport's `onMessage` / `onClose` closure carries its id, also after `step` left it                                                                                                                           | "obligation 2" (a transport that keeps delivering after close)                                                     |
-| 3   | `#armTimer` / `#clearTimer`: one timer per `timerKey`; a firing timer checks it is still the table's entry and removes itself before feeding. The heartbeat timeout may wait longer (`#heartbeatGrace`, #36): a timer firing late | "obligation 3", `heartbeat-throttle.test.ts`, `browser/liveness.soak.spec.ts`                                      |
-| 4   | `#call` (fresh ref), `#settle` (entry removed first), `#reportHandler` (`reported` flag; every path of `runHandler` ends in it; an abort reports at once)                                                                         | "obligation 4" (sync throw, rejection, abort-only, ignored signal, session end, invalid params)                    |
-| 5   | `#drain` forgets an unopened offer after its step; `#openTransport` opens only offers; `closeTransport` is idempotent; `#send` ignores a throw from a closed transport                                                            | "obligation 5"                                                                                                     |
-| 6   | `#send` feeds `sendFailed` for a call's request; `runHandler` checks the result with `structuredClone`; an unsendable notification is reported (`unsendable`)                                                                     | "obligation 6"                                                                                                     |
-| 7   | the `connect/` adapters; `createIwpc` disposes every peer on `pagehide`, or suspends and resumes them (`persisted`)                                                                                                               | "obligation 7", `connect/*.test.ts`, `lifecycle.test.ts`, `browser/handshake.spec.ts`, `browser/lifecycle.spec.ts` |
-| 8   | `toInbound`                                                                                                                                                                                                                       | "obligation 8", `wire/jsonrpc.test.ts` "ParseFailure.request"                                                      |
+| #   | enforced in `peer.ts`                                                                                                                                                                                                                                                                                                    | tested                                                                                                             |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| 1   | `#drain`: a queue and a `#running` flag; all effects of a step run before the next event is taken. Re-entrant feeds (listeners, abort listeners, synchronous `onClose`) wait.                                                                                                                                            | `peer.test.ts` "obligation 1"                                                                                      |
+| 2   | `#register`: each transport's `onMessage` / `onClose` closure carries its id, also after `step` left it                                                                                                                                                                                                                  | "obligation 2" (a transport that keeps delivering after close)                                                     |
+| 3   | `#armTimer` / `#clearTimer`: one timer per `timerKey`; a firing timer checks it is still the table's entry and removes itself before feeding. The heartbeat timeout may wait longer (`#heartbeatGrace`, #36): a timer firing late, each wait at most once per period so that it always fires in the end (#82, finding 3) | "obligation 3", `heartbeat-throttle.test.ts`, `browser/liveness.soak.spec.ts`                                      |
+| 4   | `#call` (fresh ref), `#settle` (entry removed first), `#reportHandler` (`reported` flag; every path of `runHandler` ends in it; an abort reports at once)                                                                                                                                                                | "obligation 4" (sync throw, rejection, abort-only, ignored signal, session end, invalid params)                    |
+| 5   | `#drain` forgets an unopened offer after its step; `#openTransport` opens only offers; `closeTransport` is idempotent; `#send` ignores a throw from a closed transport                                                                                                                                                   | "obligation 5"                                                                                                     |
+| 6   | `#send` feeds `sendFailed` for a call's request, answers an unsendable result with a failure (#82, finding 15: no clone before the send's own), and reports an unsendable notification (`unsendable`)                                                                                                                    | "obligation 6"                                                                                                     |
+| 7   | the `connect/` adapters; `createIwpc` disposes every peer on `pagehide`, or suspends and resumes them (`persisted`)                                                                                                                                                                                                      | "obligation 7", `connect/*.test.ts`, `lifecycle.test.ts`, `browser/handshake.spec.ts`, `browser/lifecycle.spec.ts` |
+| 8   | `toInbound`                                                                                                                                                                                                                                                                                                              | "obligation 8", `wire/jsonrpc.test.ts` "ParseFailure.request"                                                      |
 
 The shell adds two inputs that are model actions already: the parent's
 `childWindow.closed` watch and a custom transport closing feed
 `transportClosed` for the current session, then `dispose` (`gone()`; the close
-reports `windowClosed` / `transportClosed`).
+reports `windowClosed` / `transportClosed`). The same pair is fed when a
+popup child's opener closes, and when a `noopener` parent finds its child
+page's Web Lock free for its handshake timeout while `reconnecting` (#82,
+findings 8 and 9). A `connect()` peer (`singleSession`) feeds `dispose`
+when `step` reports `reconnecting`, and reports neither that state nor
+`attemptsExhausted` (finding 12): the session's end and `Dispose`, two model
+actions. The handshake path's `suspend` runs after the `suspend` event and
+its `resume` before the `resume` event (finding 10); nothing is fed in
+between, so obligation 7 is unchanged. A call whose result an asynchronous
+schema is still checking is the shell's alone (`step` settled it); its
+signal, its deadline, `suspend` and the close end it (#50, finding 13).
 
 ## Conformance evidence
 

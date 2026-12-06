@@ -67,7 +67,11 @@ export type ParentOptions = CommonOptions & {
 
 export type ChildOptions = CommonOptions & {
   readonly role: 'child';
-  /** Milliseconds between posts of the same `$/connect` attempt (R3). */
+  /**
+   * Milliseconds before the first repost of a `$/connect` attempt (R3);
+   * each later repost of the same attempt waits twice as long as the one
+   * before, up to `MAX_CONNECT_RETRY_INTERVAL` (#82, finding 9).
+   */
   readonly connectRetryInterval: number;
   /**
    * `$/connect` attempts one page may start (the first included); when a
@@ -116,12 +120,23 @@ export type Session = {
   readonly seen: readonly JsonRpcId[];
 };
 
-export type Connecting = { readonly status: 'connecting' };
+/**
+ * Parent only: `offered` is the session transport it offered with a
+ * `$/connect` result and on which it waits for the child's `$/ready` (model:
+ * `link["parent"]` while not connected, R20).
+ */
+export type Connecting = {
+  readonly status: 'connecting';
+  readonly offered?: TransportId;
+};
 export type Connected = {
   readonly status: 'connected';
   readonly session: Session;
 };
-export type Reconnecting = { readonly status: 'reconnecting' };
+export type Reconnecting = {
+  readonly status: 'reconnecting';
+  readonly offered?: TransportId;
+};
 export type Closed = { readonly status: 'closed' };
 
 export type Connection = Connecting | Connected | Reconnecting | Closed;
@@ -155,6 +170,11 @@ export type ChildState = CommonState & {
   readonly maxAttempts: number;
   /** Current `$/connect` attempt, from 1 (model: `attempt`). */
   readonly attempt: number;
+  /**
+   * Posts of the current attempt's `$/connect` so far (model: `sends`).
+   * Spaces the reposts out.
+   */
+  readonly sends: number;
   /**
    * The page is in the back/forward cache: (re)connecting, but no attempt
    * runs until `resume` (model: `frozen["child"]`, R13).
@@ -311,7 +331,12 @@ export type ClosedReason =
    * from the pinned child page (pinned parent, R14).
    */
   | 'bye'
-  /** Handshake timeout (R4; child: also while reconnecting). */
+  /**
+   * The first handshake timed out (R4). A reconnecting child starts a new
+   * attempt instead (R19) and closes only with `attemptsExhausted`. A
+   * parent has a handshake timer only before its first session, also while
+   * the child it offered a transport to has not confirmed it (R20).
+   */
   | 'handshakeTimeout'
   /** Child: session lost with no `$/connect` attempt left. */
   | 'attemptsExhausted';

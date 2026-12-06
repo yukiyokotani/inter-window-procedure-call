@@ -5,6 +5,7 @@
  * returns. Nothing here is reachable from the library's API.
  */
 import { ErrorCode, ReservedMethod, failure } from '../../wire';
+import { armedTimers, timerKey } from '../selectors';
 import { connectId, step } from '../step';
 import type { PeerEffect, PeerEvent, PeerState, StepResult } from '../types';
 import type {
@@ -238,6 +239,68 @@ const reconnectGivesUp: Step = (pre, event) => {
   return step(pre, event);
 };
 
+/**
+ * MutantNoReady: the parent is connected as soon as it accepts a
+ * `$/connect` (the code before R20); the child sends no `$/ready`, and the
+ * parent sends no `$/bye` on the transport it leaves.
+ */
+const noReady: Step = (pre, event) => {
+  const [next, effects] = step(pre, event);
+  const isBye = (e: PeerEffect): boolean =>
+    e.type === 'send' &&
+    'method' in e.message &&
+    (e.message.method === ReservedMethod.Ready ||
+      e.message.method === ReservedMethod.Bye);
+  if (pre.role === 'child') {
+    return event.type === 'handshakeReceived'
+      ? [next, effects.filter((e) => !isBye(e))]
+      : [next, effects];
+  }
+  const conn = next.conn;
+  if (
+    event.type !== 'handshakeReceived' ||
+    next.role !== 'parent' ||
+    (conn.status !== 'connecting' && conn.status !== 'reconnecting') ||
+    conn.offered === undefined ||
+    next.nextTransport === (pre.role === 'parent' ? pre.nextTransport : 0)
+  ) {
+    return [next, effects];
+  }
+  const connected: PeerState = {
+    ...next,
+    conn: {
+      status: 'connected',
+      session: {
+        transport: conn.offered,
+        pending: [],
+        handlers: [],
+        ping: null,
+        seen: []
+      }
+    }
+  };
+  const before = armedTimers(pre).map(timerKey);
+  const after = armedTimers(connected);
+  const timers: PeerEffect[] = [
+    ...armedTimers(pre)
+      .filter((t) => !after.map(timerKey).includes(timerKey(t)))
+      .map((timer): PeerEffect => ({ type: 'clearTimer', timer })),
+    ...after
+      .filter((t) => !before.includes(timerKey(t)))
+      .map((timer): PeerEffect => ({ type: 'armTimer', timer, ms: 100 }))
+  ];
+  return [
+    connected,
+    [
+      ...effects.filter((e) => !isBye(e) && e.type !== 'stateChanged'),
+      ...timers,
+      ...(pre.conn.status === 'connected'
+        ? []
+        : [{ type: 'stateChanged', status: 'connected' } as PeerEffect])
+    ]
+  ];
+};
+
 /** `mutants/HeartbeatConverges.cfg` and `ReconnectConverges.cfg`: one page, no calls. */
 const RECONNECT: Bounds = {
   maxEpoch: 1,
@@ -374,7 +437,10 @@ export const MUTANTS: readonly Mutant[] = [
     name: 'MutantNoHeal',
     property: 'HandshakeConverges',
     machine: childOnly(noHeal),
-    smallBounds: { ...CALLS, parentCalls: 0, childCalls: 0 }
+    // Healing (R7) backs up the suspended `$/bye` on the left transport
+    // (R20): it shows only when that `$/bye` is lost.
+    smallBounds: { ...CALLS, parentCalls: 0, childCalls: 0, maxFaults: 1 },
+    bounds: { ...CALLS, parentCalls: 0, childCalls: 0, maxFaults: 1 }
   },
   {
     name: 'MutantAbortTwice',
@@ -465,6 +531,21 @@ export const MUTANTS: readonly Mutant[] = [
     ),
     smallBounds: { ...RECONNECT, heartbeat: 'parent' },
     bounds: { ...RECONNECT, heartbeat: 'parent' }
+  },
+  {
+    name: 'MutantNoReady',
+    property: 'HandshakeConverges',
+    machine: both(noReady),
+    smallBounds: { ...RECONNECT, maxSends: 1, parentCalls: 0 },
+    bounds: {
+      maxEpoch: 2,
+      maxAttempts: 2,
+      maxSends: 2,
+      parentCalls: 1,
+      childCalls: 0,
+      maxFaults: 0,
+      heartbeat: false
+    }
   },
   {
     name: 'MutantReconnectGivesUp',

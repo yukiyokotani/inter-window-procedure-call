@@ -287,18 +287,20 @@ describe('parentStore and what happens while nobody is subscribed', () => {
     });
     first.stop();
 
-    // The peer closes while the store has no subscriber.
-    fake.set('closed');
+    // The peer changes while the store has no subscriber.
+    fake.set('reconnecting');
     expect(get(store)).toEqual({
       peer: fake.peer,
-      state: 'closed',
+      state: 'reconnecting',
       error: null
     });
+    fake.set('closed');
+    // A subscriber starts a new connection: it sees 'connecting', not the
+    // closed peer (#82).
     const second = watch(store);
     expect(second.values).toEqual([
-      { peer: fake.peer, state: 'closed', error: null }
+      { peer: null, state: 'connecting', error: null }
     ]);
-    // `parent()` was asked again and its new connection replaces the old.
     const next = fakePeer('connected');
     pending.calls.at(-1)?.resolve(next.peer);
     await tick();
@@ -310,6 +312,39 @@ describe('parentStore and what happens while nobody is subscribed', () => {
     second.stop();
     expect(fake.listeners.size).toBe(0);
     expect(next.listeners.size).toBe(0);
+  });
+
+  // #82: the parent page reloaded or went away.
+  it('connects anew when the peer closes for a reason other than dispose', async () => {
+    const pending = pendingParent();
+    const store = parentStore(pending.iwpc, { remote: parentApi });
+    const seen = watch(store);
+    const first = fakePeer('connected');
+    pending.calls[0]?.resolve(first.peer);
+    await tick();
+    first.set('closed', 'bye');
+    expect(seen.current()).toEqual({
+      peer: null,
+      state: 'connecting',
+      error: null
+    });
+    expect(pending.calls).toHaveLength(2);
+    const second = fakePeer('connected');
+    pending.calls[1]?.resolve(second.peer);
+    await tick();
+    expect(seen.current()).toEqual({
+      peer: second.peer,
+      state: 'connected',
+      error: null
+    });
+    // Its own dispose does not connect anew.
+    second.set('closed', 'disposed');
+    expect(seen.current()).toMatchObject({
+      peer: second.peer,
+      state: 'closed'
+    });
+    expect(pending.calls).toHaveLength(2);
+    seen.stop();
   });
 
   it('a subscriber that leaves when it sees the peer leaves no listener on it', async () => {
@@ -410,6 +445,45 @@ describe('busStore and onBus', () => {
     ).toEqual(['a', 'b']);
     bus.stop();
     expect(log).toEqual(['open a', 'open b', 'close a', 'close b']);
+  });
+
+  // #82 finding 26.
+  it('a name change after the instance was disposed gives null and does not throw', () => {
+    const iwpc = createIwpc(window);
+    const name = writable('a');
+    const bus = watch(busStore(iwpc, name, events));
+    expect(bus.current()).not.toBeNull();
+    iwpc.dispose();
+    expect(() => name.set('b')).not.toThrow();
+    expect(bus.current()).toBeNull();
+    bus.stop();
+    // Opened on a disposed instance from the start.
+    expect(get(busStore(iwpc, 'c', events))).toBeNull();
+  });
+
+  // #82 finding 20(5): `iwpc.bus()` opens a channel of its own per call, so
+  // two buses of one name in one window hear each other, against "a window
+  // does not receive its own emits". The fix belongs in the core (one
+  // channel per name per instance); when it lands this test passes and
+  // `.fails` must go.
+  it('an emit does not reach a listener of another store in the same window', async () => {
+    const iwpc = createIwpc(window);
+    const received: number[] = [];
+    const a = watch(busStore(iwpc, 'svelte-same-window', events));
+    const stop = onBus(
+      busStore(iwpc, 'svelte-same-window', events),
+      'tick',
+      ({ n }) => received.push(n)
+    );
+    try {
+      a.current()?.emit.tick({ n: 1 });
+      await tick(30);
+      expect(received).toEqual([]);
+    } finally {
+      a.stop();
+      stop();
+      iwpc.dispose();
+    }
   });
 
   it('fast subscribe and unsubscribe leaks no BroadcastChannel', async () => {

@@ -51,6 +51,11 @@ export const ReservedMethod = {
   Cancel: '$/cancel',
   Ping: '$/ping',
   Bye: '$/bye',
+  /**
+   * The child's first message on the transport a `$/connect` result offered
+   * it: the parent is connected only once it arrives (R20).
+   */
+  Ready: '$/ready',
   /** A window-tree message (`src/core/tree`), as a notification. */
   Tree: '$/tree'
 } as const;
@@ -136,8 +141,28 @@ function isId(value: unknown): value is JsonRpcId {
   );
 }
 
-function has(source: Record<string, unknown>, key: string): boolean {
-  return key in source;
+/** One own property of an untrusted object, read once. */
+interface Own {
+  /** The key is an own property, whatever its value. */
+  readonly present: boolean;
+  readonly value: unknown;
+}
+
+const ABSENT: Own = { present: false, value: undefined };
+
+/**
+ * The only read of `key`: one `getOwnPropertyDescriptor`, and for an own
+ * accessor one call of its getter. Never the prototype chain, so a key on
+ * `Object.prototype` (or on a class a custom transport delivers) is not part
+ * of a message, and a Proxy sees one trap per key.
+ */
+function own(source: object, key: string): Own {
+  const descriptor = Object.getOwnPropertyDescriptor(source, key);
+  if (descriptor === undefined) return ABSENT;
+  if (descriptor.get !== undefined) {
+    return { present: true, value: descriptor.get.call(source) as unknown };
+  }
+  return { present: true, value: descriptor.value };
 }
 
 function readParams(raw: unknown): JsonRpcParams | undefined {
@@ -150,9 +175,9 @@ function readError(raw: unknown): JsonRpcErrorObject {
   if (!isObject(raw) || Array.isArray(raw)) {
     throw new Invalid('error must be an object');
   }
-  const code = raw['code'];
-  const message = raw['message'];
-  const data = raw['data'];
+  const code = own(raw, 'code').value;
+  const message = own(raw, 'message').value;
+  const data = own(raw, 'data').value;
   if (typeof code !== 'number' || !Number.isInteger(code)) {
     throw new Invalid('error.code must be an integer');
   }
@@ -174,16 +199,20 @@ function invalid(
 }
 
 /**
- * Total: never throws. Each property of `data` is read at most once and the
- * returned message is a fresh object, so the untrusted input is never touched
- * again. `params`, `result` and `error.data` are passed through by reference.
+ * Total: never throws. Only own properties of `data` count, each of the six
+ * keys is read exactly once (see `own`), and the returned message is a fresh
+ * object, so the untrusted input is never touched again. `params`, `result`
+ * and `error.data` are passed through by reference.
  *
- * Rules: a message with `method` is a request when `id` is present (a string
- * or finite number; `null` is rejected) and a notification otherwise. A
- * message without `method` is a response when it has exactly one of `result`
- * and `error`; a failure's `id` must be present (string, finite number or
- * `null`). `undefined` counts as absent, except for `result`, where presence
- * is tested with `in`. Unknown keys are ignored.
+ * Rules: `method`, `result` and `error` are present when the key is an own
+ * property, whatever its value (structured clone keeps `result: undefined`,
+ * and a message is judged by the keys it carries). A message with `method`
+ * is a request when it has an `id` (a string or finite number; `null` is
+ * rejected) and a notification when `id` is absent or `undefined`; it must
+ * carry neither `result` nor `error`. A message without `method` is a
+ * response when it has exactly one of `result` and `error`; a failure's `id`
+ * must be a string, a finite number or `null`. `params` that is `undefined`
+ * counts as absent. Unknown keys are ignored.
  */
 export function parseMessage(data: unknown): ParseResult {
   let id: JsonRpcId | null = null;
@@ -192,28 +221,28 @@ export function parseMessage(data: unknown): ParseResult {
     if (!isObject(data)) return invalid(null, 'message must be an object');
     if (Array.isArray(data)) return invalid(null, 'batches are not supported');
 
-    const rawId = data['id'];
+    const rawId = own(data, 'id').value;
     if (isId(rawId)) id = rawId;
-    const jsonrpc = data['jsonrpc'];
-    const method = data['method'];
-    hasMethod = method !== undefined;
-    const params = data['params'];
-    const result = data['result'];
-    const error = data['error'];
+    const jsonrpc = own(data, 'jsonrpc').value;
+    const method = own(data, 'method');
+    hasMethod = method.present;
+    const params = own(data, 'params').value;
+    const result = own(data, 'result');
+    const error = own(data, 'error');
 
     if (jsonrpc !== '2.0') throw new Invalid('jsonrpc must be "2.0"');
 
-    if (method !== undefined) {
-      if (typeof method !== 'string')
+    if (method.present) {
+      if (typeof method.value !== 'string')
         throw new Invalid('method must be a string');
-      if (has(data, 'result') || error !== undefined) {
+      if (result.present || error.present) {
         throw new Invalid('a method call cannot carry a result or error');
       }
       const parsedParams = readParams(params);
       const base =
         parsedParams === undefined
-          ? { method }
-          : { method, params: parsedParams };
+          ? { method: method.value }
+          : { method: method.value, params: parsedParams };
       if (rawId === undefined) {
         return {
           ok: true,
@@ -228,17 +257,20 @@ export function parseMessage(data: unknown): ParseResult {
       };
     }
 
-    const hasResult = result !== undefined || has(data, 'result');
-    const hasError = error !== undefined;
-    if (hasResult === hasError) {
+    if (result.present === error.present) {
       throw new Invalid('a response needs exactly one of result and error');
     }
-    if (hasResult) {
+    if (result.present) {
       if (!isId(rawId))
         throw new Invalid('id must be a string or finite number');
       return {
         ok: true,
-        message: { kind: 'success', jsonrpc: '2.0', id: rawId, result }
+        message: {
+          kind: 'success',
+          jsonrpc: '2.0',
+          id: rawId,
+          result: result.value
+        }
       };
     }
     if (rawId !== null && !isId(rawId)) {
@@ -250,7 +282,7 @@ export function parseMessage(data: unknown): ParseResult {
         kind: 'failure',
         jsonrpc: '2.0',
         id: rawId,
-        error: readError(error)
+        error: readError(error.value)
       }
     };
   } catch (e) {
@@ -274,7 +306,21 @@ export function createEpoch(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function createIdGenerator(epoch: string): () => string {
-  let counter = 0;
-  return () => `${epoch}:${counter++}`;
+/**
+ * JSON-RPC params are by name (an object) or by position (an array). The
+ * contract's types say so; this catches a call from JavaScript or through
+ * a cast before it is sent (#82, finding 25).
+ */
+export function checkParams(method: string, params: unknown): void {
+  if (params === undefined) return;
+  // A function is an object too: it fails where every payload that cannot
+  // be cloned fails, when it is sent.
+  if (
+    params === null ||
+    (typeof params !== 'object' && typeof params !== 'function')
+  ) {
+    throw new TypeError(
+      `'${method}': params must be an array or object, got ${params === null ? 'null' : typeof params}`
+    );
+  }
 }

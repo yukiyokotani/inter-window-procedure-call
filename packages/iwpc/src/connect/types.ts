@@ -33,4 +33,12 @@ export interface Handshake {
   readonly createSession?: ((connectId: JsonRpcId) => Transport) | undefined;
   /** Stop listening; release everything not handed to the peer. Idempotent. */
   close(): void;
+  /**
+   * The page went into the back/forward cache: let go of whatever keeps it
+   * from staying there or wakes it (an open `BroadcastChannel` does both).
+   * Runs after the peer's own `suspend`, which has said its `$/bye`s.
+   */
+  readonly suspend?: (() => void) | undefined;
+  /** The page is back: listen again. Runs before the peer's `resume`. */
+  readonly resume?: (() => void) | undefined;
 }

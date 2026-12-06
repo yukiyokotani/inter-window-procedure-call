@@ -5,7 +5,7 @@ import { defineContract, implement } from '../contract';
 import type { ContractDefinition, Implementation } from '../contract';
 import { createIwpc } from '../iwpc';
 import type { Iwpc } from '../iwpc';
-import type { Peer, PeerStatus, StateListener } from '../peer';
+import type { CloseReason, Peer, PeerStatus, StateListener } from '../peer';
 import { windowPair } from './windows';
 import type { WindowPair } from './windows';
 
@@ -28,7 +28,8 @@ export const events = defineContract({
 export interface FakePeer {
   readonly peer: { state: PeerStatus } & Pick<Peer, 'onStateChange'>;
   readonly listeners: Set<StateListener>;
-  set(state: PeerStatus): void;
+  /** `reason`: why it closed, as a real peer tells its listeners. */
+  set(state: PeerStatus, reason?: CloseReason): void;
 }
 
 export function fakePeer(initial: PeerStatus): FakePeer {
@@ -45,9 +46,9 @@ export function fakePeer(initial: PeerStatus): FakePeer {
   return {
     peer,
     listeners,
-    set(state) {
+    set(state, reason) {
       peer.state = state;
-      for (const listener of [...listeners]) listener(state);
+      for (const listener of [...listeners]) listener(state, reason);
     }
   };
 }
@@ -118,7 +119,8 @@ export function openNoopenerParent(): {
   const parentIwpc = createIwpc(window, {
     serve: implement(parentApi, { hello: () => 'hi' as const })
   });
-  const child = parentIwpc.open('https://app.test/child/', {
+  // A `noopener` child is on the parent's origin.
+  const child = parentIwpc.open(`${window.location.origin}/child/`, {
     remote: childApi,
     noopener: true,
     handshakeTimeout: 5000

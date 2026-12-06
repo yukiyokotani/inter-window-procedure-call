@@ -5,9 +5,9 @@ import type { Source } from './source';
 export type ObservablePeer = Pick<Peer, 'state' | 'onStateChange'>;
 
 /**
- * The connection state of a peer. The peer object is the same across
- * reloads of the other window, so this is what shows `'reconnecting'` and
- * then `'connected'` again.
+ * The connection state of a peer. A parent's peer for a child is the same
+ * object across reloads of the child, so this is what shows
+ * `'reconnecting'` and then `'connected'` again.
  */
 export function peerStateSource(peer: ObservablePeer): Source<PeerStatus> {
   return {

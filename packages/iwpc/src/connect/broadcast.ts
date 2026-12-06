@@ -59,7 +59,82 @@ type Locks = {
     options: { ifAvailable: boolean },
     callback: (lock: unknown) => Promise<void> | undefined
   ): Promise<unknown>;
+  query?(): Promise<{ held?: readonly { name?: string }[] }>;
 };
+
+/** The Web Lock a live `noopener` child page holds for its connection. */
+export function connectionLockName(
+  channel: string,
+  connectionId: string
+): string {
+  return `iwpc-connection:${handshakeChannelName(channel, connectionId)}`;
+}
+
+export const LOCK_POLL_INTERVAL = 1_000;
+
+/**
+ * The `noopener` parent's view of its child page (#82, finding 8). It has
+ * no window reference to poll, and a child that closed has nobody left to
+ * reconnect, so without this the parent would wait in `reconnecting`
+ * forever. A live child page holds its connection's Web Lock (see
+ * `connectionClaim`); the lock goes when the page unloads, crashes or
+ * enters the back/forward cache. While `active()` (the peer is
+ * `reconnecting`), the parent polls the lock; free on every poll for
+ * `grace` ms (a reload takes the lock again well within that), it calls
+ * `onGone` once. Polls count, not the clock: a frozen or throttled parent
+ * does not count the time it was not running. Without Web Locks it does
+ * nothing. Returns a stop function.
+ */
+export function watchConnectionLock(
+  host: Window,
+  channel: string,
+  connectionId: string,
+  watch: {
+    readonly active: () => boolean;
+    readonly grace: number;
+    readonly onGone: () => void;
+    readonly interval?: number;
+  }
+): () => void {
+  const locks = (host.navigator as { locks?: Locks } | undefined)?.locks;
+  if (locks?.query === undefined) return () => {};
+  const name = connectionLockName(channel, connectionId);
+  const interval = watch.interval ?? LOCK_POLL_INTERVAL;
+  let stopped = false;
+  let querying = false;
+  let free = 0;
+  const handle = setInterval(() => {
+    if (!watch.active()) {
+      free = 0;
+      return;
+    }
+    if (querying) return;
+    querying = true;
+    locks.query!().then(
+      (snapshot) => {
+        querying = false;
+        if (stopped) return;
+        if (!watch.active()) {
+          free = 0;
+          return;
+        }
+        const held = (snapshot.held ?? []).some((lock) => lock.name === name);
+        free = held ? 0 : free + interval;
+        if (free < watch.grace) return;
+        stop();
+        watch.onGone();
+      },
+      () => {
+        querying = false;
+      }
+    );
+  }, interval);
+  const stop = (): void => {
+    stopped = true;
+    clearInterval(handle);
+  };
+  return stop;
+}
 
 export function connectionClaim(
   host: Window,
@@ -67,17 +142,33 @@ export function connectionClaim(
   connectionId: string
 ): ConnectionClaim {
   const locks = (host.navigator as { locks?: Locks } | undefined)?.locks;
-  const name = `iwpc-connection:${handshakeChannelName(channel, connectionId)}`;
+  const name = connectionLockName(channel, connectionId);
+  // idle -> pending (one request at a time) -> held -> idle. A release()
+  // while the request is pending lets the lock go as soon as it is granted
+  // (#82, finding 6): the page closed or froze in the meantime.
   let release: (() => void) | undefined;
+  let pending: Promise<boolean> | undefined;
+  let wanted = false;
   return {
     take() {
       if (locks === undefined) return Promise.resolve(true);
       if (release !== undefined) return Promise.resolve(true);
-      return new Promise<boolean>((resolve, reject) => {
+      wanted = true;
+      if (pending !== undefined) return pending;
+      // A LockManager may call back before `request` returns.
+      let finished = false;
+      const request = new Promise<boolean>((resolve, reject) => {
         locks
           .request(name, { ifAvailable: true }, (lock) => {
+            finished = true;
+            pending = undefined;
             if (lock === null) {
               resolve(false);
+              return undefined;
+            }
+            if (!wanted) {
+              // Released while pending: give the lock back at once.
+              resolve(true);
               return undefined;
             }
             // Held until release() settles this promise.
@@ -87,10 +178,17 @@ export function connectionClaim(
             resolve(true);
             return held;
           })
-          .catch(reject);
+          .catch((error: unknown) => {
+            finished = true;
+            pending = undefined;
+            reject(error);
+          });
       });
+      if (!finished) pending = request;
+      return request;
     },
     release() {
+      wanted = false;
       const done = release;
       release = undefined;
       done?.();
@@ -102,17 +200,12 @@ export function parentBroadcastHandshake(
   channel: string,
   connectionId: string
 ): Handshake {
-  const handshake = new BroadcastChannel(
-    handshakeChannelName(channel, connectionId)
-  );
-  let listener: ((event: MessageEvent) => void) | undefined;
+  const handshake = reopenable(handshakeChannelName(channel, connectionId));
   return {
     start(deliver) {
-      listener = (event) => {
-        const data: unknown = event.data;
+      handshake.listen((data) => {
         if (looksLikeJsonRpc(data)) deliver(data);
-      };
-      handshake.addEventListener('message', listener);
+      });
     },
     createSession(connectId) {
       return broadcastChannelTransport(
@@ -120,13 +213,59 @@ export function parentBroadcastHandshake(
       );
     },
     post(message: JsonRpcMessage) {
-      handshake.postMessage(message);
+      handshake.post(message);
     },
     close() {
-      if (listener !== undefined)
-        handshake.removeEventListener('message', listener);
-      listener = undefined;
       handshake.close();
+    },
+    suspend() {
+      handshake.suspend();
+    },
+    resume() {
+      handshake.resume();
+    }
+  };
+}
+
+/**
+ * The handshake `BroadcastChannel`, closed while the page is in the
+ * back/forward cache and opened again when it is back (#82, finding 10). An
+ * open channel keeps a page out of that cache in some browsers, and a
+ * message on it (the child's next `$/connect`) evicts the page in others.
+ * Nothing posted while it is closed is delivered later: a frozen page
+ * hears nothing, as the model's `Suspend` says.
+ */
+function reopenable(name: string) {
+  let current: BroadcastChannel | null = new BroadcastChannel(name);
+  let listener: ((event: MessageEvent) => void) | undefined;
+  let closed = false;
+  return {
+    listen(deliver: (data: unknown) => void) {
+      listener = (event) => deliver(event.data);
+      current?.addEventListener('message', listener);
+    },
+    post(message: unknown) {
+      current?.postMessage(message);
+    },
+    suspend() {
+      if (current === null) return;
+      if (listener !== undefined)
+        current.removeEventListener('message', listener);
+      current.close();
+      current = null;
+    },
+    resume() {
+      if (closed || current !== null) return;
+      current = new BroadcastChannel(name);
+      if (listener !== undefined) current.addEventListener('message', listener);
+    },
+    close() {
+      closed = true;
+      if (current !== null && listener !== undefined)
+        current.removeEventListener('message', listener);
+      listener = undefined;
+      current?.close();
+      current = null;
     }
   };
 }
@@ -145,11 +284,14 @@ export function childBroadcastHandshake(
   channel: string,
   connectionId: string
 ): Handshake {
-  const handshake = new BroadcastChannel(
-    handshakeChannelName(channel, connectionId)
-  );
+  const handshake = reopenable(handshakeChannelName(channel, connectionId));
   const prepared = new Map<string, Buffered>();
-  let listener: ((event: MessageEvent) => void) | undefined;
+  const dropUnopened = (): void => {
+    for (const buffered of prepared.values()) {
+      if (!buffered.opened) buffered.transport.close();
+    }
+    prepared.clear();
+  };
 
   const prepare = (id: string): void => {
     if (prepared.has(id)) return;
@@ -169,8 +311,7 @@ export function childBroadcastHandshake(
 
   return {
     start(deliver) {
-      listener = (event) => {
-        const data: unknown = event.data;
+      handshake.listen((data) => {
         if (!looksLikeJsonRpc(data)) return;
         const id = readId(data);
         const buffered = id === undefined ? undefined : prepared.get(id);
@@ -185,8 +326,7 @@ export function childBroadcastHandshake(
                 }
               }
         );
-      };
-      handshake.addEventListener('message', listener);
+      });
     },
     post(message: JsonRpcMessage) {
       if (
@@ -196,17 +336,20 @@ export function childBroadcastHandshake(
       ) {
         prepare(String(message.id));
       }
-      handshake.postMessage(message);
+      handshake.post(message);
     },
     close() {
-      if (listener !== undefined)
-        handshake.removeEventListener('message', listener);
-      listener = undefined;
       handshake.close();
-      for (const buffered of prepared.values()) {
-        if (!buffered.opened) buffered.transport.close();
-      }
-      prepared.clear();
+      dropUnopened();
+    },
+    suspend() {
+      // The session channels of attempts not yet answered go too: the
+      // attempt is posted again after `resume`, which prepares them anew.
+      handshake.suspend();
+      dropUnopened();
+    },
+    resume() {
+      handshake.resume();
     }
   };
 }
@@ -218,12 +361,20 @@ interface Buffered {
   opened: boolean;
 }
 
+/**
+ * Messages kept for a session channel the peer has not opened yet. The
+ * parent sends nothing on a session before the child's `$/ready` (R20),
+ * which follows the open, so a legitimate buffer stays empty; anything
+ * past this bound is dropped (#82, finding 14).
+ */
+export const MAX_BUFFERED = 64;
+
 function buffer(transport: Transport): Buffered {
   let queued: unknown[] | null = [];
   const listeners = new Set<(data: unknown) => void>();
   transport.onMessage((data) => {
     if (queued !== null) {
-      queued.push(data);
+      if (queued.length < MAX_BUFFERED) queued.push(data);
       return;
     }
     for (const listener of [...listeners]) listener(data);

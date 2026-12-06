@@ -18,6 +18,7 @@ import {
   connectRequest,
   connectResult,
   flush,
+  ready,
   scripted
 } from './test-helpers/scripted';
 import type { Scripted } from './test-helpers/scripted';
@@ -71,6 +72,7 @@ async function connectedParent(
 ): Promise<Scripted & { peer: Peer<typeof remoteApi> }> {
   const s = scripted({ role: 'parent', remote: remoteApi, ...options });
   s.handshake(connectRequest('C'));
+  ready(s);
   await flush();
   expect(s.handle.peer.state).toBe('connected');
   return Object.assign(s, {
@@ -202,8 +204,10 @@ describe('obligation 2: every event carries its transport', () => {
       connectRetryInterval: 100
     });
     deliver(connectRequest('C1'));
+    made[0]?.emit({ jsonrpc: '2.0', method: '$/ready' });
     deliver(connectRequest('C2')); // a reload: the session moves (R8)
     const [old, current] = made;
+    current?.emit({ jsonrpc: '2.0', method: '$/ready' });
     old?.emit(request(1, 'work', { n: 1 }));
     old?.fireClose();
     await flush();
@@ -219,6 +223,7 @@ describe('obligation 2: every event carries its transport', () => {
     const s = await connectedParent();
     const firstTheirs = s.remote;
     s.handshake(connectRequest('C2'));
+    ready(s);
     await flush();
     firstTheirs.close(); // already closed by R8; idempotent, late close event
     await flush();
@@ -271,6 +276,26 @@ describe('obligation 3: timers', () => {
     expect(s.peer.state).toBe('reconnecting');
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it.each([
+    ['an error', { error: { code: -32601, message: 'Method not found' } }],
+    ['a result other than null', { result: 'pong' }]
+  ])(
+    'an invalid $/ping answer (%s) does not keep the session alive (#82 finding 3)',
+    async (_, answer) => {
+      const s = await connectedParent({
+        heartbeat: { interval: 1_000, timeout: 3_000 }
+      });
+      s.remote.onMessage((m) => {
+        const msg = m as { id?: string; method?: string };
+        if (msg.method === '$/ping')
+          s.remote.send({ jsonrpc: '2.0', id: msg.id, ...answer });
+      });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(s.peer.state).toBe('reconnecting');
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  );
 
   it('a closed peer has no timer armed (ClosedIsQuiet)', async () => {
     const s = await connectedParent({
@@ -496,6 +521,74 @@ describe('obligation 6: unsendable payloads', () => {
     });
   });
 
+  it('requests past maxConcurrentHandlers are answered with an error, their handlers not run (#82, finding 14)', async () => {
+    let runs = 0;
+    let finish: (() => void) | undefined;
+    const s = await connectedParent({
+      maxConcurrentHandlers: 2,
+      serve: serving({
+        work: ({ n }: { n: number }) => {
+          runs += 1;
+          return new Promise<number>((resolve) => {
+            finish = () => resolve(n);
+          });
+        }
+      })
+    });
+    for (const id of ['a', 'b', 'c'])
+      s.remote.send(request(id, 'work', { n: 1 }));
+    await flush();
+    expect(runs).toBe(2);
+    expect(responses(s.last, 'c')[0]).toMatchObject({
+      error: { code: -32000, data: { name: 'TooManyRequests' } }
+    });
+    finish?.();
+    await flush();
+    // A slot is free again.
+    s.remote.send(request('d', 'work', { n: 1 }));
+    await flush();
+    expect(runs).toBe(3);
+  });
+
+  it('a notification handler whose promise rejects: left to the page, not rethrown (#82, finding 16)', async () => {
+    const rejected = Promise.reject(new Error('later'));
+    rejected.catch(() => {}); // this test's own: the page would see it
+    const thrown: unknown[] = [];
+    const queue = globalThis.queueMicrotask;
+    vi.stubGlobal('queueMicrotask', (task: () => void) =>
+      queue(() => {
+        try {
+          task();
+        } catch (error) {
+          thrown.push(error);
+        }
+      })
+    );
+    try {
+      const s = await connectedParent({
+        serve: serving({ tell: () => rejected })
+      });
+      s.remote.send({ jsonrpc: '2.0', method: 'tell', params: { line: 'x' } });
+      await flush();
+      expect(thrown).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('params that are not an object or an array are refused before sending (#82, finding 25)', async () => {
+    const s = await connectedParent();
+    const sent = s.last.length;
+    await expect(
+      s.peer.call.work('x' as unknown as { n: number })
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(() => s.peer.notify.tell(7 as unknown as { line: string })).toThrow(
+      TypeError
+    );
+    await flush();
+    expect(s.last).toHaveLength(sent);
+  });
+
   it('a notification that cannot be sent is reported, not thrown', async () => {
     const s = await connectedParent();
     s.peer.notify.tell({ line: (() => 'x') as unknown as string });
@@ -506,7 +599,7 @@ describe('obligation 6: unsendable payloads', () => {
 describe('obligation 7: the handshake path and pagehide', () => {
   it('the child posts $/connect on the handshake path and retries the same id (R3)', async () => {
     const s = scripted({ role: 'child', remote: remoteApi });
-    await vi.advanceTimersByTimeAsync(250);
+    await vi.advanceTimersByTimeAsync(1_000);
     const ids = s.posts.map((m) => ('id' in m ? m.id : undefined));
     expect(ids.length).toBeGreaterThanOrEqual(3);
     expect(new Set(ids)).toEqual(new Set(['E:c1']));
@@ -517,6 +610,49 @@ describe('obligation 7: the handshake path and pagehide', () => {
     s.handle.close();
     await flush();
     expect(s.last).toEqual([{ jsonrpc: '2.0', method: '$/bye' }]);
+  });
+
+  it('a parent whose child never confirms is not connected, and says $/bye when it gives up (#82 finding 2, R20)', async () => {
+    const s = scripted({
+      role: 'parent',
+      remote: remoteApi,
+      handshakeTimeout: 1_000
+    });
+    const states: string[] = [];
+    s.handle.peer.onStateChange((state) => states.push(state));
+    // The child's late $/connect: it already gave up and ignores the result.
+    s.handshake(connectRequest('C'));
+    await flush();
+    expect(s.handle.peer.state).toBe('connecting');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(s.handle.peer.state).toBe('closed');
+    expect(states).toEqual(['closed']);
+    expect(s.last).toEqual([{ jsonrpc: '2.0', method: '$/bye' }]);
+  });
+
+  it('a $/connect result the handshake path throws on leaves the parent waiting, not connected (#82 finding 4)', async () => {
+    let deliver: (data: unknown) => void = () => {};
+    const { peer } = createPeer({
+      role: 'parent',
+      remote: remoteApi,
+      handshake: {
+        start: (d) => (deliver = d),
+        createSession: () => createMemoryTransportPair()[0],
+        post: () => {
+          throw new Error('lost');
+        },
+        close: () => {}
+      },
+      timeout: 1_000,
+      handshakeTimeout: 1_000,
+      connectRetryInterval: 100
+    });
+    deliver(connectRequest('C'));
+    deliver(connectRequest('C')); // the child's retry of the same id (R3)
+    await flush();
+    expect(peer.state).toBe('connecting');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(peer.state).toBe('closed');
   });
 });
 

@@ -93,7 +93,11 @@ const recv = (transport: number, message: JsonRpcMessage): PeerEvent => ({
 
 /** A parent connected on transport 1 to child page `C`, attempt 1. */
 function connectedParent(heartbeat?: typeof HB): PeerState {
-  return run(parent(heartbeat), connect('C:c1'))[0];
+  return run(
+    parent(heartbeat),
+    connect('C:c1'),
+    recv(1, notification('$/ready'))
+  )[0];
 }
 
 /** A child connected on transport 7. */
@@ -144,16 +148,52 @@ describe('initial state and handshake', () => {
     ]);
   });
 
+  test('reposts of one attempt back off: twice the wait each time, at most 1 s; a new attempt starts over (#82, finding 9)', () => {
+    const retry: PeerEvent = { type: 'timer', timer: { kind: 'connectRetry' } };
+    const waits = (from: PeerState, posts: number): number[] => {
+      const out: number[] = [];
+      let state = from;
+      for (let i = 0; i < posts; i++) {
+        const [next, effects] = step(state, retry);
+        state = next;
+        for (const e of effects)
+          if (e.type === 'armTimer' && e.timer.kind === 'connectRetry')
+            out.push(e.ms);
+      }
+      return out;
+    };
+    expect(waits(child(), 8)).toEqual([
+      50, 100, 200, 400, 800, 1000, 1000, 1000
+    ]);
+    // The handshake timeout of a reconnecting child starts a new attempt.
+    let lost = connectedChild();
+    [lost] = run(lost, { type: 'transportClosed', transport: 7 });
+    expect(status(lost)).toBe('reconnecting');
+    let posted: PeerState = lost;
+    for (let i = 0; i < 5; i++) [posted] = step(posted, retry);
+    const [next] = step(posted, {
+      type: 'timer',
+      timer: { kind: 'handshake' }
+    });
+    expect((next as ChildState).sends).toBe(0);
+    expect(waits(next, 2)).toEqual([50, 100]);
+  });
+
   test('the parent opens a new transport per accepted $/connect and replies on it (R1)', () => {
-    const [state, effects] = run(parent(HB), connect('C:c1'));
+    const [offered, effects] = run(parent(HB), connect('C:c1'));
+    // Not connected yet: the handshake timer runs on until $/ready (R20).
+    expect(status(offered)).toBe('connecting');
     expect(effects).toEqual([
-      { type: 'clearTimer', timer: { kind: 'handshake' } },
       { type: 'openTransport', transport: 1, connectId: 'C:c1' },
       {
         type: 'sendHandshake',
         message: success('C:c1', { protocol: 1, epoch: 'P' }),
         transport: 1
-      },
+      }
+    ]);
+    const [state, ready] = step(offered, recv(1, notification('$/ready')));
+    expect(ready).toEqual([
+      { type: 'clearTimer', timer: { kind: 'handshake' } },
       { type: 'armTimer', timer: { kind: 'heartbeat' }, ms: 100 },
       { type: 'armTimer', timer: { kind: 'heartbeatTimeout' }, ms: 300 },
       { type: 'stateChanged', status: 'connected' }
@@ -161,6 +201,105 @@ describe('initial state and handshake', () => {
     expect(armedTimers(state)).toEqual([
       { kind: 'heartbeat' },
       { kind: 'heartbeatTimeout' }
+    ]);
+  });
+
+  test('the child confirms the offered transport with $/ready (R20)', () => {
+    const [, effects] = run(child(), {
+      type: 'handshakeReceived',
+      inbound: inbound(success('C:c1', { protocol: 1, epoch: 'P' })),
+      offered: 7
+    });
+    const kinds = effects.map((e) => e.type);
+    expect(effects).toContainEqual({
+      type: 'send',
+      transport: 7,
+      message: notification('$/ready')
+    });
+    expect(kinds.indexOf('openTransport')).toBeLessThan(kinds.indexOf('send'));
+  });
+
+  test('#82 finding 2: a child that gave up leaves no parent connected (R20)', () => {
+    // The child's last $/connect arrives after its handshake timer closed
+    // it; the closed child ignores the result and sends no $/ready.
+    const [offered] = run(parent(), connect('C:c1'));
+    expect(status(offered)).toBe('connecting');
+    // A message other than $/ready on the offered transport changes nothing.
+    expect(step(offered, recv(1, request('C:1', 'work')))).toEqual([
+      offered,
+      []
+    ]);
+    const [state, effects] = step(offered, {
+      type: 'timer',
+      timer: { kind: 'handshake' }
+    });
+    expect(status(state)).toBe('closed');
+    expect(effects).toEqual([
+      { type: 'send', transport: 1, message: notification('$/bye') },
+      { type: 'closeTransport', transport: 1 },
+      { type: 'stateChanged', status: 'closed', reason: 'handshakeTimeout' }
+    ]);
+  });
+
+  test('#82 finding 4: a lost result and ignored retries leave no parent connected (R3, R20)', () => {
+    // The result never reaches the child, which retries the same id.
+    const [offered] = run(parent(), connect('C:c1'));
+    const [retried, none] = step(offered, connect('C:c1'));
+    expect([retried, none]).toEqual([offered, []]);
+    const [state] = step(retried, {
+      type: 'timer',
+      timer: { kind: 'handshake' }
+    });
+    expect(status(state)).toBe('closed');
+  });
+
+  test('a reconnecting parent waits on its offer; a newer $/connect replaces it (R8, R20)', () => {
+    const [offered, effects] = run(connectedParent(), connect('D:c1', 'D'));
+    expect(status(offered)).toBe('reconnecting');
+    expect(effects).toContainEqual({
+      type: 'stateChanged',
+      status: 'reconnecting'
+    });
+    expect(effects[0]).toEqual({
+      type: 'send',
+      transport: 1,
+      message: notification('$/bye', { suspended: true })
+    });
+    const [next, again] = step(offered, connect('D:c2', 'D'));
+    expect(again.slice(0, 2)).toEqual([
+      {
+        type: 'send',
+        transport: 2,
+        message: notification('$/bye', { suspended: true })
+      },
+      { type: 'closeTransport', transport: 2 }
+    ]);
+    // A late $/ready on the replaced transport is stale.
+    expect(step(next, recv(2, notification('$/ready')))).toEqual([next, []]);
+    expect(status(step(next, recv(3, notification('$/ready')))[0])).toBe(
+      'connected'
+    );
+  });
+
+  test('dispose and suspend give up an offered transport with $/bye (R13, R20)', () => {
+    const [offered] = run(parent(), connect('C:c1'));
+    expect(step(offered, { type: 'dispose' })[1].slice(0, 2)).toEqual([
+      { type: 'send', transport: 1, message: notification('$/bye') },
+      { type: 'closeTransport', transport: 1 }
+    ]);
+    const [frozen, effects] = step(offered, { type: 'suspend' });
+    expect(status(frozen)).toBe('connecting');
+    expect(effects).toEqual([
+      {
+        type: 'send',
+        transport: 1,
+        message: notification('$/bye', { suspended: true })
+      },
+      { type: 'closeTransport', transport: 1 }
+    ]);
+    expect(step(frozen, recv(1, notification('$/ready')))).toEqual([
+      frozen,
+      []
     ]);
   });
 
@@ -707,14 +846,32 @@ describe('heartbeat', () => {
     expect(effects).toEqual([
       expect.objectContaining({ type: 'protocolError', reason: 'invalidPong' })
     ]);
-    // The next tick may ping again.
+    // #82 finding 3: the ping stays unanswered, so the next tick sends no
+    // new one and the timeout is not re-armed: it ends the session.
+    expect(next).toBe(pinging);
     expect(
-      step(next, { type: 'timer', timer: { kind: 'heartbeat' } })[1][0]
-    ).toEqual({
-      type: 'send',
-      transport: 1,
-      message: request('P:1', '$/ping')
+      step(next, { type: 'timer', timer: { kind: 'heartbeat' } })[1]
+    ).toEqual([{ type: 'armTimer', timer: { kind: 'heartbeat' }, ms: 100 }]);
+    const [after] = step(next, {
+      type: 'timer',
+      timer: { kind: 'heartbeatTimeout' }
     });
+    expect(status(after)).toBe('reconnecting');
+  });
+
+  test('an error answer to $/ping does not count either (#82 finding 3)', () => {
+    const [pinging] = run(connectedParent(HB), {
+      type: 'timer',
+      timer: { kind: 'heartbeat' }
+    });
+    const [next, effects] = step(
+      pinging,
+      recv(1, failure('P:0', -32601, 'Method not found'))
+    );
+    expect(next).toBe(pinging);
+    expect(effects).toEqual([
+      expect.objectContaining({ type: 'protocolError', reason: 'invalidPong' })
+    ]);
   });
 
   test('the timeout ends the session: parent waits, child reconnects (R10), each tells the other (R18)', () => {

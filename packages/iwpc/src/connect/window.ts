@@ -1,5 +1,7 @@
 import { messagePortTransport } from '../transport';
 import type { Transport } from '../transport';
+import { TransportCore } from '../transport/core';
+import { createEpoch } from '../wire';
 import type { JsonRpcId, JsonRpcMessage } from '../wire';
 import { looksLikeJsonRpc } from './filter';
 import type { Handshake, SessionOffer } from './types';
@@ -53,6 +55,116 @@ export function checkOrigin(origin: string): string {
  */
 export const OPAQUE_ORIGIN = 'null';
 
+// ---------------------------------------------------------------------------
+// Proof of the session (#82, finding 7)
+//
+// A `$/connect` result goes to `event.source` (with `targetOrigin` `'*'`
+// for a sandboxed frame), which is whatever page the child window shows
+// when it arrives: a page the window navigated to after posting its
+// `$/connect` would get the session port, and could learn the first page's
+// epoch from the result's id. So each child page makes a secret, sends it
+// only to the parent's origin together with each `$/connect` (wrapped:
+// `{ [CONNECT_KEY]: message, secret }`), and proves it as the first message
+// on the session port. The parent's session transport delivers nothing and
+// sends nothing until that proof arrived, and closes if anything else comes
+// first or nothing within `PROOF_TIMEOUT`. A pinned parent (R14) pins the
+// first page's secret, not only its epoch.
+
+export const CONNECT_KEY = 'iwpc:connect';
+export const PROOF_KEY = 'iwpc:proof';
+/** How long a session waits for the child's proof before it closes. */
+export const PROOF_TIMEOUT = 10_000;
+
+/** A child's `$/connect` as posted on the window handshake path. */
+export function wrapConnect(message: unknown, secret: string): unknown {
+  return { [CONNECT_KEY]: message, secret };
+}
+
+function unwrapConnect(
+  data: unknown
+): { readonly message: unknown; readonly secret: string } | undefined {
+  try {
+    if (typeof data !== 'object' || data === null) return undefined;
+    const record = data as Record<string, unknown>;
+    const message = record[CONNECT_KEY];
+    const secret = record['secret'];
+    if (typeof secret !== 'string' || secret === '') return undefined;
+    if (!looksLikeJsonRpc(message)) return undefined;
+    return { message, secret };
+  } catch {
+    return undefined;
+  }
+}
+
+function connectIdOf(message: unknown): unknown {
+  try {
+    return (message as { id?: unknown }).id;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A session transport that holds everything until the child proved
+ * `secret` on it: sends wait in a queue, and the first message received
+ * must be the proof.
+ */
+function provenTransport(inner: Transport, secret: string): Transport {
+  const core = new TransportCore();
+  let proven = false;
+  const queue: [unknown, Transferable[] | undefined][] = [];
+  const close = (): void => {
+    if (!core.finish()) return;
+    clearTimeout(timer);
+    queue.length = 0;
+    inner.close();
+  };
+  const timer = setTimeout(close, PROOF_TIMEOUT);
+  inner.onClose(close);
+  inner.onMessage((data) => {
+    if (proven) {
+      core.emitMessage(data);
+      return;
+    }
+    let ok = false;
+    try {
+      ok =
+        typeof data === 'object' &&
+        data !== null &&
+        (data as Record<string, unknown>)[PROOF_KEY] === secret;
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      close();
+      return;
+    }
+    proven = true;
+    clearTimeout(timer);
+    for (const [message, transfer] of queue.splice(0)) {
+      try {
+        inner.send(message, transfer);
+      } catch {
+        close();
+        return;
+      }
+    }
+  });
+  return {
+    send(message, transfer) {
+      core.assertOpen();
+      if (proven) inner.send(message, transfer);
+      else queue.push([message, transfer]);
+    },
+    onMessage: (listener) => core.onMessage(listener),
+    onClose: (listener) => core.onClose(listener),
+    close,
+    get closed() {
+      return core.closed;
+    }
+  };
+}
+
 /**
  * Parent side of the window handshake. Accepts a message only when
  * `event.source` is the window it opened or attached and `event.origin` is
@@ -75,20 +187,39 @@ export function parentWindowHandshake(
   const targetOrigin = opaque ? '*' : allowed;
   // The port to transfer with each session's `$/connect` result.
   const remotePorts = new WeakMap<Transport, MessagePort>();
+  // The secret that came with each `$/connect` id (the latest few).
+  const secrets = new Map<unknown, string>();
+  // R14: the secret of the first page a pinned parent accepted.
+  let pinned: string | undefined;
   let listener: ((event: MessageEvent) => void) | undefined;
 
   return {
     start(deliver) {
       listener = (event) => {
         if (event.source !== child || event.origin !== allowed) return;
-        const data: unknown = event.data;
-        if (looksLikeJsonRpc(data)) deliver(data);
+        const wrapped = unwrapConnect(event.data);
+        if (wrapped === undefined) return;
+        if (opaque && pinned !== undefined && wrapped.secret !== pinned) return;
+        const id = connectIdOf(wrapped.message);
+        if (!secrets.has(id)) {
+          secrets.set(id, wrapped.secret);
+          if (secrets.size > 64) {
+            const oldest = secrets.keys().next();
+            if (oldest.done !== true) secrets.delete(oldest.value);
+          }
+        }
+        deliver(wrapped.message);
       };
       host.addEventListener('message', listener);
     },
-    createSession(_connectId: JsonRpcId) {
+    createSession(connectId: JsonRpcId) {
+      const secret = secrets.get(connectId) ?? createEpoch();
+      if (opaque) pinned ??= secret;
       const channel = new MessageChannel();
-      const transport = messagePortTransport(channel.port1);
+      const transport = provenTransport(
+        messagePortTransport(channel.port1),
+        secret
+      );
       remotePorts.set(transport, channel.port2);
       return transport;
     },
@@ -119,6 +250,9 @@ export function childWindowHandshake(
   origin: string
 ): Handshake {
   const allowed = checkOrigin(origin);
+  // This page's secret: posted only to the parent's origin, proven on the
+  // session port (finding 7).
+  const secret = createEpoch();
   let listener: ((event: MessageEvent) => void) | undefined;
 
   return {
@@ -131,13 +265,21 @@ export function childWindowHandshake(
         const offer: SessionOffer | undefined =
           port === undefined
             ? undefined
-            : { open: () => messagePortTransport(port) };
+            : {
+                open: () => {
+                  const transport = messagePortTransport(port);
+                  transport.send({ [PROOF_KEY]: secret });
+                  return transport;
+                }
+              };
         deliver(data, offer);
       };
       host.addEventListener('message', listener);
     },
     post(message: JsonRpcMessage) {
-      parent.postMessage(message, { targetOrigin: allowed });
+      parent.postMessage(wrapConnect(message, secret), {
+        targetOrigin: allowed
+      });
     },
     close() {
       if (listener !== undefined) host.removeEventListener('message', listener);

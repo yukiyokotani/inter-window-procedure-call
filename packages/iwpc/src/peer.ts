@@ -39,7 +39,14 @@ import {
 } from './errors';
 import type { IwpcError } from './errors';
 import type { Transport } from './transport';
-import { ReservedMethod, createEpoch, parseMessage } from './wire';
+import {
+  ErrorCode,
+  ReservedMethod,
+  checkParams,
+  createEpoch,
+  failure,
+  parseMessage
+} from './wire';
 import type { JsonRpcMessage, JsonRpcParams } from './wire';
 
 /**
@@ -121,6 +128,20 @@ export interface PeerConfig<R extends ContractDefinition> {
   readonly epoch?: string | undefined;
   /** Parent: serve only the first child page accepted (R14; sandboxed frames). */
   readonly pin?: boolean | undefined;
+  /**
+   * Handlers this peer runs at once; a request beyond it is answered with
+   * an error (`TooManyRequests`) without running its handler (#82,
+   * finding 14). Default `DEFAULT_MAX_CONCURRENT_HANDLERS`.
+   */
+  readonly maxConcurrentHandlers?: number | undefined;
+  /**
+   * One session only (`connect()`: its transport cannot be replaced). When
+   * that session ends the peer closes at once, reason `bye` if the other
+   * side said goodbye and `transportClosed` otherwise; it never reports
+   * `reconnecting` (#82, finding 12). In `step` this is the session's end
+   * followed by `Dispose`, two model actions.
+   */
+  readonly singleSession?: boolean | undefined;
 }
 
 /** What the rest of the library (not the user) holds for a peer. */
@@ -147,10 +168,56 @@ export interface PeerHandle<R extends ContractDefinition> {
   suspend(): void;
   /** `pageshow` with `persisted`: a suspended child starts a new attempt (R13). */
   resume(): void;
+  /**
+   * Another `Peer` for the same connection, typed and validated by
+   * `remote`, whose calls default to `timeout` (or the peer's). State,
+   * listeners and `close()` are the connection's (#82, finding 5).
+   */
+  facade<C extends ContractDefinition>(remote: C, timeout?: number): Peer<C>;
 }
+
+/**
+ * A peer that sends requests faster than its handlers finish is refused
+ * past this many at once: without a bound, a hostile window could make
+ * this one start any number of handlers.
+ */
+export const DEFAULT_MAX_CONCURRENT_HANDLERS = 10_000;
 
 /** The longest delay `setTimeout` honours (larger values fire at once). */
 const MAX_DELAY = 2_147_483_647;
+
+/**
+ * A duration option: a positive number of milliseconds (`Infinity` waits
+ * as long as a timer can). `NaN`, zero or a negative value would make
+ * every timer fire at once (#82, finding 17).
+ */
+export function checkDuration(value: unknown, name: string): void {
+  if (value === undefined) return;
+  if (typeof value !== 'number' || !(value > 0)) {
+    throw new RangeError(
+      `'${name}' must be a positive number of milliseconds, got ${typeof value === 'number' ? String(value) : typeof value}`
+    );
+  }
+}
+
+/**
+ * The heartbeat timeout runs from the session start and from every valid
+ * answer, while a ping goes out every `interval`: a timeout not longer than
+ * the interval would end healthy sessions.
+ */
+export function checkHeartbeat(heartbeat: HeartbeatOptions | undefined): void {
+  if (heartbeat === undefined) return;
+  if (
+    typeof heartbeat !== 'object' ||
+    heartbeat === null ||
+    !(heartbeat.interval > 0) ||
+    !(heartbeat.timeout > heartbeat.interval)
+  ) {
+    throw new RangeError(
+      'heartbeat.timeout must exceed heartbeat.interval, and both must be positive'
+    );
+  }
+}
 
 export function createPeer<R extends ContractDefinition>(
   config: PeerConfig<R>
@@ -160,6 +227,7 @@ export function createPeer<R extends ContractDefinition>(
     peer: shell.peer,
     ready: shell.ready,
     gone: (reason) => shell.gone(reason),
+    facade: (remote, timeout) => shell.facade(remote, timeout),
     close: () => shell.dispose(),
     suspend: () => shell.feedLifecycle('suspend'),
     resume: () => shell.feedLifecycle('resume')
@@ -171,6 +239,8 @@ export function createPeer<R extends ContractDefinition>(
 
 interface PendingCallEntry {
   readonly method: string;
+  /** The contract of the facade that made the call: its result schema. */
+  readonly remote: ContractDefinition;
   readonly timeout: number;
   /** `Date.now()` when the call was made: its deadline is `started + timeout`. */
   readonly started: number;
@@ -202,7 +272,7 @@ class PeerShell<R extends ContractDefinition> {
   #state: PeerState;
   #status: PeerStatus = 'connecting';
   /** The `dispose` event fed by `gone()`, and why: its close reports that reason. */
-  #goneDispose: { event: PeerEvent; reason: GoneReason } | undefined;
+  #goneDispose: { event: PeerEvent; reason: CloseReason } | undefined;
 
   // Obligation 1: one event at a time. Events fed while a step's effects
   // run (re-entrant calls from listeners, transports closing synchronously,
@@ -218,6 +288,8 @@ class PeerShell<R extends ContractDefinition> {
   #pingSent: { readonly id: unknown; readonly at: number } | undefined;
   /** The heartbeat timeout already waited once for a late wake-up (#36). */
   #heartbeatWaited = false;
+  /** The heartbeat timeout of this period has waited for a tick that had not run. */
+  #heartbeatIdleWaited = false;
   readonly #calls = new Map<CallRef, PendingCallEntry>();
   /** Results being validated: each ends its call with this error on close. */
   readonly #validating = new Set<(error: unknown) => void>();
@@ -230,22 +302,11 @@ class PeerShell<R extends ContractDefinition> {
   #readySettled = false;
 
   constructor(config: PeerConfig<R>) {
-    const heartbeat = config.heartbeat;
-    if (heartbeat !== undefined) {
-      // The heartbeat timeout runs from the session start and from every
-      // valid answer, while a ping goes out every `interval`: a timeout not
-      // longer than the interval would end healthy sessions.
-      if (
-        !(heartbeat.interval > 0) ||
-        !(heartbeat.timeout > heartbeat.interval)
-      ) {
-        throw new RangeError(
-          'heartbeat.timeout must exceed heartbeat.interval, and both must be positive'
-        );
-      }
-    }
+    checkHeartbeat(config.heartbeat);
+    checkDuration(config.timeout, 'timeout');
+    checkDuration(config.handshakeTimeout, 'handshakeTimeout');
     this.#config = config;
-    this.peer = this.#makePeer();
+    this.peer = this.#makePeer(config.remote, config.timeout);
     this.ready = new Promise<Peer<R>>((resolve, reject) => {
       this.#resolveReady = resolve;
       this.#rejectReady = reject;
@@ -256,7 +317,7 @@ class PeerShell<R extends ContractDefinition> {
     const common = {
       epoch: config.epoch ?? createEpoch(),
       handshakeTimeout: config.handshakeTimeout,
-      heartbeat
+      heartbeat: config.heartbeat
     };
     const [state, effects] =
       config.role === 'parent'
@@ -371,8 +432,11 @@ class PeerShell<R extends ContractDefinition> {
         try {
           this.#config.handshake.post(effect.message, session);
         } catch {
-          // The handshake path is lossy in the model (a `$/connect` or its
-          // result may be lost); retries and timeouts cover it.
+          // The handshake path is lossy in the model (`ConnectLost`,
+          // `LoseResult`). A parent is connected only once the child's
+          // `$/ready` arrives (R20), so a result lost here leaves it
+          // waiting, not connected to nobody; retries and the handshake
+          // timeouts cover the rest (#82, finding 4).
         }
         return;
       }
@@ -401,6 +465,7 @@ class PeerShell<R extends ContractDefinition> {
         // every valid answer: a new period, with its own grace.
         if (effect.timer.kind === 'heartbeatTimeout') {
           this.#heartbeatWaited = false;
+          this.#heartbeatIdleWaited = false;
         }
         this.#armTimer(effect.timer, effect.ms);
         return;
@@ -433,7 +498,28 @@ class PeerShell<R extends ContractDefinition> {
           )
         );
         return;
-      case 'stateChanged':
+      case 'stateChanged': {
+        if (this.#config.singleSession === true) {
+          // One session only: its end closes the peer (finding 12).
+          const ended = endOfSingleSession(cause);
+          if (effect.status === 'reconnecting') {
+            this.#status = 'reconnecting';
+            // Already closing: the transport reported closed while the
+            // session ended (a `closeTransport` effect of this step).
+            if (this.#goneDispose !== undefined) return;
+            const dispose: PeerEvent = { type: 'dispose' };
+            this.#goneDispose = { event: dispose, reason: ended };
+            this.#feed(dispose);
+            return;
+          }
+          if (
+            effect.status === 'closed' &&
+            effect.reason === 'attemptsExhausted'
+          ) {
+            this.#stateChanged('closed', ended);
+            return;
+          }
+        }
         this.#stateChanged(
           effect.status,
           this.#goneDispose !== undefined && cause === this.#goneDispose.event
@@ -441,6 +527,7 @@ class PeerShell<R extends ContractDefinition> {
             : effect.reason
         );
         return;
+      }
     }
   }
 
@@ -491,7 +578,25 @@ class PeerShell<R extends ContractDefinition> {
           )
         );
       }
-      // Responses are checked before `handlerSettled` (obligation 6);
+      // Obligation 6: a handler's result that cannot be sent (it cannot
+      // be cloned) is answered as a failure instead, so the call still gets
+      // its one response. Nothing went out: the send threw. Checking the
+      // result beforehand would clone it twice (#82, finding 15).
+      if ('result' in message && cause?.type === 'handlerSettled') {
+        // Built-in transports wrap the platform's `DataCloneError`.
+        const { name, message: text } = describe(
+          error instanceof IwpcTransportError && error.cause !== undefined
+            ? error.cause
+            : error
+        );
+        try {
+          open.transport.send(
+            failure(message.id, ErrorCode.HandlerError, text, { name })
+          );
+        } catch {
+          // Closed meanwhile: lost, as any message on a closed transport.
+        }
+      }
       // `$/cancel`, `$/bye` and `$/ping` carry plain data.
     }
   }
@@ -535,6 +640,11 @@ class PeerShell<R extends ContractDefinition> {
    * - A timeout that fires late (by `interval` or more: this page was
    *   frozen, throttled or busy) waits once more, so that an answer already
    *   queued behind it is read first.
+   *
+   * Each wait happens at most once per period (a valid answer starts a new
+   * one), so the timeout always counts in the end. An invalid answer to a
+   * `$/ping` leaves it out (`step`), so it does not reset the wait (#82,
+   * finding 3).
    */
   #heartbeatGrace(due: number): number {
     const state = this.#state;
@@ -544,8 +654,12 @@ class PeerShell<R extends ContractDefinition> {
     const need = heartbeat.timeout - heartbeat.interval;
     const ping = state.conn.session.ping;
     const sent = this.#pingSent;
-    // No ping out: the tick has not run since the last answer.
-    if (ping === null || sent === undefined || sent.id !== ping) return need;
+    // No ping out: the tick has not run since the last answer. Once.
+    if (ping === null || sent === undefined || sent.id !== ping) {
+      if (this.#heartbeatIdleWaited) return 0;
+      this.#heartbeatIdleWaited = true;
+      return need;
+    }
     const left = sent.at + need - now;
     if (left > 0) return left;
     if (!this.#heartbeatWaited && now - due >= heartbeat.interval) {
@@ -567,12 +681,20 @@ class PeerShell<R extends ContractDefinition> {
   // Calls (caller side)
 
   #call(
+    remote: ContractDefinition,
+    fallback: number,
     method: string,
     params: JsonRpcParams | undefined,
     options: CallOptions | undefined
   ): Promise<unknown> {
-    const timeout = options?.timeout ?? this.#config.timeout;
+    const timeout = options?.timeout ?? fallback;
     const signal = options?.signal;
+    try {
+      checkDuration(timeout, 'timeout');
+      checkParams(method, params);
+    } catch (error) {
+      return Promise.reject(error);
+    }
     if (signal?.aborted === true) {
       return Promise.reject(new IwpcAbortError(method, signal.reason));
     }
@@ -581,6 +703,7 @@ class PeerShell<R extends ContractDefinition> {
     return new Promise<unknown>((resolve, reject) => {
       const entry: PendingCallEntry = {
         method,
+        remote,
         timeout,
         started: Date.now(),
         signal,
@@ -621,7 +744,7 @@ class PeerShell<R extends ContractDefinition> {
 
   /** The caller validates the result (the receiver validates). */
   #resolveValidated(entry: PendingCallEntry, raw: unknown): void {
-    const schema = this.#config.remote[entry.method]?.result;
+    const schema = lookup(entry.remote, entry.method)?.result;
     if (schema === undefined) {
       entry.resolve(raw);
       return;
@@ -634,17 +757,36 @@ class PeerShell<R extends ContractDefinition> {
       if (done) return;
       done = true;
       clearTimeout(deadline);
+      signal?.removeEventListener('abort', onAbort);
       this.#validating.delete(fail);
       settle();
     };
     const fail = (error: unknown): void => finish(() => entry.reject(error));
+    // The caller's signal still counts until the result is checked (#82,
+    // finding 13): `step` has settled the call, so this listener is the
+    // shell's own.
+    const signal = entry.signal;
+    const onAbort = (): void =>
+      fail(new IwpcAbortError(entry.method, signal?.reason));
+    signal?.addEventListener('abort', onAbort, { once: true });
     const remaining = entry.started + entry.timeout - Date.now();
     const deadline = setTimeout(
       () => fail(new IwpcTimeoutError(entry.method, entry.timeout)),
       Math.min(Math.max(remaining, 0), MAX_DELAY)
     );
     this.#validating.add(fail);
-    void validate(schema, raw).then((result) => {
+    if (signal?.aborted === true) {
+      onAbort();
+      return;
+    }
+    void validate(schema, raw).then(async (first) => {
+      // A handler that returned nothing answers `null` (#40); a result
+      // schema that refuses `null` but takes `undefined` (`void`) gets that.
+      let result = first;
+      if (!first.ok && raw === null) {
+        const none = await validate(schema, undefined);
+        if (none.ok) result = none;
+      }
       finish(() => {
         if (result.ok) entry.resolve(result.value);
         else
@@ -698,7 +840,21 @@ class PeerShell<R extends ContractDefinition> {
       controller: new AbortController(),
       reported: false
     };
+    const limit =
+      this.#config.maxConcurrentHandlers ?? DEFAULT_MAX_CONCURRENT_HANDLERS;
+    const busy = this.#handlers.size >= limit;
     this.#handlers.set(ref, entry);
+    if (busy) {
+      // Settled at once, its handler never run: a `HandlerSettles` step
+      // like any other, answered with an error (#82, finding 14).
+      this.#reportHandler(ref, {
+        ok: false,
+        kind: 'threw',
+        name: 'TooManyRequests',
+        message: `More than ${limit} requests are running; '${method}' was not run`
+      });
+      return;
+    }
     // The whole unit (lookup, validation, user code) runs from here. An
     // async function turns a synchronous throw into a rejection, so every
     // path ends in `report` (obligation 4).
@@ -779,15 +935,15 @@ class PeerShell<R extends ContractDefinition> {
         );
         return;
       }
+      // As an event listener's: a throw is reported as an uncaught error
+      // and does not stop the peer; what the handler returns is ignored,
+      // so a promise it returns that rejects is the page's unhandled
+      // rejection, not turned into a thrown error (#82, finding 16).
       try {
-        const returned: unknown = (handler as NotificationHandler)(
-          result.value,
-          {
-            signal,
-            peer: this.peer
-          }
-        );
-        if (returned instanceof Promise) returned.catch(rethrow);
+        void (handler as NotificationHandler)(result.value, {
+          signal,
+          peer: this.peer
+        });
       } catch (error) {
         rethrow(error);
       }
@@ -819,9 +975,13 @@ class PeerShell<R extends ContractDefinition> {
         rethrow(error);
       }
       this.#offers.clear();
+      // A call still validating its result rejects as a pending call does:
+      // disposed only if this side closed it (#82, finding 13).
       for (const fail of [...this.#validating]) {
         fail(
-          new IwpcDisposedError('The peer closed while validating a result')
+          closeReason === 'disposed'
+            ? new IwpcDisposedError('The peer closed while validating a result')
+            : new IwpcConnectionLostError()
         );
       }
     }
@@ -853,7 +1013,20 @@ class PeerShell<R extends ContractDefinition> {
 
   /** Obligation 7: the back/forward cache, as `step` events (R13). */
   feedLifecycle(type: 'suspend' | 'resume'): void {
+    // The peer's `$/bye`s go out before the handshake path lets go; the
+    // path listens again before the peer posts its next `$/connect`.
+    if (type === 'resume' && this.#status !== 'closed')
+      this.#config.handshake.resume?.();
     this.#feed({ type });
+    // A call still validating its result is pending: a frozen page keeps
+    // no timer for it, and it rejects as the session's other calls did
+    // (`SuspendIsQuiet`; #82, finding 13).
+    if (type === 'suspend') {
+      for (const fail of [...this.#validating])
+        fail(new IwpcConnectionLostError());
+    }
+    if (type === 'suspend' && this.#status !== 'closed')
+      this.#config.handshake.suspend?.();
   }
 
   gone(reason: GoneReason): void {
@@ -871,8 +1044,17 @@ class PeerShell<R extends ContractDefinition> {
   // -------------------------------------------------------------------------
   // The user-facing object
 
-  #makePeer(): Peer<R> {
-    const remote = this.#config.remote;
+  facade<C extends ContractDefinition>(
+    remote: C,
+    timeout: number | undefined
+  ): Peer<C> {
+    return this.#makePeer(remote, timeout ?? this.#config.timeout);
+  }
+
+  #makePeer<C extends ContractDefinition>(
+    remote: C,
+    fallback: number
+  ): Peer<C> {
     const call: Record<string, unknown> = {};
     const notify: Record<string, unknown> = {};
     for (const method of Object.keys(remote)) {
@@ -882,12 +1064,15 @@ class PeerShell<R extends ContractDefinition> {
       if (definition.result !== undefined) {
         call[method] = hasParams
           ? (params: JsonRpcParams, options?: CallOptions) =>
-              this.#call(method, params, options)
-          : (options?: CallOptions) => this.#call(method, undefined, options);
+              this.#call(remote, fallback, method, params, options)
+          : (options?: CallOptions) =>
+              this.#call(remote, fallback, method, undefined, options);
       } else {
         notify[method] = hasParams
-          ? (params: JsonRpcParams) =>
-              this.#feed({ type: 'notify', method, params })
+          ? (params: JsonRpcParams) => {
+              checkParams(method, params);
+              this.#feed({ type: 'notify', method, params });
+            }
           : () => this.#feed({ type: 'notify', method });
       }
     }
@@ -910,7 +1095,7 @@ class PeerShell<R extends ContractDefinition> {
     };
     // `call` and `notify` are built from the contract's keys at run time;
     // their types come from `CallApi` / `NotifyApi` of the same contract.
-    return Object.freeze(peer) as unknown as Peer<R>;
+    return Object.freeze(peer) as unknown as Peer<C>;
   }
 }
 
@@ -982,17 +1167,13 @@ async function runHandler(
     validated.value,
     ctx
   );
-  // Obligation 6: the one response must be sendable. A result that cannot
-  // be cloned becomes a `threw` outcome instead of a failed send.
-  try {
-    structuredClone(result);
-  } catch (error) {
-    return threw(error);
-  }
+  // Obligation 6: a result that cannot be sent is answered as a failure
+  // when its response is sent (`#send`).
   return { ok: true, result };
 }
 
-function threw(error: unknown): HandlerOutcome {
+/** An error's name and message, as a `threw` outcome reports them. */
+function describe(error: unknown): { name: string; message: string } {
   let name = 'Error';
   let message = 'Handler failed';
   try {
@@ -1005,7 +1186,11 @@ function threw(error: unknown): HandlerOutcome {
   } catch {
     // A hostile error object: keep the defaults.
   }
-  return { ok: false, kind: 'threw', name, message };
+  return { name, message };
+}
+
+function threw(error: unknown): HandlerOutcome {
+  return { ok: false, kind: 'threw', ...describe(error) };
 }
 
 /** User code (listeners, notification handlers) must not break the shell. */
@@ -1036,6 +1221,11 @@ function protocolMessage(reason: ProtocolErrorReason): string {
     case 'unexpectedMessage':
       return 'Received a message that has no meaning on this path';
   }
+}
+
+/** Why a `singleSession` peer's one session ended, as a close reason. */
+function endOfSingleSession(cause: PeerEvent | undefined): CloseReason {
+  return cause?.type === 'received' ? 'bye' : 'transportClosed';
 }
 
 function handshakeFailure(reason: CloseReason | undefined): string {

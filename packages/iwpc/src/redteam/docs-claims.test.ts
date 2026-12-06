@@ -30,8 +30,13 @@ const api = defineContract({
 });
 const noApi = defineContract({});
 
-async function pair() {
+/** `rewrite` changes what the parent sends, as a peer that skips checks. */
+async function pair(rewrite?: (message: unknown) => unknown) {
   const [parentEnd, childEnd] = createMemoryTransportPair();
+  if (rewrite !== undefined) {
+    const send = parentEnd.send.bind(parentEnd);
+    parentEnd.send = (message, transfer) => send(rewrite(message), transfer);
+  }
   const child = createIwpc(window, {
     serve: implement(api, {
       add: ({ a, b }) => a + b,
@@ -68,11 +73,17 @@ describe('README: errors', () => {
   // caller's promise rejects with IwpcProtocolError ('remoteRejected').
   // https://github.com/yukiyokotani/inter-window-procedure-call/issues/49
   // Decided (#49): the behaviour stays, the README now lists it: a call the
-  // other side answers -32600 rejects with IwpcProtocolError.
+  // other side answers -32600 rejects with IwpcProtocolError. Since #82
+  // (finding 25) iwpc refuses such params before sending (a TypeError), so
+  // the wire is rewritten here as by a peer that does not check them.
   it('a call answered "invalid request" rejects with IwpcProtocolError, as documented', async () => {
-    const { peer, dispose } = await pair();
+    const { peer, dispose } = await pair((message) =>
+      (message as { method?: string }).method === 'add'
+        ? { ...(message as object), params: 5 }
+        : message
+    );
     const error: unknown = await peer.call
-      .add(5 as unknown as { a: number; b: number })
+      .add({ a: 2, b: 3 })
       .catch((e: unknown) => e);
     dispose();
     expect(error).toBeInstanceOf(IwpcProtocolError);
@@ -175,11 +186,14 @@ describe('README: open / attach / parent', () => {
     expect(settled).toHaveBeenCalledWith(expect.any(IwpcHandshakeError));
   });
 
-  it('parent() returns the same promise on every call', () => {
+  it('parent() returns the same promise for the same contract; another contract gets its own Peer on the same connection (#82, finding 5)', () => {
     const iwpc = iwpcFor();
     const a = iwpc.parent({ remote: noApi });
     a.catch(() => {});
-    expect(iwpc.parent({ remote: api })).toBe(a);
+    expect(iwpc.parent({ remote: noApi })).toBe(a);
+    const b = iwpc.parent({ remote: api });
+    b.catch(() => {});
+    expect(b).not.toBe(a);
   });
 
   // REDTEAM: pagehide disposes the instance for good (iwpc.ts:167-168), so a

@@ -37,6 +37,7 @@ export interface ScriptedOptions {
   readonly handshakeTimeout?: number | undefined;
   readonly heartbeat?: HeartbeatOptions | undefined;
   readonly maxAttempts?: number | undefined;
+  readonly maxConcurrentHandlers?: number | undefined;
 }
 
 export function scripted(options: ScriptedOptions): Scripted {
@@ -78,6 +79,7 @@ export function scripted(options: ScriptedOptions): Scripted {
     handshakeTimeout: options.handshakeTimeout ?? 5_000,
     connectRetryInterval: 100,
     maxAttempts: options.maxAttempts,
+    maxConcurrentHandlers: options.maxConcurrentHandlers,
     heartbeat: options.heartbeat,
     epoch: 'E',
     onProtocolError: (error) => errors.push(error)
@@ -111,6 +113,14 @@ export function connectRequest(epoch: string, attempt = 1): JsonRpcMessage {
     method: '$/connect',
     params: { protocol: 1, epoch }
   };
+}
+
+/**
+ * Plays the child taking the last session a scripted parent offered: its
+ * `$/ready` (R20).
+ */
+export function ready(s: Scripted): void {
+  s.remote.send({ jsonrpc: '2.0', method: '$/ready' });
 }
 
 /** The parent's result for `$/connect` id `id`. */

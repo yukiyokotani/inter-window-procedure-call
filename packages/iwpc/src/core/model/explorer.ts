@@ -199,6 +199,8 @@ export type World = {
   readonly firstPage: number;
   /** The live child page closed itself while reconnecting (model `quit`). */
   readonly quit: boolean;
+  /** Lost session messages, `"<link>:<type>"`, sorted (model `lostOn`). */
+  readonly lostOn: readonly string[];
 };
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -309,8 +311,19 @@ function stateOf(w: { parent: PeerState; child: PeerState }, r: R): PeerState {
   return r === PARENT ? w.parent : w.child;
 }
 
+/**
+ * The model's `link[r]`: the session transport, or the one a (re)connecting
+ * parent offered and waits on for `$/ready` (R20).
+ */
 function link(state: PeerState): number {
-  return currentTransport(state) ?? 0;
+  const conn = state.conn;
+  return (
+    currentTransport(state) ??
+    (conn.status === 'connecting' || conn.status === 'reconnecting'
+      ? conn.offered
+      : undefined) ??
+    0
+  );
 }
 
 // Fairness groups (the model's Fairness conjuncts).
@@ -651,6 +664,13 @@ export function explore(options: ExploreOptions): Report {
     if (link(pre) !== link(next)) d.pings[r] = 0;
     if (r === CHILD && next.role === 'child' && pre.role === 'child') {
       if (next.attempt !== pre.attempt) d.sends = 0;
+      // The child's own count of posts is the model's `sends`.
+      if (next.sends !== d.sends) {
+        issues.push([
+          'Conformance',
+          `child counts ${next.sends} posts, the model ${d.sends}`
+        ]);
+      }
     }
     // The model's timer abstraction, checked on the effects.
     const expected = armedTimers(next).map(timerKey).sort();
@@ -708,7 +728,8 @@ export function explore(options: ExploreOptions): Report {
       timers: [timerKeys(parentEffects), timerKeys(childEffects)],
       pings: [0, 0],
       firstPage: 0,
-      quit: false
+      quit: false,
+      lostOn: []
     };
   }
 
@@ -735,6 +756,10 @@ export function explore(options: ExploreOptions): Report {
         const lost = draft(w);
         lost.chan[i]?.[r].shift();
         lost.faults += 1;
+        const note = `${g}:${modelType(head.inbound)}`;
+        if (!lost.lostOn.includes(note)) {
+          lost.lostOn = [...lost.lostOn, note].sort();
+        }
         add(
           NONE,
           () => `fault: ${describe(head.inbound)} to ${name} on link ${g} lost`,
@@ -955,6 +980,19 @@ export function explore(options: ExploreOptions): Report {
         );
       }
     });
+    // LoseResult: a $/connect result is lost on its way to the child.
+    const lostBack = w.hsBack[0];
+    if (lostBack !== undefined && w.faults < bounds.maxFaults) {
+      const d = draft(w);
+      d.hsBack.shift();
+      d.faults += 1;
+      add(
+        NONE,
+        () =>
+          `fault: ${describe(lostBack.inbound)} offering link ${lostBack.transport} lost`,
+        { world: d, issues: [] }
+      );
+    }
     // Handshake: RecvConnectResult / Foreign / Ignored
     const back = w.hsBack[0];
     if (back !== undefined && w.alive && !w.frozen[CHILD]) {
@@ -1181,15 +1219,28 @@ export function explore(options: ExploreOptions): Report {
     return issues;
   }
 
+  /** `LostOnSession(ts)`: a message of a type in `types` lost on a current link, and the heartbeat not on both sides. */
+  function lostOnSession(w: World, types: readonly string[]): boolean {
+    if (bounds.heartbeat === true) return false;
+    const links = [link(w.parent), w.alive ? link(w.child) : 0];
+    return w.lostOn.some((note) => {
+      const [g, t] = note.split(':');
+      return links.includes(Number(g)) && types.includes(t ?? '');
+    });
+  }
+
+  /** The disjunction under `HandshakeConverges`' `<>[]`. */
   function converged(w: World): boolean {
     const p = status(w.parent);
     const c = w.alive ? status(w.child) : 'closed';
+    const anyLost = (): boolean => lostOnSession(w, MODEL_TYPES);
     return (
       (p === 'connected' &&
         c === 'connected' &&
         link(w.parent) === link(w.child)) ||
-      p === 'closed' ||
-      (c === 'closed' && !w.quit) ||
+      lostOnSession(w, ['ready']) ||
+      (p === 'closed' && (c !== 'connected' || anyLost())) ||
+      (c === 'closed' && !w.quit && (p !== 'connected' || anyLost())) ||
       !w.alive ||
       w.frozen[PARENT] ||
       w.frozen[CHILD]
@@ -1198,9 +1249,9 @@ export function explore(options: ExploreOptions): Report {
 
   /**
    * For `GiveUpReachesHandler`, per call uid: [`~Q`, `GaveUp`]. `~Q`: a
-   * handler for the call runs unaborted, the child page is live and
-   * neither page is frozen. `GaveUp`: its caller settled it by timeout or
-   * abort.
+   * handler for the call runs unaborted, the child page is live, the
+   * handler's page is not frozen and no `$/cancel` was lost on its session.
+   * `GaveUp`: its caller settled it by timeout or abort.
    */
   function lingering(w: World): [number, number] {
     let gaveUp = 0;
@@ -1208,15 +1259,18 @@ export function explore(options: ExploreOptions): Report {
       if (c.st === 'settled' && (c.how === 'timeout' || c.how === 'abort'))
         gaveUp |= 1 << (c.uid - 1);
     }
-    if (!w.alive || w.frozen[PARENT] || w.frozen[CHILD]) return [0, gaveUp];
+    if (!w.alive) return [0, gaveUp];
     let running = 0;
     for (const r of ROLES) {
+      if (w.frozen[r]) continue;
       const state = stateOf(w, r);
       if (state.conn.status !== 'connected') continue;
       for (const h of state.conn.session.handlers) {
         if (h.aborted) continue;
-        const uid = w.handlers[r].find((x) => x.ref === h.ref)?.uid ?? 0;
-        if (uid > 0) running |= 1 << (uid - 1);
+        const ghost = w.handlers[r].find((x) => x.ref === h.ref);
+        if (ghost === undefined || ghost.uid === 0) continue;
+        if (w.lostOn.includes(`${ghost.sess}:cancel`)) continue;
+        running |= 1 << (ghost.uid - 1);
       }
     }
     return [running, gaveUp];
@@ -1328,7 +1382,7 @@ export function explore(options: ExploreOptions): Report {
         );
       }
     }
-    if (checked.has('GiveUpReachesHandler') && bounds.maxFaults === 0) {
+    if (checked.has('GiveUpReachesHandler')) {
       for (let u = 1; u <= maxUid; u++) {
         const bit = (bits: number[], x: number): boolean =>
           (((bits[x] ?? 0) >> (u - 1)) & 1) === 1;
@@ -1460,8 +1514,32 @@ export function modelKey(w: World): string {
     w.aborts,
     w.answers,
     w.loud,
-    w.faults
+    w.faults,
+    w.lostOn
   ]);
+}
+
+/** The model's message types (`Msg(t, ...)`), for `lostOn`. */
+const MODEL_TYPES: readonly string[] = [
+  'req',
+  'res',
+  'cancel',
+  'bye',
+  'byeS',
+  'ready'
+];
+
+/** The model's type of a session message. */
+function modelType(inbound: Inbound): string {
+  const [head, suspended] = modelMsg(inbound);
+  switch (head) {
+    case ReservedMethod.Bye:
+      return suspended === undefined ? 'bye' : 'byeS';
+    case ReservedMethod.Ready:
+      return 'ready';
+    default:
+      return String(head);
+  }
 }
 
 /** A message as the model sees it: `Msg(t, id, ...)`, `$/connect` ids, results. */

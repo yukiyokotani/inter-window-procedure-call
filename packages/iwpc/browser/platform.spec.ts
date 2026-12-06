@@ -331,6 +331,193 @@ test("an opener reads its child's 'closed' after the child reloads, navigates aw
   expect(afterNavigation).toBe(browserName === 'webkit');
 });
 
+test('a child that leaves for another origin and comes back: WebKit has cut its opener for good (#82 finding 11)', async ({
+  page,
+  context,
+  browserName
+}, info) => {
+  await facts(page);
+  const child = await openFrom(context, page, 'c', false);
+  await child.goto(`${OTHER}/facts.html`);
+  await ready(child);
+  const away = await run(child, (f) => f.openerClosed());
+  await child.goto('/facts.html');
+  await ready(child);
+  const back = await run(child, (f) => f.openerClosed());
+  const closed = await run(page, (f) => f.childClosed('c'));
+  measure(info, 'opener after a round trip', { away, back, closed });
+  // WebKit: the parent's reference reads closed and the child, even back on
+  // the parent's origin, has no opener: no window handshake can reach the
+  // parent again, so `watchClosed` ending the peer loses nothing. Chromium
+  // cuts the child's opener too but keeps the reference open; Firefox
+  // keeps both.
+  expect({ opener: back.opener, closed }).toEqual(
+    {
+      webkit: { opener: 'null', closed: true },
+      chromium: { opener: 'null', closed: false },
+      firefox: { opener: false, closed: false }
+    }[browserName]
+  );
+});
+
+/**
+ * #82 finding 11: WebKit reports a popup `closed` once it is on another
+ * site. Measured: only a popup that navigates there; one opened there from
+ * the start reads open, and its opener and a transferred port both work.
+ * `127.0.0.1` and `localhost` are different sites.
+ */
+test.describe('a popup on another site (#82 finding 11)', () => {
+  type W = Window & {
+    w?: Window | null;
+    timeline?: [number, boolean][];
+    got?: { sameSource: boolean; data: unknown; at: number }[];
+    port?: MessagePort;
+    portLog?: unknown[];
+  };
+
+  async function setupParent(page: Page) {
+    await facts(page);
+    await page.evaluate(() => {
+      const g = window as W;
+      g.got = [];
+      g.portLog = [];
+      addEventListener('message', (e) => {
+        g.got!.push({
+          sameSource: e.source === g.w,
+          data: e.data,
+          at: Date.now()
+        });
+        if (e.ports[0]) {
+          g.port = e.ports[0];
+          g.port.onmessage = (m) => g.portLog!.push(m.data);
+        }
+      });
+    });
+  }
+
+  function startTimeline(page: Page) {
+    return page.evaluate(() => {
+      const g = window as W;
+      g.timeline = [];
+      const t0 = Date.now();
+      let last: boolean | undefined;
+      const tick = () => {
+        const c = g.w?.closed ?? true;
+        if (c !== last) {
+          g.timeline!.push([Date.now() - t0, c]);
+          last = c;
+        }
+        if (Date.now() - t0 < 4000) setTimeout(tick, 20);
+      };
+      tick();
+    });
+  }
+
+  async function childProbe(child: Page) {
+    return child.evaluate(() => {
+      const op = window.opener as Window | null;
+      const res: { opener: string; posted?: true | string } = {
+        opener: op === null ? 'null' : 'present'
+      };
+      if (op !== null) {
+        const ch = new MessageChannel();
+        const log: unknown[] = [];
+        ch.port1.onmessage = (m) => log.push(m.data);
+        try {
+          op.postMessage({ hello: location.origin }, '*', [ch.port2]);
+          res['posted'] = true;
+        } catch (e) {
+          res['posted'] = String(e);
+        }
+        (window as unknown as { childPort: MessagePort }).childPort = ch.port1;
+        (window as unknown as { childLog: unknown[] }).childLog = log;
+      }
+      return res;
+    });
+  }
+
+  async function portRoundTrip(page: Page, child: Page) {
+    await page.evaluate(() => (window as W).port?.postMessage('p->c'));
+    await child.evaluate(() =>
+      (window as unknown as { childPort?: MessagePort }).childPort?.postMessage(
+        'c->p'
+      )
+    );
+    await page.waitForTimeout(300);
+    return {
+      parentGot: await page.evaluate(() => (window as W).portLog),
+      childGot: await child.evaluate(
+        () => (window as unknown as { childLog?: unknown[] }).childLog ?? null
+      )
+    };
+  }
+
+  test('opened there directly: it reads open, its opener and a port work', async ({
+    page,
+    context
+  }, info) => {
+    await setupParent(page);
+    const next = context.waitForEvent('page');
+    await page.evaluate((u) => {
+      (window as W).w = window.open(u, 'x');
+    }, `${OTHER}/facts.html`);
+    await startTimeline(page);
+    const child = await next;
+    await ready(child);
+    const probe = await childProbe(child);
+    await expect
+      .poll(() => page.evaluate(() => (window as W).got?.length))
+      .toBe(1);
+    const got = await page.evaluate(() => (window as W).got?.[0]?.sameSource);
+    const port = await portRoundTrip(page, child);
+    // Past the 4 s the timeline records.
+    await page.waitForTimeout(4_000);
+    const timeline = await page.evaluate(() => (window as W).timeline);
+    const later = await portRoundTrip(page, child);
+    measure(info, 'cross-site popup', { probe, got, port, timeline, later });
+    expect(probe).toEqual({ opener: 'present', posted: true });
+    expect(got).toBe(true);
+    expect(port).toEqual({ parentGot: ['c->p'], childGot: ['p->c'] });
+    expect(timeline?.map(([, closed]) => closed)).toEqual([false]);
+    expect(later).toEqual({
+      parentGot: ['c->p', 'c->p'],
+      childGot: ['p->c', 'p->c']
+    });
+  });
+
+  test('navigated there: Chromium and WebKit cut its opener, WebKit reads it closed', async ({
+    page,
+    context,
+    browserName
+  }, info) => {
+    await setupParent(page);
+    const next = context.waitForEvent('page');
+    await page.evaluate((u) => {
+      (window as W).w = window.open(u, 'x');
+    }, '/facts.html');
+    const child = await next;
+    await ready(child);
+    await startTimeline(page);
+    await child.goto(`${OTHER}/facts.html`);
+    await ready(child);
+    const after = await childProbe(child);
+    await page.waitForTimeout(4_000);
+    const timeline = await page.evaluate(() => (window as W).timeline);
+    measure(info, 'popup navigated to another site', { after, timeline });
+    // The new page cannot post `$/connect` to the parent in Chromium or
+    // WebKit, so a parent that ends the peer on WebKit's `closed` loses
+    // nothing. Firefox keeps the opener.
+    expect(after).toEqual(
+      browserName === 'firefox'
+        ? { opener: 'present', posted: true }
+        : { opener: 'null' }
+    );
+    expect(timeline?.map(([, closed]) => closed)).toEqual(
+      browserName === 'webkit' ? [false, true] : [false]
+    );
+  });
+});
+
 test('SharedWorker', async ({ page, context }, info) => {
   await facts(page);
   const other = await context.newPage();

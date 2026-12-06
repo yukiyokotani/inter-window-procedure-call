@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { defineContract, implement } from './contract';
 import type { ContractDefinition, Implementation } from './contract';
-import { IwpcDisposedError, IwpcTimeoutError } from './errors';
+import {
+  IwpcAbortError,
+  IwpcConnectionLostError,
+  IwpcDisposedError,
+  IwpcTimeoutError
+} from './errors';
 import { createIwpc } from './iwpc';
 import type { Iwpc } from './iwpc';
 import type { Peer } from './peer';
@@ -34,14 +39,16 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function connected(): Promise<Peer<typeof remote>> {
+async function connected(
+  callerHost: Window = window
+): Promise<Peer<typeof remote>> {
   const [a, b] = createMemoryTransportPair();
   const callee = createIwpc(window, {
     serve: implement(served, {
       get: () => 1
     }) as unknown as Implementation<ContractDefinition>
   });
-  const caller = createIwpc(window);
+  const caller = createIwpc(callerHost);
   instances.push(callee, caller);
   const pp = caller.connect(a, { remote, role: 'parent' });
   void callee.connect(b, { remote: none, role: 'child' });
@@ -69,5 +76,47 @@ describe('a result whose validation never settles (#50)', () => {
     peer.close();
     await vi.advanceTimersByTimeAsync(0);
     expect(await outcome).toBeInstanceOf(IwpcDisposedError);
+  });
+});
+
+describe('a call whose result is being validated is still pending (#82, finding 13)', () => {
+  it("the caller's signal still aborts it", async () => {
+    const peer = await connected();
+    const controller = new AbortController();
+    const outcome = peer.call
+      .get({ timeout: 10_000, signal: controller.signal })
+      .catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(10);
+    controller.abort('stop');
+    expect(await outcome).toBeInstanceOf(IwpcAbortError);
+  });
+
+  it('the page going into the back/forward cache rejects it, as the other calls (SuspendIsQuiet)', async () => {
+    const target = new EventTarget();
+    const host = Object.assign(target, {
+      location: window.location,
+      origin: window.location.origin,
+      navigator: window.navigator
+    }) as unknown as Window;
+    const peer = await connected(host);
+    const outcome = peer.call.get({ timeout: 10_000 }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(10);
+    target.dispatchEvent(
+      Object.assign(new Event('pagehide'), { persisted: true })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await outcome).toBeInstanceOf(IwpcConnectionLostError);
+    // Nothing is left running in the frozen page.
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('the other side going away rejects it with IwpcConnectionLostError, not IwpcDisposedError', async () => {
+    const peer = await connected();
+    const outcome = peer.call.get({ timeout: 10_000 }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(10);
+    // The callee's instance goes away (its page closed).
+    instances[instances.length - 2]!.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await outcome).toBeInstanceOf(IwpcConnectionLostError);
   });
 });

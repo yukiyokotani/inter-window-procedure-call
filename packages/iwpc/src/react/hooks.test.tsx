@@ -9,6 +9,11 @@ import { defineContract, implement } from '../contract';
 import { createIwpc } from '../iwpc';
 import type { Iwpc } from '../iwpc';
 import type { Peer, PeerStatus, StateListener } from '../peer';
+import {
+  fakePeer as scriptedPeer,
+  pendingParent,
+  tick
+} from '../test-helpers/binding';
 import { createMemoryTransportPair } from '../transport';
 
 afterEach(() => {
@@ -168,7 +173,7 @@ describe('useParent and useBus', () => {
     const parentIwpc = createIwpc(window, {
       serve: implement(parentApi, { hello: () => 'hi' as const })
     });
-    const childPeer = parentIwpc.open('https://app.test/child/', {
+    const childPeer = parentIwpc.open(`${window.location.origin}/child/`, {
       remote: childApi,
       noopener: true
     });
@@ -236,5 +241,131 @@ describe('useParent and useBus', () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(received).toEqual([1]);
     other.dispose();
+  });
+});
+
+// #82 finding 20: the parent page reloaded or went away.
+describe('useParent when the peer closes', () => {
+  it('connects anew for a reason other than dispose, and exposes the new peer', async () => {
+    const pending = pendingParent();
+    const { result, unmount } = renderHook(
+      () => useParent(pending.iwpc, { remote: parentApi }),
+      { wrapper: strict }
+    );
+    const first = scriptedPeer('connected');
+    // StrictMode subscribes twice: answer every call made so far.
+    for (const call of pending.calls) call.resolve(first.peer);
+    await waitFor(() => expect(result.current.peer).toBe(first.peer));
+    const calls = pending.calls.length;
+
+    act(() => first.set('closed', 'bye'));
+    expect(result.current).toEqual({
+      peer: null,
+      state: 'connecting',
+      error: null
+    });
+    expect(pending.calls).toHaveLength(calls + 1);
+    const second = scriptedPeer('connected');
+    pending.calls.at(-1)?.resolve(second.peer);
+    await waitFor(() => expect(result.current.peer).toBe(second.peer));
+    expect(result.current.state).toBe('connected');
+
+    // Its own dispose does not connect anew.
+    act(() => second.set('closed', 'disposed'));
+    expect(result.current).toEqual({
+      peer: second.peer,
+      state: 'closed',
+      error: null
+    });
+    expect(pending.calls).toHaveLength(calls + 1);
+    unmount();
+    expect(first.listeners.size).toBe(0);
+    expect(second.listeners.size).toBe(0);
+  });
+
+  it('after a failed handshake a changed channel tries again; a new `remote` object does not', async () => {
+    const pending = pendingParent();
+    const { result, rerender } = renderHook(
+      ({ channel }: { channel: string }) =>
+        // An inline contract: a new object on every render.
+        useParent(pending.iwpc, {
+          remote: defineContract({ hello: { result: v.literal('hi') } }),
+          channel
+        }),
+      { initialProps: { channel: 'a' } }
+    );
+    pending.calls[0]?.reject(new Error('no parent'));
+    await waitFor(() => expect(result.current.state).toBe('closed'));
+    rerender({ channel: 'a' });
+    expect(pending.calls).toHaveLength(1);
+    rerender({ channel: 'b' });
+    expect(pending.calls).toHaveLength(2);
+    expect(result.current.state).toBe('connecting');
+  });
+});
+
+describe('#82: server render, disposed instances and the bus', () => {
+  // Finding 20(4): the claim was that an explicit `host` makes React create
+  // an instance on a server. It does not: the instance is created in the
+  // subscribe function of `useSyncExternalStore`, which a server render
+  // never calls.
+  it('useIwpc with an explicit host creates nothing in a server render', () => {
+    const listen = vi.fn();
+    const host = {
+      addEventListener: listen,
+      removeEventListener: vi.fn()
+    } as unknown as Window;
+    let seen: Iwpc | null | undefined;
+    function Probe() {
+      seen = useIwpc({ host });
+      useParent(seen, { remote: parentApi });
+      useBus(seen, 'ssr', events);
+      return null;
+    }
+    renderToString(<Probe />);
+    expect(seen).toBeNull();
+    expect(listen).not.toHaveBeenCalled();
+  });
+
+  // Finding 26.
+  it('useBus: a name change after the instance was disposed gives null and does not throw', () => {
+    const iwpc = createIwpc(window);
+    const { result, rerender, unmount } = renderHook(
+      ({ name }: { name: string }) => useBus(iwpc, name, events),
+      { initialProps: { name: 'a' } }
+    );
+    expect(result.current).not.toBeNull();
+    iwpc.dispose();
+    expect(() => rerender({ name: 'b' })).not.toThrow();
+    expect(result.current).toBeNull();
+    unmount();
+    // Opened on a disposed instance from the start.
+    const late = renderHook(() => useBus(iwpc, 'c', events));
+    expect(late.result.current).toBeNull();
+    late.unmount();
+  });
+
+  // Finding 20(5): `iwpc.bus()` opens a channel of its own per call, so two
+  // buses of one name in one window hear each other, against "a window does
+  // not receive its own emits". The fix belongs in the core (one channel
+  // per name per instance); when it lands this test passes and `.fails`
+  // must go.
+  it('an emit does not reach a listener of another component in the same window', async () => {
+    const iwpc = createIwpc(window);
+    const received: number[] = [];
+    const a = renderHook(() => useBus(iwpc, 'react-same-window', events));
+    const b = renderHook(() => {
+      const bus = useBus(iwpc, 'react-same-window', events);
+      useBusListener(bus, 'tick', ({ n }) => received.push(n));
+    });
+    try {
+      a.result.current?.emit.tick({ n: 1 });
+      await tick(30);
+      expect(received).toEqual([]);
+    } finally {
+      a.unmount();
+      b.unmount();
+      iwpc.dispose();
+    }
   });
 });

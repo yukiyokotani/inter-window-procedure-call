@@ -143,7 +143,9 @@ describe('contracts that used to compile and fail', () => {
   });
 
   // HELD UP: transforms (params input -> handler output; result input -> caller output),
-  // void / undefined / unknown results, and Object.prototype method names.
+  // void / undefined / unknown results, and Object.prototype method names
+  // the language never calls on its own (`toString`, `valueOf`, `toJSON`
+  // are rejected: see below).
   it('held up: transforms, void results, builtin names', async () => {
     const c = defineContract({
       t: {
@@ -154,7 +156,6 @@ describe('contracts that used to compile and fail', () => {
       ud: { result: z.undefined() },
       uk: { result: z.unknown() },
       constructor: { result: z.number() },
-      toString: { result: z.string() },
       hasOwnProperty: { result: z.number() }
     });
     const peer = await pair(
@@ -165,17 +166,74 @@ describe('contracts that used to compile and fail', () => {
         ud: () => undefined,
         uk: () => undefined,
         constructor: () => 1,
-        toString: () => 's',
         hasOwnProperty: () => 2
       })
     );
     await expect(peer.call.t({ n: '2' })).resolves.toBe('4');
     await expect(peer.call.vd()).resolves.toBeUndefined();
     await expect(peer.call.ud()).resolves.toBeUndefined();
-    await expect(peer.call.uk()).resolves.toBeUndefined();
+    // A handler that returns nothing answers `result: null` (#40). `void`
+    // and `undefined` schemas refuse `null`, so those calls resolve with
+    // `undefined`; `unknown` takes `null`, so the caller sees `null`.
+    await expect(peer.call.uk()).resolves.toBeNull();
     await expect(peer.call.constructor()).resolves.toBe(1);
-    // oxlint-disable-next-line no-base-to-string -- a contract method named toString
-    await expect(peer.call.toString()).resolves.toBe('s');
     await expect(peer.call.hasOwnProperty()).resolves.toBe(2);
+  });
+
+  // #82, finding 25: a name the language calls without being asked would
+  // turn `String(peer.call)`, a template literal, `+peer.call` or
+  // `JSON.stringify(peer.call)` into a request.
+  it('toString, valueOf and toJSON are rejected', () => {
+    expect(() =>
+      // @ts-expect-error JavaScript calls `toString` on its own
+      defineContract({ toString: { result: z.string() } })
+    ).toThrow(/'toString'.*without being asked/);
+    expect(() =>
+      // @ts-expect-error JavaScript calls `valueOf` on its own
+      defineContract({ valueOf: { result: z.number() } })
+    ).toThrow(/'valueOf'.*without being asked/);
+    expect(() =>
+      // @ts-expect-error `JSON.stringify` calls `toJSON` on its own
+      defineContract({ toJSON: { result: z.unknown() } })
+    ).toThrow(/'toJSON'.*without being asked/);
+    // A bus contract goes through the same check.
+    const iwpc = createIwpc(window);
+    try {
+      expect(() =>
+        // @ts-expect-error JavaScript calls `toString` on its own
+        iwpc.bus('names', { toString: { params: z.object({}) } })
+      ).toThrow(/'toString'.*without being asked/);
+    } finally {
+      iwpc.dispose();
+    }
+  });
+
+  // `constructor` stays allowed: plain-object checks read it and never
+  // call it, so reading it, printing or serializing a facade sends nothing.
+  it('a method named constructor: reading and printing the facade sends nothing', async () => {
+    const c = defineContract({ constructor: { result: z.number() } });
+    let runs = 0;
+    const peer = await pair(
+      c,
+      implement(c, {
+        constructor: () => {
+          runs += 1;
+          return 1;
+        }
+      })
+    );
+    expect(typeof peer.call.constructor).toBe('function');
+    expect(peer.call.constructor === Object).toBe(false);
+    // oxlint-disable-next-line no-base-to-string -- printing the facade is the point
+    expect(String(peer.call)).toBe('[object Object]');
+    // oxlint-disable-next-line no-base-to-string, restrict-template-expressions -- as above
+    expect(`${peer.call}`).toBe('[object Object]');
+    expect(JSON.stringify(peer.call)).toBe('{}');
+    expect(Object.prototype.toString.call(peer.call)).toBe('[object Object]');
+    expect({ ...peer.call }).toHaveProperty('constructor');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(runs).toBe(0);
+    await expect(peer.call.constructor()).resolves.toBe(1);
+    expect(runs).toBe(1);
   });
 });

@@ -8,9 +8,9 @@
  * unsubscribe; a binding subscribes for as long as its owner lives.
  */
 export interface Source<T> {
-  get(): T;
+  readonly get: () => T;
   /** Calls `onChange` after every change; returns an unsubscribe function. */
-  subscribe(onChange: () => void): () => void;
+  readonly subscribe: (onChange: () => void) => () => void;
 }
 
 const never = (): (() => void) => () => {};

@@ -285,6 +285,33 @@ describe('useParent while parent() is pending', () => {
     expect(result.peer.value).toBeNull();
   });
 
+  // #82: the parent page reloaded or went away.
+  it('connects anew when the peer closes for a reason other than dispose', async () => {
+    const pending = pendingParent();
+    const { result, unmount } = mount(() =>
+      useParent(pending.iwpc, { remote: parentApi })
+    );
+    const first = fakePeer('connected');
+    pending.calls[0]?.resolve(first.peer);
+    await tick();
+    expect(result.peer.value).toBe(first.peer);
+    first.set('closed', 'bye');
+    expect(result.peer.value).toBeNull();
+    expect(result.state.value).toBe('connecting');
+    expect(pending.calls).toHaveLength(2);
+    const second = fakePeer('connected');
+    pending.calls[1]?.resolve(second.peer);
+    await tick();
+    expect(result.peer.value).toBe(second.peer);
+    expect(result.state.value).toBe('connected');
+    // Its own dispose does not connect anew.
+    second.set('closed', 'disposed');
+    expect(result.peer.value).toBe(second.peer);
+    expect(result.state.value).toBe('closed');
+    expect(pending.calls).toHaveLength(2);
+    unmount();
+  });
+
   it('swapping the instance ignores the answer of the previous one', async () => {
     const a = pendingParent();
     const b = pendingParent();
@@ -378,6 +405,49 @@ describe('useBus and useBusListener', () => {
     expect(closed).toEqual(['a']);
     scope.stop();
     expect(closed).toEqual(['a', 'b']);
+  });
+
+  // #82 finding 26.
+  it('a name change after the instance was disposed gives null and does not throw', () => {
+    const iwpc = createIwpc(window);
+    const name = ref('a');
+    const scope = effectScope();
+    const bus = scope.run(() => useBus(iwpc, name, events));
+    expect(bus?.value).not.toBeNull();
+    iwpc.dispose();
+    expect(() => {
+      name.value = 'b';
+    }).not.toThrow();
+    expect(bus?.value).toBeNull();
+    scope.stop();
+    // Opened on a disposed instance from the start.
+    const late = effectScope();
+    expect(late.run(() => useBus(iwpc, 'c', events))?.value).toBeNull();
+    late.stop();
+  });
+
+  // #82 finding 20(5): `iwpc.bus()` opens a channel of its own per call, so
+  // two buses of one name in one window hear each other, against "a window
+  // does not receive its own emits". The fix belongs in the core (one
+  // channel per name per instance); when it lands this test passes and
+  // `.fails` must go.
+  it('an emit does not reach a listener of another component in the same window', async () => {
+    const iwpc = createIwpc(window);
+    const received: number[] = [];
+    const a = mount(() => useBus(iwpc, 'vue-same-window', events));
+    const b = mount(() => {
+      const bus = useBus(iwpc, 'vue-same-window', events);
+      useBusListener(bus, 'tick', ({ n }) => received.push(n));
+    });
+    try {
+      a.result.value?.emit.tick({ n: 1 });
+      await tick(30);
+      expect(received).toEqual([]);
+    } finally {
+      a.unmount();
+      b.unmount();
+      iwpc.dispose();
+    }
   });
 
   it('fast mount and unmount leaks no BroadcastChannel', () => {
