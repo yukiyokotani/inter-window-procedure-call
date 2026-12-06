@@ -162,7 +162,9 @@ export function docs(examples: string): Plugin {
       }
       flush();
 
-      const doc: Doc = { blocks };
+      const slug = /([\w-]+)\.(?:en|ja)\.md$/.exec(file)?.[1] ?? '';
+      const label = framework.label(slug);
+      const doc: Doc = label === undefined ? { blocks } : { blocks, label };
       return `export default ${JSON.stringify(doc)};`;
     }
   };

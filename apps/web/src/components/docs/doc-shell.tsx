@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
 import { PageBackground, SiteFooter, SiteNav } from '@/components/site-chrome';
+import { Badge } from '@/components/ui/badge';
 import type { Doc } from '@/lib/doc';
 import { href, text, tr } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -97,9 +98,12 @@ function Pager({ current }: { current: string }) {
  */
 export function DocShell({
   slug,
+  label,
   children
 }: {
   slug: string;
+  /** Supported versions, shown beside the title of a framework page. */
+  label?: string | undefined;
   children: ReactNode;
 }) {
   const doc = page(slug);
@@ -140,9 +144,19 @@ export function DocShell({
               <span className='font-mono text-xs uppercase tracking-widest text-muted-foreground'>
                 {text(DOC_GROUPS[doc.group])}
               </span>
-              <h1 className='text-3xl font-semibold tracking-tight sm:text-4xl'>
-                {text(doc.title)}
-              </h1>
+              <div className='flex flex-wrap items-center gap-x-3 gap-y-2'>
+                <h1 className='text-3xl font-semibold tracking-tight sm:text-4xl'>
+                  {text(doc.title)}
+                </h1>
+                {label !== undefined && (
+                  <Badge variant='secondary' className='whitespace-nowrap'>
+                    <span className='sr-only'>
+                      {tr('Supported versions: ', '対応バージョン: ')}
+                    </span>
+                    {label}
+                  </Badge>
+                )}
+              </div>
               <p className='text-base leading-relaxed text-muted-foreground'>
                 {text(doc.description)}
               </p>

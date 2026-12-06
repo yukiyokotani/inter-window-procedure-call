@@ -2,9 +2,6 @@
 
 Inputs may be a value, a ref or a getter. Outputs are read-only refs. Call the composables synchronously in `setup` or inside `effectScope().run`: each one ends with the scope it was called in.
 
-- Supported: Vue {{supported:vue}} (peer dependency range `{{range:vue}}`).
-- Tested: Vue {{tested:vue}}, the versions the package's tests install.
-
 ## Functions {#api}
 
 | Composable                              | Returns                                                                                                                                                            |
@@ -43,8 +40,10 @@ The example above also opens a bus with `useBus` and listens with `useBusListene
 
 Where there is no global `window`, nothing is created, with or without a `host` option. The ref of `useIwpc` is `null` on the server and in the first client render, so hydration sees the same output.
 
-## What the tests cover {#versions}
+## Versions and tests {#versions}
 
+- Supported: Vue {{supported:vue}} (peer dependency range `{{range:vue}}`).
+- Tested: Vue {{tested:vue}}, the versions the package's tests install.
 - The package's tests include server rendering.
 - Not covered by the package's tests: Vue versions before 3.5, `<KeepAlive>`, and `<Suspense>` with `async setup`.
 

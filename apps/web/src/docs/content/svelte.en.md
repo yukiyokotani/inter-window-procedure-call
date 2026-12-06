@@ -2,9 +2,6 @@
 
 The stores follow the store contract of `svelte/store`, and `$store` works in components of Svelte 4 and 5, runes mode included. Inputs may be a value or a store.
 
-- Supported: Svelte {{supported:svelte}} (peer dependency range `{{range:svelte}}`).
-- Tested: Svelte {{tested:svelte}}, the versions the package's tests install.
-
 ## Functions {#api}
 
 | Function                           | Returns                                                                                                                                                        |
@@ -47,8 +44,10 @@ The first example on this page opens a bus with `busStore` and listens with `onB
 
 No instance is created on the server: the store of `iwpcStore` holds `null`. The first client render also sees `null`, because the instance is created a microtask after the first subscriber.
 
-## What the tests cover {#versions}
+## Versions and tests {#versions}
 
+- Supported: Svelte {{supported:svelte}} (peer dependency range `{{range:svelte}}`).
+- Tested: Svelte {{tested:svelte}}, the versions the package's tests install.
 - The package's tests run compiled components on Svelte 5, on the client and on the server.
 - On Svelte 4 the stores are tested against its `svelte/store` (`get`, `derived`, `writable`), not in compiled components.
 - Not covered by the package's tests: hydration.

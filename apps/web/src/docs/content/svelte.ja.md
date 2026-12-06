@@ -2,9 +2,6 @@
 
 ストアは `svelte/store` のストアコントラクトに従っており、`$store` は Svelte 4 と 5 のコンポーネントで（runes モードでも）使えます。入力には、値とストアのどちらも渡せます。
 
-- 対応: Svelte {{supported:svelte}}（peer dependency の範囲は `{{range:svelte}}`）。
-- テスト済み: Svelte {{tested:svelte}}（パッケージのテストがインストールするバージョン）。
-
 ## 関数 {#api}
 
 | 関数                               | 戻り値                                                                                                                                                                                 |
@@ -47,8 +44,10 @@
 
 サーバー上ではインスタンスを作成しません。`iwpcStore` のストアは `null` を持ちます。インスタンスが作られるのは最初の購読者から 1 マイクロタスク後なので、クライアントでの最初のレンダリング時にも `null` です。
 
-## テストの範囲 {#versions}
+## 対応バージョンとテスト {#versions}
 
+- 対応: Svelte {{supported:svelte}}（peer dependency の範囲は `{{range:svelte}}`）。
+- テスト済み: Svelte {{tested:svelte}}（パッケージのテストがインストールするバージョン）。
 - パッケージのテストは、Svelte 5 でコンパイルしたコンポーネントを、クライアントとサーバーの両方で実行しています。
 - Svelte 4 については、コンパイルしたコンポーネントではなく、Svelte 4 の `svelte/store`（`get`、`derived`、`writable`）に対してストアをテストしています。
 - パッケージのテストに含まれないもの: ハイドレーション。

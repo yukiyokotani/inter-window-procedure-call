@@ -1,8 +1,5 @@
 `@silurus/iwpc/react` has five hooks. They cover the same five things as the other framework entry points: the instance, the parent connection, peer state, the bus, and a bus listener. `react` is an optional peer dependency of the package, so there is nothing extra to install.
 
-- Supported: React {{supported:react}} (peer dependency range `{{range:react}}`).
-- Tested: React {{tested:react}}, the versions the package's tests install.
-
 ## Functions {#api}
 
 | Hook                                    | Returns                                                                                                                                                                                                                                                    |
@@ -44,8 +41,10 @@ The parent side opens windows from event handlers, so it keeps the peer in state
 
 Every hook can render on the server. `useIwpc` returns `null` there and during the first client render, so both renders produce the same output.
 
-## What the tests cover {#versions}
+## Versions and tests {#versions}
 
+- Supported: React {{supported:react}} (peer dependency range `{{range:react}}`).
+- Tested: React {{tested:react}}, the versions the package's tests install.
 - The package's tests run with StrictMode and with server rendering.
 - Not covered by the package's tests: React 18.
 

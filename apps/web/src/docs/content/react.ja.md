@@ -1,8 +1,5 @@
 `@silurus/iwpc/react` には 5 つのフックがあります。扱う対象は、ほかのフレームワーク向けエントリーポイントと同じ 5 つ（インスタンス、親との接続、ピアの状態、バス、バスのリスナー）です。`react` はこのパッケージの省略可能な peer dependency なので、追加でインストールするものはありません。
 
-- 対応: React {{supported:react}}（peer dependency の範囲は `{{range:react}}`）。
-- テスト済み: React {{tested:react}}（パッケージのテストがインストールするバージョン）。
-
 ## 関数 {#api}
 
 | フック                                  | 戻り値                                                                                                                                                                                                                                                         |
@@ -44,8 +41,10 @@
 
 どのフックもサーバーでレンダリングできます。`useIwpc` は、サーバー上とクライアントでの最初のレンダリング中は `null` を返すので、両者の出力は一致します。
 
-## テストの範囲 {#versions}
+## 対応バージョンとテスト {#versions}
 
+- 対応: React {{supported:react}}（peer dependency の範囲は `{{range:react}}`）。
+- テスト済み: React {{tested:react}}（パッケージのテストがインストールするバージョン）。
 - パッケージのテストは、StrictMode とサーバーレンダリングを含めて実行しています。
 - パッケージのテストに含まれないもの: React 18。
 

@@ -58,6 +58,8 @@ function words(range: string, lang: Lang): string {
 export interface Versions {
   /** Replaces the `{{…}}` tokens of a Markdown page. */
   fill(markdown: string, lang: Lang, file: string): string;
+  /** The short form beside a page title: "18+", "1.9 / 2". Not a framework: undefined. */
+  label(slug: string): string | undefined;
   /** "React 18 or later (tested on 19.3)", the form the package README uses. */
   readmeLine(framework: Framework): string;
   frameworks: Framework[];
@@ -119,6 +121,14 @@ export function versions(packageRoot: string): Versions {
         /\{\{(\w+):(\w+)\}\}/g,
         (_, kind: string, key: string) => value(kind, key, lang, file)
       ),
+    label: (slug) => {
+      if (!(slug in FRAMEWORKS)) return undefined;
+      const value = range(slug as Framework).trim();
+      const from = /^>=([\d.]+)$/.exec(value);
+      if (from?.[1] !== undefined) return `${trim(from[1])}+`;
+      // Only `>=` and caret ranges exist; `words` fails on anything else.
+      return words(value, 'en').replaceAll(' and ', ' / ');
+    },
     readmeLine: (framework) =>
       `${FRAMEWORKS[framework].name} ${words(range(framework), 'en')} (tested on ${tested(framework, 'en')})`
   };

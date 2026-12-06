@@ -8,4 +8,11 @@ export type DocBlock =
   | { kind: 'prose'; html: string }
   | { kind: 'code'; label: string; snippet: Highlighted };
 
-export type Doc = { blocks: DocBlock[] };
+export type Doc = {
+  blocks: DocBlock[];
+  /**
+   * Shown beside the page title: the supported versions of a framework page,
+   * from the library's `peerDependencies` (`vite/versions.ts`).
+   */
+  label?: string;
+};
