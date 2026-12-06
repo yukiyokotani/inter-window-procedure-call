@@ -26,6 +26,28 @@ import type {
 
 const NO_EFFECTS: readonly TreeEffect[] = [];
 
+/**
+ * A table entry, own properties only: request ids and child keys come from
+ * other windows, and `'toString'` or `'constructor'` must not find
+ * `Object.prototype`'s (#82, finding 21).
+ */
+function entry<T>(
+  table: Readonly<Record<string, T>>,
+  key: string
+): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
+/** Sets an own entry; `'__proto__'` is a key like any other. */
+function put<T>(table: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(table, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  });
+}
+
 export function initialTreeState(): TreeState {
   return {
     parent: null,
@@ -67,14 +89,15 @@ export function isHeld(state: TreeState): boolean {
 /** Children whose session is up and whose lifetime is bound to this window. */
 export function boundLinked(state: TreeState): ChildKey[] {
   return Object.keys(state.children)
-    .filter(
-      (c) => state.children[c]?.linked === true && state.children[c].bound
-    )
+    .filter((c) => {
+      const link = entry(state.children, c);
+      return link?.linked === true && link.bound;
+    })
     .sort();
 }
 
 function linked(state: TreeState, child: ChildKey): boolean {
-  return state.children[child]?.linked === true;
+  return entry(state.children, child)?.linked === true;
 }
 
 export function treeStep(state: TreeState, event: TreeEvent): TreeStepResult {
@@ -135,7 +158,7 @@ function onParentEnded(
   const releases = new Map<ChildKey, RequestId[]>();
   for (const [req, part] of Object.entries(state.parts)) {
     if (part.state === 'closing') {
-      parts[req] = part;
+      put(parts, req, part);
       continue;
     }
     if (part.state === 'asked' || part.state === 'accepted') {
@@ -212,11 +235,11 @@ function onChildLinked(
   const rejoin: TreeMessage[] = [];
   for (const [req, request] of Object.entries(state.own)) {
     if (request.target !== child) {
-      own[req] = request;
+      put(own, req, request);
       continue;
     }
     if (request.forced) {
-      own[req] = request;
+      put(own, req, request);
       if (request.phase === 'closing') {
         effects.push({
           type: 'clearTimer',
@@ -237,18 +260,18 @@ function onChildLinked(
     if ((part.state === 'asked' || part.state === 'accepted') && bound) {
       const answers = { ...part.answers };
       delete answers[child];
-      parts[req] = {
+      put(parts, req, {
         ...part,
         asked: part.asked.includes(child) ? part.asked : [...part.asked, child],
         answers
-      };
+      });
       rejoin.push({ op: 'ask', req });
       continue;
     }
     if (part.state === 'closing' && part.closeTo.includes(child)) {
       rejoin.push({ op: 'close', req, forced: part.forced });
     }
-    parts[req] = part;
+    put(parts, req, part);
   }
   for (const message of rejoin)
     effects.push({ type: 'send', to: 'child', child: child, message });
@@ -261,7 +284,7 @@ function onChildLinked(
  * back, for a while. Parts waiting on this child may now answer or close.
  */
 function onChildEnded(state: TreeState, child: ChildKey): TreeStepResult {
-  const link = state.children[child];
+  const link = entry(state.children, child);
   if (link?.linked !== true) return [state, NO_EFFECTS];
   const effects: TreeEffect[] = [];
   const own: Record<RequestId, OwnRequest> = {};
@@ -282,7 +305,7 @@ function onChildEnded(state: TreeState, child: ChildKey): TreeStepResult {
         });
       }
     }
-    own[req] = request;
+    put(own, req, request);
   }
   const next: TreeState = {
     ...state,
@@ -294,7 +317,7 @@ function onChildEnded(state: TreeState, child: ChildKey): TreeStepResult {
 
 /** ForcedGiveUp: the forced target did not come back; report it closed. */
 function onForcedGiveUp(state: TreeState, req: RequestId): TreeStepResult {
-  const request = state.own[req];
+  const request = entry(state.own, req);
   if (
     request === undefined ||
     !request.forced ||
@@ -319,7 +342,7 @@ function onRequest(
   child: ChildKey,
   forced: boolean
 ): TreeStepResult {
-  if (!linked(state, child) || state.own[req] !== undefined) {
+  if (!linked(state, child) || entry(state.own, req) !== undefined) {
     return [state, NO_EFFECTS];
   }
   const own = {
@@ -343,7 +366,7 @@ function onRequest(
 function onFromParent(state: TreeState, message: TreeMessage): TreeStepResult {
   if (state.parent?.status !== 'up') return [state, NO_EFFECTS];
   const req = message.req;
-  const part = state.parts[req];
+  const part = entry(state.parts, req);
   switch (message.op) {
     case 'ask': {
       if (part !== undefined) return [state, NO_EFFECTS];
@@ -375,7 +398,9 @@ function onFromParent(state: TreeState, message: TreeMessage): TreeStepResult {
       const closeTo = message.forced
         ? boundLinked(state)
         : (part?.asked ?? []).filter(
-            (d) => part?.answers[d] === 'yes' && linked(state, d)
+            (d) =>
+              (part === undefined ? undefined : entry(part.answers, d)) ===
+                'yes' && linked(state, d)
           );
       for (const d of closeTo) {
         effects.push({
@@ -435,7 +460,7 @@ function onFromChild(
 ): TreeStepResult {
   if (!linked(state, child)) return [state, NO_EFFECTS];
   const req = message.req;
-  const request = state.own[req];
+  const request = entry(state.own, req);
   const origin = request?.target === child;
   switch (message.op) {
     case 'yes': {
@@ -498,9 +523,9 @@ function onFromChild(
         }
         // The window is gone for good: nothing left to doom.
         if (r.target === child) continue;
-        own[id] = r;
+        put(own, id, r);
       }
-      const link = state.children[child];
+      const link = entry(state.children, child);
       const next: TreeState = {
         ...state,
         own,
@@ -523,7 +548,7 @@ function answer(
   child: ChildKey,
   value: 'yes' | 'no'
 ): TreeStepResult {
-  const part = state.parts[req];
+  const part = entry(state.parts, req);
   if (
     part === undefined ||
     (part.state !== 'asked' && part.state !== 'accepted')
@@ -555,7 +580,7 @@ function onDecide(
   req: RequestId,
   yes: boolean
 ): TreeStepResult {
-  const part = state.parts[req];
+  const part = entry(state.parts, req);
   if (part?.state !== 'asked') return [state, NO_EFFECTS];
   if (!yes) {
     return [
@@ -583,7 +608,7 @@ function progress(state: TreeState, effects: TreeEffect[]): TreeStepResult {
   for (const [req, part] of Object.entries(state.parts)) {
     if (part.state === 'accepted') {
       const ready = part.asked.every(
-        (d) => part.answers[d] === 'yes' || !linked(state, d)
+        (d) => entry(part.answers, d) === 'yes' || !linked(state, d)
       );
       if (ready) {
         parts = { ...parts, [req]: { ...part, state: 'yes' } };

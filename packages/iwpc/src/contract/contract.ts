@@ -59,6 +59,22 @@ type CheckName<M> = [M] extends [string]
             : unknown
   : ContractError<'Method names must be strings (numbers and symbols are not allowed)'>;
 
+/**
+ * Objects that are not plain records or arrays: by-name params are a
+ * record, by-position params an array (#82, finding 25).
+ */
+type NotPlain =
+  | Date
+  | RegExp
+  | ReadonlyMap<unknown, unknown>
+  | ReadonlySet<unknown>
+  | WeakMap<object, unknown>
+  | WeakSet<object>
+  | ArrayBuffer
+  | ArrayBufferView
+  | Promise<unknown>
+  | Error;
+
 type ParamsProblem =
   'params must accept an object or an array (JSON-RPC by-name / by-position); omit params for procedures without input';
 
@@ -68,9 +84,11 @@ type CheckEntry<E> = E extends { readonly params: infer P }
       ? { readonly params: ContractError<ParamsProblem> }
       : [InferInput<P>] extends [(...args: never) => unknown]
         ? { readonly params: ContractError<ParamsProblem> }
-        : [InferInput<P>] extends [object]
-          ? unknown
-          : { readonly params: ContractError<ParamsProblem> }
+        : [InferInput<P>] extends [NotPlain]
+          ? { readonly params: ContractError<ParamsProblem> }
+          : [InferInput<P>] extends [object]
+            ? unknown
+            : { readonly params: ContractError<ParamsProblem> }
     : unknown
   : unknown;
 
@@ -342,8 +360,9 @@ export interface HandlerContext {
 }
 
 /** A handler of any contract: what `Handlers<ContractDefinition>` holds. */
-// oxlint-disable-next-line typescript/no-explicit-any -- `any` params make every handler assignable
-export type AnyHandler = (params: any, ctx: HandlerContext) => unknown;
+// `never` params make every handler assignable (parameters are
+// contravariant), without `any` (#82, finding 25).
+export type AnyHandler = (params: never, ctx: HandlerContext) => unknown;
 
 /**
  * One handler per procedure. A request's handler returns the schema's

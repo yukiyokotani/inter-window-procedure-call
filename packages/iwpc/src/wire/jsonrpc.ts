@@ -305,3 +305,22 @@ export function createEpoch(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+/**
+ * JSON-RPC params are by name (an object) or by position (an array). The
+ * contract's types say so; this catches a call from JavaScript or through
+ * a cast before it is sent (#82, finding 25).
+ */
+export function checkParams(method: string, params: unknown): void {
+  if (params === undefined) return;
+  // A function is an object too: it fails where every payload that cannot
+  // be cloned fails, when it is sent.
+  if (
+    params === null ||
+    (typeof params !== 'object' && typeof params !== 'function')
+  ) {
+    throw new TypeError(
+      `'${method}': params must be an array or object, got ${params === null ? 'null' : typeof params}`
+    );
+  }
+}
