@@ -1004,7 +1004,7 @@ export class ParentComponent {
 What to know:
 
 - The entry has no decorators and no templates, so it is ordinary ESM and is not built with the Angular compiler or published in Angular Package Format. It imports `@angular/core` only.
-- The instance is created in `afterNextRender`, which does not run on the server. Called in a root-provided service, `injectIwpc` gives one instance for the application that is disposed when the application is destroyed.
+- The instance is created in `afterNextRender`, which does not run on the server. That holds with an explicit `host` too: no binding creates an instance on a server. Called in a root-provided service, `injectIwpc` gives one instance for the application that is disposed when the application is destroyed.
 - `injectBus` opens its bus in an effect, so its signal follows `iwpc` and `name` after the next change detection. `injectPeerState` and `injectParent` are computed and have no such delay.
 - Options are plain objects read once (`injectIwpc` when the instance is created, `injectParent` when it connects). They are not reactive.
 - `injectParent` never closes the connection when its context is destroyed: the connection belongs to the `Iwpc`.

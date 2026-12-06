@@ -23,6 +23,8 @@ export type InjectIwpcOptions<
  * `null` until then and on the server; pass it on to `injectParent` /
  * `injectBus`, which wait for it, or read it where the instance is used.
  *
+ * On the server nothing is created, whatever `host` is (no binding does).
+ *
  * The options are read once, when the instance is created. Use one per
  * window: call it in a root-provided service, or in the root component.
  *

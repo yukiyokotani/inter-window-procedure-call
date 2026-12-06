@@ -44,6 +44,7 @@ import {
   isDisposed,
   openNoopenerParent,
   parentApi,
+  pendingParent,
   reloadablePeer,
   tick,
   trackChannels
@@ -242,6 +243,69 @@ describe('injectParent', () => {
     root.unmount();
     await vi.waitFor(() => expect(child.state).not.toBe('connected'));
     parentIwpc.dispose();
+  });
+});
+
+describe('injectParent while parent() is pending', () => {
+  it('destroying first leaves nothing on the peer that arrives later', async () => {
+    const pending = pendingParent();
+    const { result, unmount } = mount(() =>
+      injectParent(pending.iwpc, { remote: parentApi })
+    );
+    expect(pending.calls).toHaveLength(1);
+    unmount();
+    const fake = fakePeer('connected');
+    pending.calls[0]?.resolve(fake.peer);
+    await tick();
+    expect(fake.listeners.size).toBe(0);
+    expect(result.state()).toBe('connecting');
+    expect(result.peer()).toBeNull();
+  });
+
+  it('swapping the instance ignores the answer of the previous one', async () => {
+    const a = pendingParent();
+    const b = pendingParent();
+    const iwpc = signal<Iwpc | null>(a.iwpc);
+    const { result, unmount } = mount(() =>
+      injectParent(iwpc, { remote: parentApi })
+    );
+    iwpc.set(b.iwpc);
+    TestBed.tick();
+    const stale = fakePeer('connected');
+    a.calls[0]?.resolve(stale.peer);
+    await tick();
+    expect(stale.listeners.size).toBe(0);
+    expect(result.state()).toBe('connecting');
+    expect(result.peer()).toBeNull();
+
+    const live = fakePeer('connected');
+    b.calls[0]?.resolve(live.peer);
+    await tick();
+    expect(result.peer()).toBe(live.peer);
+    expect(result.state()).toBe('connected');
+    live.set('reconnecting');
+    expect(result.state()).toBe('reconnecting');
+    unmount();
+    expect(live.listeners.size).toBe(0);
+  });
+
+  it('an answer of the previous instance before the next change detection is not shown', async () => {
+    const a = pendingParent();
+    const b = pendingParent();
+    const iwpc = signal<Iwpc | null>(a.iwpc);
+    const { result, unmount } = mount(() =>
+      injectParent(iwpc, { remote: parentApi })
+    );
+    // No tick: the effect still holds the subscription to the old source.
+    iwpc.set(b.iwpc);
+    const stale = fakePeer('connected');
+    a.calls[0]?.resolve(stale.peer);
+    await Promise.resolve();
+    expect(result.peer()).toBeNull();
+    expect(result.state()).toBe('connecting');
+    TestBed.tick();
+    expect(stale.listeners.size).toBe(0);
+    unmount();
   });
 });
 
