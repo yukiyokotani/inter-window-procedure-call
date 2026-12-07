@@ -32,7 +32,7 @@ After the handshake, the session runs on a `MessagePort` that only the two windo
 
 The session runs on `BroadcastChannel`s, and every same-origin page can open a `BroadcastChannel` of any name.
 
-- The channel names contain a random connection id and a per-session id. A page has to learn them before it can listen or inject messages. The connection id is in the child's URL as `__iwpc`.
+- The channel names contain a random connection id and a per-session id. A page has to learn them before it can listen or inject messages. The connection id is in the child's URL as `__iwpc`, and in its tab's `sessionStorage`.
 - Treat every same-origin script as able to take part, as with any same-origin storage.
 - A popup that has an opener and a page in a frame ignore `__iwpc` in their URL, so a link cannot move them off the window handshake and its origin check.
 - Do not use `noopener` mode for secrets that other same-origin scripts must not see.

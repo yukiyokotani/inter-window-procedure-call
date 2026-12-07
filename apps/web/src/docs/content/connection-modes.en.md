@@ -30,7 +30,7 @@ The answer in step 5 goes to whatever page the child window shows when it arrive
 
 A window opened with `noopener` is in a separate browsing context group and usually has its own event loop, so heavy work in one window does not stall the other. The price is that no window reference exists.
 
-The parent puts a one-time connection id in the child's URL (the `__iwpc` parameter). Both sides open a `BroadcastChannel` named from it for the handshake, and each accepted connection gets a session channel of its own. This mode is same-origin only. One connection id serves one live tab: if the user duplicates the child tab, `parent()` in the duplicate rejects with `IwpcHandshakeError`. The mode is also not private from other same-origin scripts; see [Security notes](doc:security#noopener).
+The parent puts a one-time connection id in the child's URL (the `__iwpc` parameter). The child's tab keeps the id in `sessionStorage`, so a later page of that tab whose URL has no parameter still finds its parent. Both sides open a `BroadcastChannel` named from it for the handshake, and each accepted connection gets a session channel of its own. This mode is same-origin only. One connection id serves one live tab: if the user duplicates the child tab, `parent()` in the duplicate rejects with `IwpcHandshakeError`. The mode is also not private from other same-origin scripts; see [Security notes](doc:security#noopener).
 
 A child reaches only its own origin in this mode: `parent({ origin })` naming another origin rejects with a `TypeError`. A popup that has an opener and a page in a frame ignore `__iwpc` in their URL, so a link cannot move them off the window handshake and its origin check.
 

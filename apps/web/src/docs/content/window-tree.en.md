@@ -4,14 +4,14 @@ The windows an instance opens with `open()` or attaches with `attach()` are its 
 
 ## Reading the tree {#reading}
 
-| Member                            | What it is                                                                                                                             |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `iwpc.windowId`                   | This window's id. It is kept for the tab across reloads.                                                                               |
-| `iwpc.path`                       | The ids from the root to this window.                                                                                                  |
-| `iwpc.children`                   | The connected children, each as `{ windowId, lifetime, peer }`.                                                                        |
-| `iwpc.onChildrenChange(listener)` | Calls `listener` with the new list whenever `children` changes. Returns a function that unsubscribes.                                  |
-| `iwpc.tree({ timeout })`          | The windows below this one. Each window is asked for its own children. The default timeout is 2 s.                                     |
-| `peer.windowId`, `peer.lifetime`  | The id and the lifetime of the child behind a peer from `open()` or `attach()`. Both are `undefined` once the child has been released. |
+| Member                            | What it is                                                                                                                                    |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `iwpc.windowId`                   | This window's id. It is kept for the tab across reloads.                                                                                      |
+| `iwpc.path`                       | The ids from the root to this window. A window that lost its parent, or whose instance was disposed, names no parent: the path is its own id. |
+| `iwpc.children`                   | The connected children, each as `{ windowId, lifetime, peer }`.                                                                               |
+| `iwpc.onChildrenChange(listener)` | Calls `listener` with the new list whenever `children` changes. Returns a function that unsubscribes.                                         |
+| `iwpc.tree({ timeout })`          | The windows below this one. Each window is asked for its own children. The default timeout is 2 s.                                            |
+| `peer.windowId`, `peer.lifetime`  | The id and the lifetime of the child behind a peer from `open()` or `attach()`. Both are `undefined` once the child has been released.        |
 
 `tree()` resolves with a node for this window: `{ windowId, lifetime, state, children }`. `lifetime` is `'bound'`, `'detached'`, or `'root'` for a window that has no parent. `state` is `'connected'` when the window answered, `'reconnecting'` when its connection is down (it may be reloading), and `'unresponsive'` when it is connected and did not answer in time.
 
