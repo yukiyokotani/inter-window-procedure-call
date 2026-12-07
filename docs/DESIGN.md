@@ -343,8 +343,9 @@ with `IwpcConnectionLostError`, aborts every in-flight inbound handler, and
 switches to the new transport/epoch. `Peer` identity is stable across reloads.
 
 **Parent reload.** A parent page that reloads or navigates away sends a final
-`$/bye` on `pagehide` and its children close (reason `bye`, R15). Nothing
-adopts them: the new page has new procedures, state and epoch, and
+`$/bye` on `pagehide` and its children's peers close (reason `bye`, R15).
+The protocol adopts nothing (the window tree's `keep` policy reconnects a
+child to the next page on purpose, see "Window tree"): the new page has new procedures, state and epoch, and
 re-attaching silently would answer the child's old calls with a different
 page. A child page that wants the new parent calls `parent()` again once its
 peer has closed; the new page re-attaches the window (a named `open()` target
@@ -441,21 +442,23 @@ Properties the model must establish (the verification work refines these):
 - **IdSpaces** — no call of a child page has the id of one of its
   `$/connect` attempts.
 
-## Window tree (#73; model checked; core implemented, shell not yet)
+## Window tree (#73; model checked; core and shell implemented)
 
 An application's windows form a tree: one root, the windows it opened or
 embeds, the windows those opened. This section is the protocol for that
 tree. It is checked in `spec/tree/WindowTree.tla`. Its state machine,
 `treeStep` in `src/core/tree/`, is explored against the model state for
-state (`src/core/tree/model/`); the shell that feeds it (step 3 of #73)
-follows.
+state (`src/core/tree/model/`). The shell that feeds it is `src/tree/`
+(see "Shell" below); what it must guarantee for the model's result to hold
+is listed in `src/core/tree/README.md`, one test per obligation.
 
 **Where the tree lives.** In the windows themselves, edge by edge: each
 parent-child edge is one iwpc session, and the tree's messages are reserved
 messages on it. This works cross-origin and has no single point of failure.
-A same-origin `SharedWorker` hub (layer 3 of #73) may add a directory and
-calls between windows that are not parent and child; it never decides
-whether a window closes.
+A same-origin `SharedWorker` hub (layer 3 of #73) is planned and not
+implemented: it would add a directory and calls between windows that are
+not parent and child, and would never decide whether a window closes.
+Nothing in the library uses a `SharedWorker` today.
 
 **Why a companion module.** `WindowTree.tla` models each edge's session by
 what `Iwpc.tla` proves about it, not by its handshake: (E1) messages on a
@@ -463,10 +466,14 @@ session arrive in order and nothing is read from a page after its end was
 noticed; (E2) each side eventually notices that the other side's page
 ended (Web Lock, closed-window watch, heartbeat, handshake timeout) but
 cannot tell a reload from an end for good by that alone; (E3) a call
-settles when it is answered or its session's end is noticed. One edge in
+settles when it is answered or its session's end is noticed; (E4) a
+session between two live pages may also drop (a hang past the heartbeat
+timeout): nothing sent on it is delivered after the drop, and the session
+then comes back to the same pages or each side gives up on it. One edge in
 `Iwpc.tla` is 10^5 to 5·10^5 states; a three-edge tree in the same
-module would be their product. The companion configs are 6,000 to 55,000
-states each and check in 30 seconds or less.
+module would be their product. The companion configs are 6,000 to 166,000
+states each and check in two minutes or less; larger bounds are in
+`spec/tree/deep/`.
 
 **Browser facts it rests on** (`browser/platform.spec.ts`, Chromium,
 Firefox, WebKit): a window opened by script, `noopener` included, can
@@ -488,6 +495,10 @@ opened on another site from the start keeps both (#82 finding 11).
   `reload`. Best effort (WebKit loses it).
 - **Close request.** `closeWindow()` on a parent's peer for a child: phase 1
   asks the child's closing set, phase 2 closes it. Forced: no phase 1.
+- **Release.** `peer.close()` on either side of an edge: the edge ends and
+  the child becomes a root. Its window stays open.
+- **Drop.** The session of an edge ends while both pages live (one hung
+  past the heartbeat timeout, a transport that failed). Not a page end.
 
 ### Rules
 
@@ -570,17 +581,284 @@ opened on another site from the start keeps both (#82 finding 11).
   with it. _Model:_ `MutantDropCalls` (forget a child that reported
   `closed` without rejecting the call to it) leaves the call pending for
   ever (CallsSettle).
+- **T13. Release.** `peer.close()` on a child's peer, on a parent's peer
+  (`iwpc.parent()`), or `iwpc.dispose()` with the page alive (it releases
+  every edge) ends the edge and closes no window, and asks no one's
+  consent. The releasing side sends `unlink` before `$/bye`; a `$/bye` or a
+  transport end without `unlink` is a page end (T1), as before. The child
+  becomes a root with its subtree: nothing its former parent does closes it
+  from then on. On the parent's side its requests on the child end
+  (`released`; a forced one is over too, since the window is no longer in
+  its tree); where a window waits for the child's answer, the release counts
+  as a refusal (its no may be in flight). On the child's side its own
+  `closeWindow()` asks of the parent end `released`, and a refusal it sent
+  is withdrawn. `children`, `onChildrenChange`, `tree()` and `path` show the
+  release on both sides; the peer's `windowId` and `lifetime` read
+  `undefined` from then on. A `pagehide` is never a release: a page that
+  ends says `ending` (T1). A parent may release a child that is between
+  pages (its page ended, its next one not linked yet) or whose session is
+  down (T14): it remembers the release while the child can still come back
+  to it (its next page is awaited, or its session may come back to the
+  same page), tells the child's next page `unlink` instead of taking it
+  back, and sends `unlink` on a session that comes back. Once the child
+  cannot come back to it, the release is forgotten: a page of the child
+  that comes later is a new root. The shell keeps it for twice the
+  child's adopt timeout and 5 s (at most 10 minutes). `peer.close()`
+  makes the peer `closed` at once (its listeners run, its calls reject);
+  an internal peer of no caller's takes the edge over, carries `unlink` on
+  the child's next session, then closes. Attaching or adopting the same
+  window again meanwhile ends that internal peer first. If no session
+  comes, the child gives up on its own (T14) and a bound one closes.
+  `iwpc.dispose()` ends the instance at once: it cannot wait, so a child
+  that is between pages or unreachable at that moment is not told; it
+  gives up after its adopt timeout like a child whose parent ended. A
+  release asked for while the tree is taking a step (from a listener)
+  runs after that step and before the peer closes. _Model:_
+  `ParentRelease`, `ChildRelease`, `ReadoptReleased`, `ForgetRelease`
+  (the step event `childForgotten`);
+  `MutantReleaseIgnored` (the child reads `unlink` and stays bound) lets a
+  released child be closed by its former parent (ReleaseRespected);
+  `MutantReleaseCloses` (the next page of a child released between its
+  pages is closed instead of told) breaks ReleaseRespected's second half;
+  `MutantReleaseForgotten` (a release between the child's pages is
+  forgotten) takes the next page back bound, and `MutantReleaseUnsaid` (a
+  session that comes back to the same page does not carry `unlink`) leaves
+  the child bound (ReleaseReaches).
+- **T14. Edges follow the page, not the session.** A drop (E4) is not a
+  page end. Each page has a page id, sent in `link` and `hello`; when the
+  session comes back to the same page, the edge resumes: the parent sends
+  `sync` (the requests it still has on the child) and re-sends what the
+  child has not answered; the child re-sends its answers and drops what the
+  parent no longer has. Nothing queued is replayed: every message is
+  re-derived from state, so a duplicate is harmless (a repeated `ask` or
+  `close` is ignored, `closeMe` carries an id). A `link` from another page
+  of the parent's tab is a page end of the old one (T1 then T2). If the
+  session stays down for the adopt timeout, each side gives up on its own:
+  the parent drops the child (its requests on it end `unreachable`; a
+  forced one keeps waiting for the window as in T11), a bound child closes
+  as if its parent ended, an unbound one becomes a root. A close request
+  issued meanwhile waits for the session, and its timeout runs from when it
+  was issued. _Model:_ `Drop`, `Reconnect`, `ParentGiveUp`, `ChildGiveUp`;
+  `MutantDropIsEnd` (a drop read as a page end) closes a bound child whose
+  parent page lives and is reachable (NoCloseWhileReachable);
+  `MutantNoGiveUp` leaves an edge down for ever (EdgeConverges).
+
+### Shell (`src/tree/`)
+
+One `TreeShell` per `createIwpc` holds the window's `TreeState`, its edge
+to its parent and one edge per child peer (`open()` or `attach()`; a
+`connect()` peer is not part of the tree). It turns sessions and `$/tree`
+messages into `treeStep` events and runs the effects.
+
+- **Ids.** A window's id is a random id; which id a page shows, and what
+  it takes over from the window's previous page, is decided as in "Window
+  identity" below. A request id is the asking window's id, a counter and a
+  random part (`<windowId>:<n>.<random>`): a child cannot guess the id of
+  a request it was not asked about. A `hello` with another child's id, with
+  the id of a window this page kept and has not adopted yet (only
+  `adopt()` takes that one), or with an id that changed during a live
+  session, is refused; the next page of a child (after a drop or between
+  pages) may say another id (its storage was unusable, or it found itself
+  a copy): it is the same window to the edge.
+- **Wire.** Besides the model's messages (`ask`, `close`, `release`,
+  `yes`, `no`, `closed`), `$/tree` carries: `link` (parent to child at each
+  session start: binding, policy, adopt timeout, the parent's path, the
+  parent page's lock), `hello` (the child's id and page lock), `lock` (the
+  sender's page lock, when it was granted after its `link` or `hello`
+  went out, or replaced one taken away), `bye` (`gone` or not, sent before the peers
+  close, both ways), `path` (a parent's path changed, e.g. it became a
+  root), `query` / `reply` (`tree()`), `closeMe` / `closeMeResult`
+  (`iwpc.closeWindow()` asks the parent to close this window), `unlink`
+  (T13) and `sync` (T14). `link` and `hello` carry the sender's page id. An
+  `ask` or `close` carries the asking window's path, the request's timeout
+  and when it was issued; a `no` carries the path of the window that
+  refused. Durations on the wire must be positive and are capped at the
+  longest `setTimeout` delay; ids are at most 128 characters, paths at most
+  256 ids. A malformed `$/tree` message, one that only the other side of
+  the edge may send, or one to a peer outside the tree (`connect()`), is
+  dropped and reported to `onProtocolError` (`invalidTree`). A `no` for a
+  request not outstanding on that edge is dropped without a report: after a
+  give-up or a release it is an ordinary late answer.
+- **Joining.** `open()` and `attach()` resolve once the child said `hello`;
+  `parent()` once the parent's `link` arrived. If that does not come within
+  the handshake timeout after the session is up (another library version,
+  or a page that never joins), the peer is closed and the call rejects with
+  `IwpcHandshakeError`.
+- **Dispose.** `dispose()` rejects what the tree still owes the caller
+  (`tree()`, `closeWindow()` of a root, close requests not settled by the
+  release) with `IwpcDisposedError`, and clears its timers.
+- **A session that is down.** While the session to a child or to the
+  parent is down (T14), nothing of the tree is sent on that edge, even if
+  a session is up again: until the other side's `hello` or `link` says
+  which page it reaches, the next page could get what was meant for the
+  old one. A session that comes back to the same page re-derives what to
+  send (T14); another page starts afresh. A child whose session to the
+  parent is down posts the adopt beacon as while it waits: the parent's
+  page may have died without a word, and its next page may adopt it.
+- **A hung page.** With a heartbeat (off by default; for example
+  `interval: 1000, timeout: 3000`), a page that hangs for longer than the
+  heartbeat timeout drops its sessions (T14). If it runs again within the
+  adopt timeout after that (default 10 s, the `adoptTimeout` of the edge),
+  both sides resume: the child is still bound, still in `children`, and a
+  request issued during the hang is answered. If not, at about heartbeat
+  timeout + adopt timeout (13 s with these numbers) each side gives up: a
+  bound child closes, an unbound child becomes a root, and the parent
+  drops it from `children`. Without a heartbeat a hang ends no session:
+  messages wait for the page, and calls for their own timeout.
+- **Bounded asks.** A child's own `closeWindow()` asks of its parent run
+  at most 8 at a time per edge; one more is refused at once (`refused`, by
+  the parent's path). The timeout a child chooses is capped at 5 minutes.
+- **Work after a step.** A release or a close asked for while the tree
+  takes a step (from a listener) runs after that step, in the order asked;
+  one that throws is reported (`reportError`) and the rest still run.
+- **Answers.** `onCloseRequest` and every guard from `addCloseGuard` run
+  for an `ask`; any `false`, error, or no answer within
+  `closeRequestTimeout` (or the request's own `timeout`) is a refusal.
+- **Closing a window.** A window that closes for a request posts `closed`,
+  disposes its instance (saying `gone`) and calls `window.close()`. Its
+  parent then removes its `iframe` or closes the popup, for windows that
+  cannot close themselves. A window not opened by script (the user's tab)
+  cannot close itself: it is disposed and stays open. `iwpc.closeWindow()`
+  on a window with a parent asks the parent to close it; on a root, the
+  window asks its own closing set, standing in for its parent.
+- **Noticing.** A child watches its parent's window (`opener` or
+  `parent`) as a parent watches its children: a window seen closed ended
+  for good (goodbye `gone`), which also ends a `keep` wait early. Firefox
+  and WebKit clear `window.opener` when the opener closes; the shell keeps
+  the reference it first found.
+- **Web Locks (layer 2 of #73).** Each page holds a Web Lock of its own
+  (`iwpc:page:<random id>`) for as long as it lives, and sends its name in
+  `link` and `hello`; a lock granted after those went out is sent in a
+  `lock` message, and a lock taken away (`steal`) is replaced by a new one,
+  sent the same way. Lock names: `iwpc:page:<id>` (a page),
+  `iwpc:window:<id>` (the page showing a window, see "Window identity"),
+  `iwpc:connection:<channel>:<id>` (a `noopener` connection). The other end of the edge waits for it: the browser
+  grants it when the page ends (close, reload, navigation, a Chromium
+  crash). So a `noopener` child notices its parent's silent death, and a
+  parent notices its `noopener` child's, without a heartbeat. The grant can
+  overtake the page's last messages (its goodbye, a `closed` report), so
+  the session ends 500 ms after it (`LOCK_GRACE`), as a heartbeat timeout
+  would (the step event `endNoticed`, the model's `HeartbeatTimeout`); a
+  session already over by then is left alone. Locks are shared within one
+  origin and storage partition only: a page waits for a lock only if it
+  sees it held (`navigator.locks.query()`), since a waiter in another lock
+  manager would be granted at once. Where it cannot (another origin, a
+  partitioned frame, an insecure context without Web Locks) the other
+  signals remain: the goodbye, the closed-window watch, the heartbeat and
+  the handshake timeout. A page lets its lock go while it is in the
+  back/forward cache (a held lock keeps a page out of it) and takes a new
+  one on `pageshow`.
+- **Back/forward cache.** To the tree, a page restored from the cache is
+  the next page of its tab, as after a reload: its own freeze does not
+  count as its parent ending, and on `pageshow` an edge that was up waits
+  for the parent's `link` under the adopt timer (`resumedTreeState`); the
+  parent re-links it when the session comes back. A parent that goes into
+  the cache ends its children's sessions as a reload does: a bound child
+  under `close` closes, one under `keep` waits.
+- **Re-adoption (`keep`).** The parent's page records its `keep` children
+  in `sessionStorage` (id, URL, origin; for `noopener`, the channel and
+  connection id). While a child waits, it reconnects with its last
+  `parent()` options and, for a window child, posts a beacon
+  (`{ 'iwpc:adopt': windowId }`, not JSON-RPC) to its opener every 200 ms.
+  The next page lists the kept children (`iwpc.keptWindows`) and calls
+  `iwpc.adopt(windowId, { remote })`, which takes the window that posted
+  the beacon (with the kept origin) and connects to it as `attach()` would;
+  a `noopener` child is found on its channel again. A frame cannot be kept:
+  it ends with its parent's page.
+- **Prerendering.** A prerendered page (`document.prerendering`) claims
+  no window id, writes nothing to storage and posts nothing until it is
+  shown (`prerenderingchange`): `open()`, `attach()`, `parent()` and the
+  bus wait for activation.
+- **Limits.** A child whose next page never calls `parent()` is treated
+  as gone at the adopt timeout (a bound one closes). The limits of window
+  identity are in its table below. A cross-origin frame that navigates
+  (not a reload) starts as a new window. A frame cannot be kept:
+  `attach()` of an iframe with `onParentReload: 'keep'` rejects with
+  `TypeError`.
+
+### Window identity (`src/tree/identity.ts`)
+
+A page shows a window: the same window across its reloads and same-tab
+navigations, a new one in a new tab, popup or frame. The window's id, its
+edge to its parent and its kept children are stored in `sessionStorage`
+(`iwpc:tree:slot:<place>` names the window a place shows, with the time of
+its last hand-over and the last time a page of it was known alive;
+`iwpc:tree:window:<id>:parent` and `:kept` hold its state). A page takes a
+stored id, with that state, only on positive evidence that it is the
+window's next page:
+
+- **Primary, where Web Locks exist:** the window lock
+  (`iwpc:window:<id>`) is free. A page asks for it with a grace of 1 s (the
+  previous page's release may land after the next page asks). Held by
+  another page for that long: this page is a copy of a live window. It
+  takes a new id under its own key and never writes the original's state.
+  The page holds the lock while it shows the window and lets it go at
+  every `pagehide`. Until the lock answers the id is provisional: nothing
+  is stored under it and no `hello` goes out.
+- **Secondary, which decides alone without Web Locks and can veto the
+  primary:** the previous page handed the id over at `pagehide` within the
+  window's longest adopt timeout (default 10 s), or the page was reloaded
+  (navigation type `reload`, or `document.wasDiscarded`) and a page of
+  the window was alive within that time plus 4 s (live pages note it every
+  2 s while the window has state). A popup with an opener gets a copy of
+  the opener's storage: if the opener shows the same id, the page is a
+  copy. An opener that is closed or now on another origin cannot be asked;
+  it then vetoes a first document (one history entry) and a reload without
+  a hand-over.
+
+The hand-over is taken by the first page that reads it. A frame keys its
+slot on its `iframe` element (a `data-iwpc-frame` attribute it sets) when
+it can reach it, else on its index path from the top, which another frame
+may take: such a frame takes its id back only on a reload with a
+hand-over. State that no slot names is removed when a page claims its id;
+frame slots not alive for an hour, or beyond the 64 most recent, are
+removed when no page holds their window lock.
+
+| Case                                                                                                | With Web Locks                                                                                                                                                                    | Without Web Locks                                                     | Stated limit                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reload                                                                                              | Id kept, parent link kept                                                                                                                                                         | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Crash or discarded tab, then reload                                                                 | Id kept, link kept (no hand-over: reloaded, alive recently; the dead page's lock is free)                                                                                         | Same                                                                  | Alive recently: a stamp written every 2 s while the page lives (`setInterval`). A crashed or discarded window keeps its id only when it is reloaded within its adopt timeout plus 4 s of the last stamp; background timer throttling spaces the stamps further apart and narrows this for a crash reload. A window with no stored state is not noted alive: reloaded long after a crash it starts as a new root (it had nothing to lose). A child whose opener is on another origin (from its first page, or since) cannot tell itself from a copy of its opener: it takes a new id, and its parent takes it as the next page of its child (T14). |
+| Same-origin navigation, iwpc on both pages                                                          | Id kept, link kept                                                                                                                                                                | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Same-origin navigation over pages without iwpc                                                      | Kept when an iwpc page comes back within the adopt timeout; otherwise a new id, link dropped (a page that calls `parent()` while its opener is there links again, as a new child) | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `location.replace()` in a popup with one history entry                                              | Id kept, link kept (the opener shows another id)                                                                                                                                  | Same                                                                  | Opener closed, or on another origin (from the popup's first page, or since): a new id. A popup whose opener closed has its link dropped; one whose opener is on another origin stays linked (T14).                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Popup with an opener (`window.open`, `target=_blank rel=opener`), iwpc created at once, then reload | A new id on its first page; kept across its reloads; link kept                                                                                                                    | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Popup with an opener, iwpc created only after a reload                                              | A new id; the opener's id and link untouched (its lock is held; the opener shows the stored id)                                                                                   | A new id (the opener shows the stored id)                             | After its opener closed or left for another origin, such a popup's crash-reload takes a new id. Any child whose opener is on another origin takes a new id at a crash reload (see the crash row).                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `noopener` popup                                                                                    | Its own id from its first page (no storage copied), kept across reloads                                                                                                           | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Duplicated tab                                                                                      | A new id, link dropped; the original keeps both (its lock is held)                                                                                                                | A new id, unless the original is between pages with a fresh hand-over | A duplicate made while the original shows a page without iwpc, within the hand-over's lifetime: without Web Locks it shares the id. With Web Locks, whichever loads an iwpc page first takes the id: if the duplicate does, it also takes the kept list (`keptWindows`), and the original's next page gets a new id. The parent keeps the window it reaches by reference (the original, under its new id, T14); the duplicate's stored link drops after the adopt timeout. No cheap signal tells the two apart (both have the same storage and history). The navigation type a duplicate reports was not measured (no driver API).                |
+| Tab restored after a browser restart                                                                | A new id, link dropped, when the restart took longer than the adopt timeout                                                                                                       | Same                                                                  | Measured in Chromium (headed, `--restore-last-session`): `back_forward`, history and `sessionStorage` restored. Firefox and WebKit restore no session under Playwright: not measured. A restart within the adopt timeout counts as a reload of every restored window: under `close` a bound child closes once its parent's next page does not link it; under `keep` it is adopted again.                                                                                                                                                                                                                                                          |
+| Back/forward, from the back/forward cache                                                           | Id kept, link kept (the page lets its locks go at `pagehide` and claims again at `pageshow`; one that finds its lock held then becomes a new window)                              | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Back/forward, loaded again                                                                          | As a same-origin navigation (hand-over)                                                                                                                                           | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Prerendered page                                                                                    | Nothing claimed, stored or posted until activation; then as a navigation                                                                                                          | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Same-origin iframe: reload                                                                          | Id kept (element key)                                                                                                                                                             | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Same-origin iframe: remounted (a new element), or inserted before another                           | A new id; the others unaffected                                                                                                                                                   | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Same-origin iframe: `cloneNode()` of its element (key copied)                                       | A new id under a new key; the original's slot and state untouched                                                                                                                 | Same                                                                  | A clone loaded while the original is between pages may take the hand-over; the original's next page then starts as a new window.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Cross-origin iframe                                                                                 | Reload: id kept (index key); remounted: a new id                                                                                                                                  | Same                                                                  | After a frame is inserted before it, its next reload takes a new id. A frame at a place another live frame holds keeps its state in memory only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| No usable `sessionStorage`                                                                          | Every page a new id; the parent takes it as the next page of its child (T14)                                                                                                      | Same                                                                  | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+
+Each row has a unit test on fake windows (`src/tree/shell.test.ts`, "the
+decision table", run with and without Web Locks) and, where a driver can
+produce it, a test in Chromium, Firefox and WebKit (`browser/tree.spec.ts`).
 
 ### Properties (`spec/tree/`)
 
 Safety: **RefusalClosesNothing**, **NoUnaskedClose** (a request that is
 not forced closes, directly or through the binding, only windows that
-consented or could not be asked), **ClosingSetOnly**, **LeavesFirst**.
-Liveness under weak fairness of the protocol's steps (never of the user's):
+consented or could not be asked), **ClosingSetOnly**, **LeavesFirst**,
+**ReleaseRespected** (a released child is never closed by its former
+parent's tree, nor lost while the page that released it lives unless it
+gave up on its parent), **NoCloseWhileReachable** (a bound child whose parent page
+is alive and reachable is never closed by T1).
+Liveness under weak fairness of the protocol's steps (never of the user's,
+nor of drops and releases):
 **CascadeCloses** (every bound descendant of a window that ended for good
-closes), **CallsSettle**, **RequestCompletes**, **HeldReleased**,
-**OrphanResolves**, **ForcedCloseCloses** (a forced close ends with the
-window closed unless the page that forced it ends first). Each has a mutant
+closes, unless it was released), **CallsSettle**, **RequestCompletes**,
+**HeldReleased**, **OrphanResolves**, **ForcedCloseCloses** (a forced
+close ends with the window closed unless the page that forced it ends
+first, or the window was released or given up on), **EdgeConverges** (a
+dropped edge comes back, or both sides let it go), **ReleaseReaches**
+(a child released between its pages or during a drop learns it while
+the page that released it lives and the child can still come back to
+it). Each has a mutant
 in `spec/tree/mutants/`, caught by `check.sh --mutants` and, on the code,
 by `src/core/tree/model/` (`pnpm test`).
 
@@ -605,7 +883,7 @@ await child.call.add({ a: 1, b: 2 }, { timeout: 1_000, signal });
 child.notify.reset();
 child.state; // 'connecting' | 'connected' | 'reconnecting' | 'closed'
 child.onStateChange((state, reason) => render(state, reason));
-child.close();
+child.close(); // ends the connection; a tree child is released (T13), its window stays
 
 // noopener popup (BroadcastChannel, same origin)
 await iwpc.open('/child/', { remote: childApi, noopener: true });
@@ -623,7 +901,28 @@ const bus = iwpc.bus('app-events', eventsContract);
 bus.emit.counterChanged({ value: 3 });
 const off = bus.on.counterChanged(({ value }) => { … });
 
-iwpc.dispose(); // also on pagehide: $/bye to every peer
+iwpc.dispose(); // $/bye to every peer; releases tree edges (T13). On pagehide: the page ends (T1)
+
+// window tree
+const iwpc = createIwpc(window, {
+  onCloseRequest: ({ from, signal }) => !hasUnsavedWork(), // false refuses
+  closeRequestTimeout: 10_000 // no answer in time is a refusal
+});
+const editor = await iwpc.open('/editor/', {
+  remote: editorApi,
+  lifetime: 'bound', // default for open(); attach() defaults to 'detached'
+  onParentReload: 'keep', // default 'close'
+  adoptTimeout: 10_000
+});
+editor.windowId; editor.lifetime;
+await editor.closeWindow(); // { closed: true } | { closed: false, reason: 'refused', by } | …
+await editor.closeWindow({ force: true });
+iwpc.windowId; iwpc.path; iwpc.children; iwpc.onChildrenChange(render);
+await iwpc.tree(); // { windowId, lifetime, state, children }
+await iwpc.closeWindow(); // this window, as its parent would
+const off = iwpc.addCloseGuard(() => confirm('Close?'));
+// after a reload under 'keep'
+for (const kept of iwpc.keptWindows) await iwpc.adopt(kept.windowId, { remote: editorApi });
 ```
 
 - `open`, `attach`, `connect` and `parent` resolve with the `Peer` once it is
@@ -758,7 +1057,7 @@ Aborting a call, or its timeout, sends `$/cancel`, so the remote handler's
 
 Defaults: call timeout 30 s, handshake timeout 10 s, `$/connect` repost
 after 100 ms doubling up to 1 s, `closed` poll every 250 ms, Web Lock read
-every 1 s.
+every 1 s, 500 ms from a page lock's grant to the session's end.
 
 ### Departures from the first sketch
 
@@ -866,7 +1165,7 @@ Rules they share:
   checks the built files).
 - Size is checked on the built files, minified and gzipped in the check (the
   published files are not minified): the core entry with its chunks, and
-  what each other entry adds on top of it. Measured 2026-12: core 16.2 kB;
+  what each other entry adds on top of it. Measured 2026-12: core 30.1 kB;
   on top of it, React 1.3 kB, Vue 1.3 kB, Solid 1.3 kB, Svelte 1.2 kB,
   Angular 1.3 kB, testing 0.8 kB. Each limit is the measurement plus about
   10%.

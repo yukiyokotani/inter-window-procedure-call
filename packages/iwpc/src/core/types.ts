@@ -288,7 +288,14 @@ export type PeerEvent =
   /** An armed timer fired (the shell removed it from its armed set). */
   | { readonly type: 'timer'; readonly timer: TimerId }
   /** A transport reported that it closed. */
-  | { readonly type: 'transportClosed'; readonly transport: TransportId };
+  | { readonly type: 'transportClosed'; readonly transport: TransportId }
+  /**
+   * The shell noticed that the other side's page ended (its Web Lock was
+   * released) while `transport` was the session. The model's
+   * `HeartbeatTimeout`: it may also fire while the other page is merely
+   * reloading, and does nothing once that session is over.
+   */
+  | { readonly type: 'endNoticed'; readonly transport: TransportId };
 
 // ---------------------------------------------------------------------------
 // Effects
@@ -359,7 +366,13 @@ export type ProtocolErrorReason =
   /** A `$/connect` result that is not `{ protocol: 1, epoch }`, or without a transport. */
   | 'invalidConnectResult'
   /** A message that has no meaning on this path (e.g. a request on the handshake path). */
-  | 'unexpectedMessage';
+  | 'unexpectedMessage'
+  /**
+   * A `$/tree` message the window tree cannot read, or one to a peer that
+   * is not part of the tree (`connect()`); reported by the shell (#82,
+   * finding 21).
+   */
+  | 'invalidTree';
 
 export type PeerEffect =
   /** Send on a session transport. */

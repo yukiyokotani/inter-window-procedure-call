@@ -432,47 +432,48 @@ the timer's `kind`) in `src/core/types.ts`, and each branch in
 are what the browser or the user's page does, and the shell (`peer.ts`)
 reports their consequences as the events above them.
 
-| TLA+ action                                   | `step` event                                                                          | branch / effects                                                                                                                          |
-| --------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `Call(r)`                                     | `call` (connected)                                                                    | new pending call, send request, arm timer                                                                                                 |
-| `CallWhileDisconnected(r)`                    | `call` (not connected)                                                                | reject at once (R5)                                                                                                                       |
-| `CallTimeout(r, k)`                           | `timer` `call` (also `sendFailed`, which sends nothing)                               | reject `IwpcTimeoutError`, send `$/cancel` (R17)                                                                                          |
-| `CallAbort(r, k)`                             | `abort`                                                                               | reject `IwpcAbortError`, send `$/cancel`                                                                                                  |
-| `RecvResponse(r, g)`                          | `received` response                                                                   | settle the pending call with that id, else ignore                                                                                         |
-| `RecvRequest(r, g)`                           | `received` request, id not yet run in this session                                    | start handler, remember the id (R12)                                                                                                      |
-| `RecvRequestRepeated(r, g)`                   | `received` request, id already run in this session                                    | drop, `protocolError` `duplicateRequestId` (R12)                                                                                          |
-| `RecvCancel(r, g)`                            | `received` `$/cancel`                                                                 | abort that handler's signal once, else no-op                                                                                              |
-| `HandlerSettles(r)`                           | `handlerSettled`                                                                      | send the one response (R6)                                                                                                                |
-| `RecvBye(r, g)`                               | `received` `$/bye`                                                                    | end session; parent `reconnecting` (pinned: `closed` on a final one, R14), child `closed` (R9), or a new attempt on a suspended one (R13) |
-| `Suspend(r)`                                  | `suspend` (`pagehide` with `persisted`)                                               | suspended `$/bye` if connected (parent: or on an offered link), end session; child: no attempt (R13, R20)                                 |
-| `Resume(r)`                                   | `resume` (`pageshow` with `persisted`)                                                | child: new attempt with a new id (R13)                                                                                                    |
-| `RecvStale(r, g)`                             | `received` from a non-current transport or while not connected                        | drop (R2)                                                                                                                                 |
-| `Dispose(r)`                                  | `dispose`                                                                             | send `$/bye` (parent: also on an offered link), reject all `IwpcDisposedError`, abort handlers, close                                     |
-| `TransportClosed(r)`                          | `transportClosed`                                                                     | end session; parent `reconnecting`, child new attempt (R10)                                                                               |
-| `HeartbeatTimeout(r)`                         | `timer` `heartbeatTimeout` (also spurious: slow answer)                               | send `$/bye` `{ suspended: true }` (R18), then as `transportClosed`                                                                       |
-| `ConnectRetry`                                | `timer` `connectRetry` (child)                                                        | post `$/connect` for the current attempt (R3)                                                                                             |
-| `ChildHandshakeTimeout`                       | `timer` `handshake` (child)                                                           | `connecting`: `closed`, `IwpcHandshakeError`; `reconnecting`: a new attempt (R19)                                                         |
-| `ParentHandshakeTimeout`                      | `timer` `handshake` (parent)                                                          | `$/bye` on an offered link, `closed`, `IwpcHandshakeError` (R4, R20)                                                                      |
-| `RecvConnect(e)`                              | `handshakeReceived` `$/connect` (parent), new id                                      | suspended `$/bye` on the link it leaves, end session, open new transport, reply; wait for `$/ready` (R8, R20)                             |
-| `RecvReady(g)`                                | `received` `$/ready` (parent) on the offered transport                                | `connected` (R20)                                                                                                                         |
-| `RecvConnectDuplicate(e)`                     | `handshakeReceived` `$/connect` (parent), last id, closed, or not the pinned page     | ignore (R3, R14)                                                                                                                          |
-| `RecvConnectResult`                           | `handshakeReceived` result (child), current attempt                                   | `connected` on the transport it carries, send `$/ready` on it (R20)                                                                       |
-| `RecvConnectResultForeign`                    | `handshakeReceived` result (child), any id, while connected                           | end session, new attempt (R7, R15)                                                                                                        |
-| `RecvConnectResultIgnored`                    | `handshakeReceived` result (child), otherwise                                         | ignore                                                                                                                                    |
-| `ChildReload`                                 | environment: child page reloads                                                       | old page posts `$/bye` on `pagehide`; new page starts at `Init` for the child                                                             |
-| `ChildGone`                                   | environment: child page vanishes silently (or is evicted from the back/forward cache) |                                                                                                                                           |
-| `ParentReload`                                | environment: parent page reloads, the new page attaches again                         | old page posts a final `$/bye` on `pagehide`; new parent peer at `Init` (R15)                                                             |
-| freeze / restore                              | environment: `Suspend(r)` / `Resume(r)` above, page frozen in between                 | a frozen page takes no step; messages to it wait or are lost                                                                              |
-| `ConnectLost(e)`                              | environment: parent not listening yet                                                 |                                                                                                                                           |
-| `LoseMessage(g, r)`, `DuplicateMessage(g, r)` | environment: faults                                                                   |                                                                                                                                           |
-| `LoseResult`                                  | environment: a `$/connect` result is lost (fault)                                     |                                                                                                                                           |
+| TLA+ action                                   | `step` event                                                                                | branch / effects                                                                                                                          |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `Call(r)`                                     | `call` (connected)                                                                          | new pending call, send request, arm timer                                                                                                 |
+| `CallWhileDisconnected(r)`                    | `call` (not connected)                                                                      | reject at once (R5)                                                                                                                       |
+| `CallTimeout(r, k)`                           | `timer` `call` (also `sendFailed`, which sends nothing)                                     | reject `IwpcTimeoutError`, send `$/cancel` (R17)                                                                                          |
+| `CallAbort(r, k)`                             | `abort`                                                                                     | reject `IwpcAbortError`, send `$/cancel`                                                                                                  |
+| `RecvResponse(r, g)`                          | `received` response                                                                         | settle the pending call with that id, else ignore                                                                                         |
+| `RecvRequest(r, g)`                           | `received` request, id not yet run in this session                                          | start handler, remember the id (R12)                                                                                                      |
+| `RecvRequestRepeated(r, g)`                   | `received` request, id already run in this session                                          | drop, `protocolError` `duplicateRequestId` (R12)                                                                                          |
+| `RecvCancel(r, g)`                            | `received` `$/cancel`                                                                       | abort that handler's signal once, else no-op                                                                                              |
+| `HandlerSettles(r)`                           | `handlerSettled`                                                                            | send the one response (R6)                                                                                                                |
+| `RecvBye(r, g)`                               | `received` `$/bye`                                                                          | end session; parent `reconnecting` (pinned: `closed` on a final one, R14), child `closed` (R9), or a new attempt on a suspended one (R13) |
+| `Suspend(r)`                                  | `suspend` (`pagehide` with `persisted`)                                                     | suspended `$/bye` if connected (parent: or on an offered link), end session; child: no attempt (R13, R20)                                 |
+| `Resume(r)`                                   | `resume` (`pageshow` with `persisted`)                                                      | child: new attempt with a new id (R13)                                                                                                    |
+| `RecvStale(r, g)`                             | `received` from a non-current transport or while not connected                              | drop (R2)                                                                                                                                 |
+| `Dispose(r)`                                  | `dispose`                                                                                   | send `$/bye` (parent: also on an offered link), reject all `IwpcDisposedError`, abort handlers, close                                     |
+| `TransportClosed(r)`                          | `transportClosed`                                                                           | end session; parent `reconnecting`, child new attempt (R10)                                                                               |
+| `HeartbeatTimeout(r)`                         | `timer` `heartbeatTimeout` (also spurious: slow answer); `endNoticed` (a page lock granted) | send `$/bye` `{ suspended: true }` (R18), then as `transportClosed`                                                                       |
+| `ConnectRetry`                                | `timer` `connectRetry` (child)                                                              | post `$/connect` for the current attempt (R3)                                                                                             |
+| `ChildHandshakeTimeout`                       | `timer` `handshake` (child)                                                                 | `connecting`: `closed`, `IwpcHandshakeError`; `reconnecting`: a new attempt (R19)                                                         |
+| `ParentHandshakeTimeout`                      | `timer` `handshake` (parent)                                                                | `$/bye` on an offered link, `closed`, `IwpcHandshakeError` (R4, R20)                                                                      |
+| `RecvConnect(e)`                              | `handshakeReceived` `$/connect` (parent), new id                                            | suspended `$/bye` on the link it leaves, end session, open new transport, reply; wait for `$/ready` (R8, R20)                             |
+| `RecvReady(g)`                                | `received` `$/ready` (parent) on the offered transport                                      | `connected` (R20)                                                                                                                         |
+| `RecvConnectDuplicate(e)`                     | `handshakeReceived` `$/connect` (parent), last id, closed, or not the pinned page           | ignore (R3, R14)                                                                                                                          |
+| `RecvConnectResult`                           | `handshakeReceived` result (child), current attempt                                         | `connected` on the transport it carries, send `$/ready` on it (R20)                                                                       |
+| `RecvConnectResultForeign`                    | `handshakeReceived` result (child), any id, while connected                                 | end session, new attempt (R7, R15)                                                                                                        |
+| `RecvConnectResultIgnored`                    | `handshakeReceived` result (child), otherwise                                               | ignore                                                                                                                                    |
+| `ChildReload`                                 | environment: child page reloads                                                             | old page posts `$/bye` on `pagehide`; new page starts at `Init` for the child                                                             |
+| `ChildGone`                                   | environment: child page vanishes silently (or is evicted from the back/forward cache)       |                                                                                                                                           |
+| `ParentReload`                                | environment: parent page reloads, the new page attaches again                               | old page posts a final `$/bye` on `pagehide`; new parent peer at `Init` (R15)                                                             |
+| freeze / restore                              | environment: `Suspend(r)` / `Resume(r)` above, page frozen in between                       | a frozen page takes no step; messages to it wait or are lost                                                                              |
+| `ConnectLost(e)`                              | environment: parent not listening yet                                                       |                                                                                                                                           |
+| `LoseMessage(g, r)`, `DuplicateMessage(g, r)` | environment: faults                                                                         |                                                                                                                                           |
+| `LoseResult`                                  | environment: a `$/connect` result is lost (fault)                                           |                                                                                                                                           |
 
 ## The window tree (`tree/WindowTree.tla`)
 
 A companion module for the window tree of #73: bound lifetimes, the cascade
 when a window ends for good, the two-phase close request with refusal,
-forced close, windows that vanish without a word, and a parent's reload
-under both reload policies. Its rules (T1–T12) and why each exists are in
+forced close, windows that vanish without a word, a parent's reload
+under both reload policies, releases (`peer.close()`) and sessions that
+drop between live pages. Its rules (T1–T14) and why each exists are in
 `docs/DESIGN.md` ("Window tree"). The code is `treeStep` in
 `src/core/tree/`, one branch per action (table below), and
 `src/core/tree/model/` explores it against this module as
@@ -483,9 +484,11 @@ child `g`. Each edge is one iwpc session, abstracted to what `Iwpc.tla`
 proves about it (E1 ordered delivery and nothing read after the end is
 noticed; E2 each side eventually notices the other page's end, without
 telling a reload from a close; E3 a call settles when answered or when its
-session's end is noticed). A separate module because one edge in
+session's end is noticed; E4 a session between live pages may drop,
+losing what was in flight, and then comes back to the same pages or each
+side gives up). A separate module because one edge in
 `Iwpc.tla` is 10^5 to 5·10^5 states and three edges in one module would
-be their product; here each config is under 10^5.
+be their product; here each config is under 2·10^5.
 
 A page that ends forgets its part in requests, the children it forwarded
 to and its children's answers: the next page starts with none of it. A
@@ -497,41 +500,78 @@ window passing a request down records its children's answers; the asking
 window acts on its target's answer and keeps nothing.
 
 Environment: the user opens windows (once each), calls, asks or forces a
-close of a child, reloads (`Reloaders`) and closes or crashes windows
-(`Enders`); a page's goodbye to each child may be lost. None of the user's
-steps is fair. The protocol's steps (noticing, delivering, answering,
+close of a child, reloads (`Reloaders`), closes or crashes windows
+(`Enders`) and releases edges (`Releasers`: the parent's or the child's
+side of the edge to that window); a page's goodbye to each child may be
+lost; a session may drop (`MaxDrops`) and come back. None of the user's
+steps is fair, nor are drops and reconnects; the give-up timers of a
+dropped session are. The protocol's steps (noticing, delivering, answering,
 re-adopting, the orphan timer, the cascade) are weakly fair; a window's
 answer to a close request is fair (its handler or its timeout answers).
 
-| config                                | b   | bound | reload policy | reloaders        | requests      | forced | calls to | distinct states | depth | TLC time |
-| ------------------------------------- | --- | ----- | ------------- | ---------------- | ------------- | ------ | -------- | --------------- | ----- | -------- |
-| `TreeClose.cfg`                       | no  | a, g  | close         | r                | 1 on a        | both   | a        | 22,760          | 20    | 8 s      |
-| `TreeKeep.cfg`                        | no  | a, g  | keep          | r                | 1 on a        | both   | a        | 35,230          | 22    | 11 s     |
-| `TreeSiblings.cfg`                    | yes | a, g  | close         | r                | 1 on a        | asked  | b        | 46,933          | 22    | 23 s     |
-| `TreeUnbound.cfg`                     | no  | a     | close         | r                | 1 on a        | both   | g        | 6,438           | 16    | 3 s      |
-| `TreeChildReload.cfg`                 | no  | a, g  | close         | a                | 1 on a        | both   | g        | 28,061          | 21    | 9 s      |
-| `TreeKeepChildReload.cfg`             | no  | a, g  | keep          | a                | 1 on a        | both   | g        | 46,268          | 23    | 14 s     |
-| `TreeTwoRequests.cfg`                 | no  | a, g  | close         | none             | 2, on a and g | asked  | none     | 54,399          | 25    | 30 s     |
-| `deep/TreeDeepReloads.cfg` (nightly)  | no  | a, g  | keep          | r, a (2 reloads) | 1 on a        | both   | a, g     | 925,324         | 29    | 872 s¹   |
-| `deep/TreeDeepRequests.cfg` (nightly) | no  | a, g  | keep          | r                | 2, on a and g | asked  | none     | 846,818         | 30    | 1,465 s¹ |
+| config                                    | b   | bound | reload policy | reloaders        | requests      | forced | calls to | releasers | drops | distinct states | depth | TLC time |
+| ----------------------------------------- | --- | ----- | ------------- | ---------------- | ------------- | ------ | -------- | --------- | ----- | --------------- | ----- | -------- |
+| `TreeClose.cfg`                           | no  | a, g  | close         | r                | 1 on a        | both   | a        | none      | 0     | 22,760          | 20    | 8 s      |
+| `TreeKeep.cfg`                            | no  | a, g  | keep          | r                | 1 on a        | both   | a        | none      | 0     | 35,230          | 22    | 11 s     |
+| `TreeSiblings.cfg`                        | yes | a, g  | close         | r                | 1 on a        | asked  | b        | none      | 0     | 46,933          | 22    | 23 s     |
+| `TreeUnbound.cfg`                         | no  | a     | close         | r                | 1 on a        | both   | g        | none      | 0     | 6,438           | 16    | 3 s      |
+| `TreeChildReload.cfg`                     | no  | a, g  | close         | a                | 1 on a        | both   | g        | none      | 0     | 28,061          | 21    | 9 s      |
+| `TreeKeepChildReload.cfg`                 | no  | a, g  | keep          | a                | 1 on a        | both   | g        | none      | 0     | 46,268          | 23    | 14 s     |
+| `TreeTwoRequests.cfg`                     | no  | a, g  | close         | none             | 2, on a and g | asked  | none     | none      | 0     | 54,399          | 25    | 30 s     |
+| `TreeRelease.cfg`                         | no  | a, g  | close         | r                | 1 on a        | both   | a        | a         | 0     | 117,612         | 23    | 30 s     |
+| `TreeReleaseReload.cfg`                   | no  | a, g  | close         | a                | 1 on a        | both   | a        | a         | 0     | 165,459         | 24    | 50 s     |
+| `TreeReleaseLeaf.cfg`                     | no  | a, g  | close         | r                | 1 on a        | asked  | none     | g         | 0     | 57,181          | 21    | 14 s     |
+| `TreeDrops.cfg`                           | no  | a, g  | close         | r                | 1 on a        | asked  | none     | none      | 1     | 107,964         | 22    | 85 s     |
+| `TreeDropsForced.cfg`                     | no  | a, g  | close         | r                | 1 on a        | forced | none     | none      | 1     | 20,417          | 17    | 17 s     |
+| `TreeDropsUnbound.cfg`                    | no  | g     | close         | r                | 1 on a        | both   | none     | none      | 1     | 126,027         | 22    | 71 s     |
+| `TreeDropsKeep.cfg`                       | no  | a, g  | keep          | r                | 1 on a        | asked  | none     | none      | 1     | 165,155         | 24    | 109 s    |
+| `TreeReleaseDrops.cfg`                    | no  | a, g  | close         | r                | 1 on a        | forced | none     | a         | 1     | 81,716          | 20    | 25 s     |
+| `deep/TreeDeepReloads.cfg` (nightly)      | no  | a, g  | keep          | r, a (2 reloads) | 1 on a        | both   | a, g     | none      | 0     | 925,324         | 29    | 872 s¹   |
+| `deep/TreeDeepRequests.cfg` (nightly)     | no  | a, g  | keep          | r                | 2, on a and g | asked  | none     | none      | 0     | 846,818         | 30    | 1,465 s¹ |
+| `deep/TreeDeepDrops.cfg` (nightly)        | no  | a, g  | close         | r                | 1 on a        | asked  | a        | none      | 1     | 222,284         | 23    | 270 s    |
+| `deep/TreeDeepDropsUnbound.cfg` (nightly) | no  | g     | close         | r                | 1 on a        | both   | a        | none      | 1     | 259,034         | 23    | 129 s    |
+| `deep/TreeDeepDropsKeep.cfg` (nightly)    | no  | a, g  | keep          | r                | 1 on a        | both   | a        | none      | 1     | 394,728         | 25    | 492 s    |
 
 `Enders` is r, a, g except where a config's comment says otherwise; one
-reload at most (`MaxReloads = 1`). Depths are from a one-worker run: TLC
-with several workers can report one more. ¹ Timed with one
-worker.
+reload at most (`MaxReloads = 1`). Depths are from a one-worker run, or
+equal to the explorer's depth (`src/core/tree/model/`): TLC with several
+workers can report one more. ¹ Timed with one worker.
 
-| property             | kind      | mutant (`tree/mutants/`)                                                                  | counterexample                                                                                            |
-| -------------------- | --------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| RefusalClosesNothing | invariant | `MutantPartialClose`: after a refusal, those who said yes close                           | the root's page ends mid-request, a refuses, g (still asked) says yes and the release closes it           |
-| NoUnaskedClose       | invariant | `MutantOpenWhileHeld`: a window being asked opens a child                                 | a accepts, opens g, says yes; the commit closes a and the binding closes g, never asked                   |
-| ClosingSetOnly       | invariant | `MutantCloseUnbound`: the close goes to unbound children too                              | a forced close of a closes its unbound child g                                                            |
-| LeavesFirst          | invariant | `MutantTopDown`: close before the children told to close                                  | a closes while g, told to close, is still open                                                            |
-| CascadeCloses        | liveness  | `MutantTrustGoodbye`: a bound child closes only when told                                 | the root closes, its goodbye is lost, bound a stays open                                                  |
-| CallsSettle          | liveness  | `MutantDropCalls`: forget a child that reported `closed` without rejecting the call to it | the root's call to a stays pending after a closes                                                         |
-| RequestCompletes     | liveness  | `MutantGoneBlocks`: wait for an answer from a child that is gone                          | g closes while asked; a waits for ever                                                                    |
-| HeldReleased         | liveness  | `MutantKeepHeld`: keep the holds of a parent page that ended                              | the root reloads mid-request; a stays held for ever                                                       |
-| OrphanResolves       | liveness  | `MutantNoOrphanTimer`: no timer for a waiting child                                       | (keep) the root closes, its goodbye is lost, a waits for a tab that never comes back                      |
-| ForcedCloseCloses    | liveness  | `MutantForcedEndsWithPage`: a forced close ends with the target's page                    | a forced close of a; a reloads before the close arrives and is re-adopted; the request ends, a stays open |
+| property              | kind      | mutant (`tree/mutants/`)                                                                  | counterexample                                                                                            |
+| --------------------- | --------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| RefusalClosesNothing  | invariant | `MutantPartialClose`: after a refusal, those who said yes close                           | the root's page ends mid-request, a refuses, g (still asked) says yes and the release closes it           |
+| NoUnaskedClose        | invariant | `MutantOpenWhileHeld`: a window being asked opens a child                                 | a accepts, opens g, says yes; the commit closes a and the binding closes g, never asked                   |
+| ClosingSetOnly        | invariant | `MutantCloseUnbound`: the close goes to unbound children too                              | a forced close of a closes its unbound child g                                                            |
+| LeavesFirst           | invariant | `MutantTopDown`: close before the children told to close                                  | a closes while g, told to close, is still open                                                            |
+| CascadeCloses         | liveness  | `MutantTrustGoodbye`: a bound child closes only when told                                 | the root closes, its goodbye is lost, bound a stays open                                                  |
+| CallsSettle           | liveness  | `MutantDropCalls`: forget a child that reported `closed` without rejecting the call to it | the root's call to a stays pending after a closes                                                         |
+| RequestCompletes      | liveness  | `MutantGoneBlocks`: wait for an answer from a child that is gone                          | g closes while asked; a waits for ever                                                                    |
+| HeldReleased          | liveness  | `MutantKeepHeld`: keep the holds of a parent page that ended                              | the root reloads mid-request; a stays held for ever                                                       |
+| OrphanResolves        | liveness  | `MutantNoOrphanTimer`: no timer for a waiting child                                       | (keep) the root closes, its goodbye is lost, a waits for a tab that never comes back                      |
+| ForcedCloseCloses     | liveness  | `MutantForcedEndsWithPage`: a forced close ends with the target's page                    | a forced close of a; a reloads before the close arrives and is re-adopted; the request ends, a stays open |
+| ReleaseRespected      | invariant | `MutantReleaseIgnored`: the child reads `unlink` and stays bound                          | the root releases a, a ignores it; the root's page ends and a closes                                      |
+| ReleaseRespected      | invariant | `MutantReleaseCloses`: the next page of a child released between its pages is closed      | a reloads; the root releases it; a's next page links and is closed instead of told (second half)          |
+| ReleaseReaches        | liveness  | `MutantReleaseForgotten`: a release between the child's pages is forgotten                | a reloads; the root releases it before a's next page links; the next page is taken back, bound            |
+| ReleaseReaches        | liveness  | `MutantReleaseUnsaid`: a session that comes back to the same page carries no `unlink`     | the session to a drops; the root releases it; the session comes back and a stays bound                    |
+| NoCloseWhileReachable | invariant | `MutantDropIsEnd`: a dropped session is read as the parent's page end                     | the session to a drops while the root lives; a takes it for the root's end and closes                     |
+| EdgeConverges         | liveness  | `MutantNoGiveUp`: no give-up timer for a dropped session                                  | the session to a drops and never comes back; both sides wait for ever                                     |
+
+`ReleaseRespected` says two things: a child whose `unlink` reached it is
+never lost, and a child is never lost while the page that released it
+lives, unless it gave up on its parent (a dropped session that did not
+come back: then it closes if bound, as without a release). The second
+half is checked by `ReleaseReaches`: while that page and the child's
+page live, the child learns of the release (or gives up, or is no longer
+the parent's child). A release may come while the child is between
+pages (its page ended, its next one not linked yet) or while the session
+is down: the model's `rel` remembers which parent page released it, the
+next page that links gets `unlink` only (`ReadoptReleased`), and a
+session that comes back carries `unlink` (`Reconnect`). The memory is
+bounded: once the child cannot come back to the page that released it
+(`CanReturn`: it is not waiting for its next page, nor up to that page),
+the page may forget the release (`ForgetRelease`, not fair); a page of
+the child that links later is a new root. The shell forgets it after
+twice the child's adopt timeout and 5 s.
 
 Two rules were added in advance and then checked by removing them: without
 T7 (a refusal whose page ended is void) `RefusalClosesNothing` fails in six
@@ -551,7 +591,7 @@ live parent answers a reconnecting child (R19).
 `src/core/tree/model/explorer.ts` runs the real `treeStep` in every
 window of the model's tree, composed with an environment that offers
 exactly the model's environment actions, and searches every config's
-state space. It checks the four invariants in every state, the six
+state space. It checks the six invariants in every state, the eight
 liveness properties by an SCC check under the model's weak fairness, that
 the code decides a close or a cascade exactly when the model enables it
 (`Conformance`), and that the explored states map onto exactly TLC's
@@ -563,24 +603,34 @@ what the shell would get wrong, is caught.
 mutants in `pnpm test`, every config in `pnpm test:model`, the deep
 configs in `pnpm test:model:deep`.
 
-| action                               | `treeStep` event (window)                              | effects                                                                            |
-| ------------------------------------ | ------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| `Open(w)`                            | `parentLinked` (w), then `childLinked` (its parent)    | the shell refuses `open()` while `isHeld` (T4)                                     |
-| `Call(w)`, `Respond(w)`              | none: the edge's own session (`Iwpc.tla`)              |                                                                                    |
-| `End(w)`, `Reload(w)`                | none: the page ends; the shell posts the goodbye       | `$/bye` on `pagehide` (`gone` only when the window is known to close)              |
-| `Load(w)`                            | `resumedTreeState` (the edge as the last page left it) | arm the adopt timer, or close (bound to a parent that is gone)                     |
-| `ChildDetect(c)`                     | `parentEnded` (c)                                      | release its parts (tell the children asked), then wait, close or become a root     |
-| `ParentDetect(c)`                    | `childEnded` (parent)                                  | end requests on c that are not forced; arm the give-up timer of forced ones        |
-| `Readopt(c)`                         | `parentLinked` (c), then `childLinked` (parent)        | requests on the old page end (`reloaded`) unless forced; the child rejoins (T5)    |
-| `OrphanTimeout(c)`                   | `timer` `adopt` (c)                                    | close (bound) or become a root                                                     |
-| `Cascade(c)`                         | none: the `closeSelf` effect of a lost window          | the shell closes the window                                                        |
-| `Request(k, t, f)`                   | `request`                                              | `$/tree` `ask` (or `close`, forced) to t                                           |
-| `DeliverDown(c)`                     | `received` from `parent` (c)                           | ask: pass it to bound children, ask the user; close: pass it on; release: let go   |
-| `Decide(k, w, y)`                    | `decide` (`onCloseRequest` or its timeout)             | no: tell the parent; yes: answer yes once every child asked agrees                 |
-| `CloseLeaf(k, w)`                    | none: the `closeSelf` effect of a window told to close | the shell posts `closed` to the parent and closes the window                       |
-| `DeliverUp(c)`                       | `received` from c (parent)                             | yes/no at the origin: close or release; elsewhere record it; closed: drop the edge |
-| `ForcedGiveUp(k)`                    | `timer` `forcedGiveUp`                                 | settle `closed: true`; the window is still told to close if it comes back          |
-| (the model's `AnswerYes`, folded in) | part of `decide`, `received`, `childEnded`             | `$/tree` `yes` to the parent, in request order                                     |
+| action                               | `treeStep` event (window)                              | effects                                                                                                                                                              |
+| ------------------------------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Open(w)`                            | `parentLinked` (w), then `childLinked` (its parent)    | the shell refuses `open()` while `isHeld` (T4)                                                                                                                       |
+| `Call(w)`, `Respond(w)`              | none: the edge's own session (`Iwpc.tla`)              |                                                                                                                                                                      |
+| `End(w)`, `Reload(w)`                | none: the page ends; the shell posts the goodbye       | `$/bye` on `pagehide` (`gone` only when the window is known to close)                                                                                                |
+| `Load(w)`                            | `resumedTreeState` (the edge as the last page left it) | arm the adopt timer, or close (bound to a parent that is gone)                                                                                                       |
+| `ChildDetect(c)`                     | `parentEnded` (c)                                      | release its parts (tell the children asked), then wait, close or become a root                                                                                       |
+| `ParentDetect(c)`                    | `childEnded` (parent)                                  | end requests on c that are not forced; arm the give-up timer of forced ones                                                                                          |
+| `Readopt(c)`                         | `parentLinked` (c), then `childLinked` (parent)        | requests on the old page end (`reloaded`) unless forced; the child rejoins (T5); a child this page released between its pages gets `unlink` only (`ReadoptReleased`) |
+| `OrphanTimeout(c)`                   | `timer` `adopt` (c)                                    | close (bound) or become a root                                                                                                                                       |
+| `Cascade(c)`                         | none: the `closeSelf` effect of a lost window          | the shell closes the window                                                                                                                                          |
+| `Request(k, t, f)`                   | `request`                                              | `$/tree` `ask` (or `close`, forced) to t                                                                                                                             |
+| `DeliverDown(c)`                     | `received` from `parent` (c)                           | ask: pass it to bound children, ask the user; close: pass it on; release: let go                                                                                     |
+| `Decide(k, w, y)`                    | `decide` (`onCloseRequest` or its timeout)             | no: tell the parent; yes: answer yes once every child asked agrees                                                                                                   |
+| `CloseLeaf(k, w)`                    | none: the `closeSelf` effect of a window told to close | the shell posts `closed` to the parent and closes the window                                                                                                         |
+| `DeliverUp(c)`                       | `received` from c (parent)                             | yes/no at the origin: close or release; elsewhere record it; closed: drop the edge                                                                                   |
+| `ForcedGiveUp(k)`                    | `timer` `forcedGiveUp`                                 | settle `closed: true`; the window is still told to close if it comes back                                                                                            |
+| (the model's `AnswerYes`, folded in) | part of `decide`, `received`, `childEnded`             | `$/tree` `yes` to the parent, in request order                                                                                                                       |
+| `ParentRelease(c)`                   | `releaseChild` (parent)                                | `unlink` to c; its requests on c end `released`; waiting parts count it as a no; also between c's pages (its next page is told)                                      |
+| `ChildRelease(c)`                    | `releaseParent` (c)                                    | `unlink` to the parent; c is a root; its own asks end `released`                                                                                                     |
+| `ForgetRelease(c)`                   | `childForgotten` (parent)                              | the edge of a released child that cannot come back is removed, with its done requests                                                                                |
+| `DeliverUnlink(c)`                   | `received` `unlink` from `parent` (c)                  | c is a root with its subtree                                                                                                                                         |
+| `DeliverUnlinkUp(c)`                 | `received` `unlink` from c (parent)                    | as `ParentRelease`, nothing sent                                                                                                                                     |
+| `Drop(c)`                            | `childSession` down (parent), `parentSession` down (c) | the edge is unreachable; arm the give-up timers                                                                                                                      |
+| `Reconnect(c)`                       | `childSession` up (parent), `parentSession` up (c)     | parent: `sync`, then what c has not answered; c: its answers again                                                                                                   |
+| `DeliverSync(c)`                     | `received` `sync` from `parent` (c)                    | let go of parts the parent no longer has                                                                                                                             |
+| `ChildGiveUp(c)`                     | `timer` `parentGiveUp` (c)                             | close (bound) or become a root                                                                                                                                       |
+| `ParentGiveUp(c)`                    | `timer` `childGiveUp` (parent)                         | drop c; requests on it end `unreachable` (forced ones wait as after its end)                                                                                         |
 
 ## What this does not cover
 

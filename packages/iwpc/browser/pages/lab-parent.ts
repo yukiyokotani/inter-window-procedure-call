@@ -15,6 +15,8 @@ export interface LabOpen {
   /** Heartbeat of the child's own peer, passed as `?hb=interval,timeout`. */
   childHeartbeat?: HeartbeatOptions;
   timeout?: number;
+  /** The child's place in the window tree; `open()` defaults to `'bound'`. */
+  lifetime?: 'bound' | 'detached';
   /** Child page query, e.g. `{ name: 'a' }`. */
   query?: Record<string, string>;
   /** Child page, default `/lab-child.html`. */
@@ -110,6 +112,9 @@ const lab: Lab = {
           ? {}
           : { heartbeat: options.heartbeat }),
         ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
+        ...(options.lifetime === undefined
+          ? {}
+          : { lifetime: options.lifetime }),
         width: 300,
         height: 200
       }

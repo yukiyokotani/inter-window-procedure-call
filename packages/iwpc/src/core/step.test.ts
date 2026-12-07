@@ -902,4 +902,32 @@ describe('heartbeat', () => {
       { type: 'stateChanged', status: 'reconnecting' }
     ]);
   });
+  test("endNoticed (the other page's Web Lock) is the same step, also without a heartbeat", () => {
+    const timeout: PeerEvent = {
+      type: 'timer',
+      timer: { kind: 'heartbeatTimeout' }
+    };
+    expect(
+      step(connectedChild({ heartbeat: HB }), {
+        type: 'endNoticed',
+        transport: 7
+      })
+    ).toEqual(step(connectedChild({ heartbeat: HB }), timeout));
+    const [state, effects] = step(connectedParent(), {
+      type: 'endNoticed',
+      transport: 1
+    });
+    expect(status(state)).toBe('reconnecting');
+    expect(effects[0]).toEqual({
+      type: 'send',
+      transport: 1,
+      message: notification('$/bye', { suspended: true })
+    });
+    // A session that is already over: nothing.
+    const stale = connectedParent();
+    expect(step(stale, { type: 'endNoticed', transport: 2 })).toEqual([
+      stale,
+      []
+    ]);
+  });
 });

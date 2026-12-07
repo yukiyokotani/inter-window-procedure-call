@@ -123,12 +123,12 @@ describe('close request (T3, T9)', () => {
     expect(fx).toEqual([{ type: 'closeSelf', report: 'r:1' }]);
     [a, fx] = run(a, fromChild('g', { op: 'closed', req: 'r:1' }));
     expect(fx).toEqual([
-      { type: 'dropChild', child: 'g' },
+      { type: 'dropChild', child: 'g', closed: true },
       { type: 'closeSelf', report: 'r:1' }
     ]);
     [r, fx] = run(r, fromChild('a', { op: 'closed', req: 'r:1' }));
     expect(fx).toEqual([
-      { type: 'dropChild', child: 'a' },
+      { type: 'dropChild', child: 'a', closed: true },
       { type: 'settle', req: 'r:1', result: { closed: true } }
     ]);
     expect(r.own).toEqual({});
@@ -441,7 +441,7 @@ describe('ids that are Object.prototype names (#82, finding 21)', () => {
       expect(fx).toEqual([{ type: 'closeSelf', report: req }]);
       [r, fx] = run(r, fromChild(req, { op: 'closed', req }));
       expect(fx).toEqual([
-        { type: 'dropChild', child: req },
+        { type: 'dropChild', child: req, closed: true },
         { type: 'settle', req, result: { closed: true } }
       ]);
       expect(Object.keys(r.own)).toEqual([]);

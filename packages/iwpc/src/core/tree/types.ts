@@ -32,7 +32,20 @@ export type TreeMessage =
   /** Up: the sender, or one below it, refuses. */
   | { readonly op: 'no'; readonly req: RequestId }
   /** Up: the sender closed for the request (its last message). */
-  | { readonly op: 'closed'; readonly req: RequestId };
+  | { readonly op: 'closed'; readonly req: RequestId }
+  /**
+   * Either way: the sender ends the edge (`peer.close()`, an explicit
+   * `dispose()`); the child becomes a root. Sent before `$/bye`.
+   */
+  | { readonly op: 'unlink' }
+  /**
+   * Down, first after a session to the same page came back: the requests
+   * the parent still has on the child; the child lets go of any other part.
+   */
+  | { readonly op: 'sync'; readonly reqs: readonly RequestId[] };
+
+/** A tree message that names a request. */
+export type RequestMessage = Extract<TreeMessage, { readonly req: RequestId }>;
 
 /**
  * The child side of this window's edge to its parent (model `cv`).
@@ -47,12 +60,27 @@ export type ParentLink = {
   readonly status: ParentStatus;
   readonly bound: boolean;
   readonly policy: ReloadPolicy;
+  /**
+   * The session to the parent's page is up (model `link`). A session that
+   * drops is not the end of the page (E4): the edge stays, a give-up timer
+   * runs until the session comes back.
+   */
+  readonly reachable?: boolean;
 };
 
 /** The parent side of an edge to a child (model `pv`). */
 export type ChildLink = {
   readonly linked: boolean;
   readonly bound: boolean;
+  /** The session to the child's page is up (model `link`). */
+  readonly reachable?: boolean;
+  /** This window let go of the child while its page lived (model `cut`). */
+  readonly cut?: boolean;
+  /**
+   * This page released the child (model `rel`): its next page, or the
+   * session when it is back, is told so, not taken back (T13).
+   */
+  readonly released?: boolean;
 };
 
 /** This window's part in a request its parent passed down (model `rs`). */
@@ -93,8 +121,17 @@ export type TreeState = {
   };
 };
 
-/** Why a close request ended without closing. */
-export type CloseFailure = 'refused' | 'reloaded' | 'gone';
+/**
+ * Why a close request ended without closing: refused; the target's page
+ * reloaded or ended; the edge was released; the target could not be
+ * reached for the give-up time.
+ */
+export type CloseFailure =
+  | 'refused'
+  | 'reloaded'
+  | 'gone'
+  | 'released'
+  | 'unreachable';
 
 export type CloseResult =
   | { readonly closed: true }
@@ -104,7 +141,11 @@ export type TreeTimer =
   /** Policy `keep`: the parent's tab did not come back in time. */
   | { readonly kind: 'adopt' }
   /** A forced close's target did not come back in time. */
-  | { readonly kind: 'forcedGiveUp'; readonly req: RequestId };
+  | { readonly kind: 'forcedGiveUp'; readonly req: RequestId }
+  /** The session to the parent's live page stayed down too long. */
+  | { readonly kind: 'parentGiveUp' }
+  /** The session to a child's live page stayed down too long. */
+  | { readonly kind: 'childGiveUp'; readonly child: ChildKey };
 
 /** What the shell learned about the parent's page when it noticed its end. */
 export type Goodbye = 'gone' | 'ending' | 'none';
@@ -147,7 +188,24 @@ export type TreeEvent =
     }
   /** This window's own answer: `onCloseRequest`, or its timeout (Decide). */
   | { readonly type: 'decide'; readonly req: RequestId; readonly yes: boolean }
-  | { readonly type: 'timer'; readonly timer: TreeTimer };
+  /** This window ends its edge to its parent (ChildRelease). */
+  | { readonly type: 'releaseParent' }
+  /** This window ends its edge to a child (ParentRelease). */
+  | { readonly type: 'releaseChild'; readonly child: ChildKey }
+  /** The session to the parent's page dropped or came back (Drop, Reconnect). */
+  | { readonly type: 'parentSession'; readonly up: boolean }
+  /** The session to a child's page dropped or came back (Drop, Reconnect). */
+  | {
+      readonly type: 'childSession';
+      readonly child: ChildKey;
+      readonly up: boolean;
+    }
+  | { readonly type: 'timer'; readonly timer: TreeTimer }
+  /**
+   * The peer to a child this window is not linked to is gone: nothing of
+   * the child is kept (ForgetRelease, for a released child).
+   */
+  | { readonly type: 'childForgotten'; readonly child: ChildKey };
 
 export type TreeEffect =
   | {
@@ -170,8 +228,19 @@ export type TreeEffect =
    * the parent if set, then end the page.
    */
   | { readonly type: 'closeSelf'; readonly report: RequestId | null }
-  /** The child reported `closed`: end its peer (its calls are rejected). */
-  | { readonly type: 'dropChild'; readonly child: ChildKey }
+  /**
+   * The child is no longer this window's child (it reported `closed`, it or
+   * this window released the edge, or it could not be reached): end its
+   * peer (its calls are rejected).
+   */
+  | {
+      readonly type: 'dropChild';
+      readonly child: ChildKey;
+      /** It reported `closed`; else its page may live (released, unreachable). */
+      readonly closed: boolean;
+    }
+  /** This window is a root now (released): end the peer to the parent. */
+  | { readonly type: 'dropParent' }
   | {
       readonly type: 'settle';
       readonly req: RequestId;

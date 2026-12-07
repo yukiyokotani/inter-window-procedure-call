@@ -109,7 +109,12 @@ for (const mode of modes) {
       page
     }, info) => {
       await labParent(page, { name: 'p' });
-      const child = await openChild(page, 'c', mode.open);
+      // Detached: a bound child closes with its opener (the window tree,
+      // #73), and this test is about a child that outlives it.
+      const child = await openChild(page, 'c', {
+        ...mode.open,
+        lifetime: 'detached'
+      });
       const pending = childCallsParent(
         child,
         'slow',
