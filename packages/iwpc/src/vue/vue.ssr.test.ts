@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { createSSRApp, defineComponent, effectScope, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 
-import { events, fakePeer, parentApi } from '../test-helpers/binding';
+import { events, fakePeer, fakeTree, parentApi } from '../test-helpers/binding';
 
 // The vue entry imports, and every composable runs, with no `window` and no
 // `BroadcastChannel` use.
@@ -46,4 +46,26 @@ it('in a detached scope with no DOM, useIwpc stays null', async () => {
   const scope = effectScope();
   expect(scope.run(() => useIwpc())?.value).toBeNull();
   scope.stop();
+});
+
+it('the tree composables render their fallbacks and add no guard on a server', async () => {
+  const { useChildren, useWindowTree, useCloseGuard } = await import('.');
+  const fake = fakeTree();
+  const App = defineComponent({
+    setup() {
+      const children = useChildren(fake.iwpc);
+      const tree = useWindowTree(fake.iwpc);
+      useCloseGuard(fake.iwpc, () => false);
+      return () =>
+        h(
+          'p',
+          `${children.value.length}|${tree.value === undefined ? 'undefined' : 'tree'}`
+        );
+    }
+  });
+  await expect(renderToString(createSSRApp(App))).resolves.toBe(
+    '<p>0|undefined</p>'
+  );
+  expect(fake.guards.size).toBe(0);
+  expect(fake.asked()).toBe(0);
 });

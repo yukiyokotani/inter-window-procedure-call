@@ -9,3 +9,5 @@ export { useParent } from './useParent';
 export type { ParentConnection } from './useParent';
 export { usePeerState } from './usePeerState';
 export { useBus, useBusListener } from './useBus';
+export { useChildren, useCloseGuard, useWindowTree } from './useTree';
+export type { WindowTreeOptions } from '../binding';

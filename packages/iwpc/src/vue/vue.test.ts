@@ -12,7 +12,16 @@ import {
 } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 
-import { useBus, useBusListener, useIwpc, useParent, usePeerState } from '.';
+import {
+  useBus,
+  useBusListener,
+  useChildren,
+  useCloseGuard,
+  useIwpc,
+  useParent,
+  usePeerState,
+  useWindowTree
+} from '.';
 import { implement } from '../contract';
 import { createIwpc } from '../iwpc';
 import type { Iwpc } from '../iwpc';
@@ -21,6 +30,7 @@ import {
   childApi,
   events,
   fakePeer,
+  fakeTree,
   isDisposed,
   openNoopenerParent,
   parentApi,
@@ -492,5 +502,55 @@ describe('hydration', () => {
     expect(error).not.toHaveBeenCalled();
     expect(el.textContent).toMatch(/^iwpc\|(connecting|closed)\|bus$/);
     app.unmount();
+  });
+});
+
+describe('the window tree (#73)', () => {
+  it('useChildren follows the instance ref and its children', () => {
+    const fake = fakeTree();
+    const iwpc = shallowRef<Iwpc | null>(null);
+    const { result, unmount } = mount(() => useChildren(iwpc));
+    expect(result.value).toEqual([]);
+    iwpc.value = fake.iwpc;
+    fake.setChildren(['a']);
+    expect(result.value.map((c) => c.windowId)).toEqual(['a']);
+    iwpc.value = null;
+    expect(result.value).toEqual([]);
+    expect(fake.childListeners.size).toBe(0);
+    unmount();
+  });
+
+  it('useWindowTree shows the latest answer and stops asking with its scope', async () => {
+    const fake = fakeTree();
+    const { result, unmount } = mount(() => useWindowTree(fake.iwpc));
+    await tick();
+    expect(result.value?.windowId).toBe('root');
+    fake.setChildren(['a']);
+    await tick();
+    expect(result.value?.children.map((c) => c.windowId)).toEqual(['a']);
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('useWindowTree follows options given as a ref: a change asks anew (#95 review, B5)', async () => {
+    const fake = fakeTree();
+    const options = ref<{ timeout?: number }>({ timeout: 1_000 });
+    const { result, unmount } = mount(() => useWindowTree(fake.iwpc, options));
+    await tick();
+    expect(result.value?.windowId).toBe('root');
+    const asked = fake.asked();
+    options.value = { timeout: 2_000 };
+    await tick();
+    expect(fake.asked()).toBe(asked + 1);
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('useCloseGuard holds the guard for the life of the scope', async () => {
+    const fake = fakeTree();
+    const { unmount } = mount(() => useCloseGuard(fake.iwpc, () => false));
+    expect(await fake.ask()).toBe(false);
+    unmount();
+    expect(fake.guards.size).toBe(0);
   });
 });

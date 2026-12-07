@@ -33,16 +33,17 @@ import { minifySync } from 'vite';
  * pass.
  */
 const ENTRIES = {
-  // Measured 2026-12 (B, minified and gzipped), with the window tree:
-  // index 30070, testing 822, react 1288, vue 1251, solid 1285,
-  // svelte 1232, angular 1298.
+  // Measured 2026-12 (B, minified and gzipped), with the window tree and
+  // its binding hooks:
+  // index 30077, testing 822, react 1828, vue 1755, solid 1780,
+  // svelte 1667, angular 1802.
   index: { allowed: [], limit: 33_000 },
   testing: { allowed: [], limit: 900 },
-  react: { allowed: ['react'], limit: 1_420 },
-  vue: { allowed: ['vue'], limit: 1_380 },
-  solid: { allowed: ['solid-js'], limit: 1_420 },
-  svelte: { allowed: ['svelte'], limit: 1_360 },
-  angular: { allowed: ['@angular/core'], limit: 1_430 }
+  react: { allowed: ['react'], limit: 2_010 },
+  vue: { allowed: ['vue'], limit: 1_930 },
+  solid: { allowed: ['solid-js'], limit: 1_960 },
+  svelte: { allowed: ['svelte'], limit: 1_830 },
+  angular: { allowed: ['@angular/core'], limit: 1_980 }
 };
 
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '../dist');

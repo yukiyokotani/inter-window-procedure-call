@@ -3,7 +3,7 @@ import * as solid from 'solid-js';
 import { createRoot } from 'solid-js';
 import { expect, it } from 'vitest';
 
-import { events, fakePeer, parentApi } from '../test-helpers/binding';
+import { events, fakePeer, fakeTree, parentApi } from '../test-helpers/binding';
 
 // Runs against the server build of Solid 2 (the default project: what Node
 // resolves `solid-js` to) and of Solid 1 (the `solid-1-server` project).
@@ -68,4 +68,22 @@ it('createWindowIwpc with an explicit host creates nothing on a server', async (
   });
   expect(value).toBeNull();
   expect(listened).toBe(0);
+});
+
+it('the tree primitives give their fallbacks and add no guard on a server', async () => {
+  const { createChildren, createWindowTree, createCloseGuard } =
+    await import('.');
+  const fake = fakeTree();
+  const text = createRoot((dispose) => {
+    const children = createChildren(fake.iwpc);
+    const tree = createWindowTree(fake.iwpc);
+    createCloseGuard(fake.iwpc, () => false);
+    if ('flush' in solid) solid.flush();
+    const out = `${children().length}|${tree() === undefined ? 'undefined' : 'tree'}`;
+    dispose();
+    return out;
+  });
+  expect(text).toBe('0|undefined');
+  expect(fake.guards.size).toBe(0);
+  expect(fake.asked()).toBe(0);
 });

@@ -13,3 +13,10 @@ export { peerStateSource } from './peer-state';
 export type { ObservablePeer } from './peer-state';
 export { CONNECTING, parentSource } from './parent';
 export type { ParentConnection } from './parent';
+export { childrenSource, closeGuardSource, windowTreeSource } from './tree';
+export type {
+  ChildrenHost,
+  GuardHost,
+  TreeHost,
+  WindowTreeOptions
+} from './tree';

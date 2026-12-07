@@ -2,11 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   CONNECTING,
+  childrenSource,
+  closeGuardSource,
   constantSource,
   createHostIwpc,
   openBus,
   parentSource,
-  peerStateSource
+  peerStateSource,
+  windowTreeSource
 } from '.';
 import { IwpcHandshakeError } from '../errors';
 import { createIwpc } from '../iwpc';
@@ -15,6 +18,7 @@ import type { Peer } from '../peer';
 import {
   events,
   fakePeer,
+  fakeTree,
   isDisposed,
   openNoopenerParent,
   parentApi,
@@ -22,6 +26,7 @@ import {
   reloadablePeer,
   tick
 } from '../test-helpers/binding';
+import type { ChildInfo, WindowNode } from '../tree/types';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -381,5 +386,175 @@ describe('parentSource', () => {
       off();
       iwpc.dispose();
     });
+  });
+});
+
+describe('the window tree (#73)', () => {
+  it('childrenSource follows iwpc.children, one snapshot per change', () => {
+    const fake = fakeTree();
+    const source = childrenSource(fake.iwpc);
+    const onChange = vi.fn();
+    const off = source.subscribe(onChange);
+    const before = source.get();
+    expect(before).toEqual([]);
+    expect(source.get()).toBe(before);
+    fake.setChildren(['a']);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(source.get().map((c) => c.windowId)).toEqual(['a']);
+    off();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('windowTreeSource asks while subscribed: at first, on child changes and on its interval', async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fakeTree();
+      const source = windowTreeSource(fake.iwpc, { interval: 1_000 });
+      expect(fake.asked()).toBe(0);
+      const onChange = vi.fn();
+      const off = source.subscribe(onChange);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(source.get()?.children).toEqual([]);
+      fake.setChildren(['a']);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(source.get()?.children.map((c) => c.windowId)).toEqual(['a']);
+      expect(fake.asked()).toBe(2);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(fake.asked()).toBe(3);
+      expect(onChange).toHaveBeenCalledTimes(3);
+      off();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(fake.asked()).toBe(3);
+      expect(fake.childListeners.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** A `tree()` that answers after `delay` ms, or rejects with `fail`. */
+  function slowTree(delay: number, fail?: () => unknown) {
+    let n = 0;
+    const listeners = new Set<(children: readonly ChildInfo[]) => void>();
+    return {
+      asked: () => n,
+      changeChildren: () => {
+        for (const l of [...listeners]) l([]);
+      },
+      iwpc: {
+        tree: () => {
+          const id = `answer-${++n}`;
+          return new Promise<WindowNode>((resolve, reject) =>
+            setTimeout(() => {
+              if (fail === undefined)
+                resolve({
+                  windowId: id,
+                  children: []
+                } as unknown as WindowNode);
+              else reject(fail());
+            }, delay)
+          );
+        },
+        onChildrenChange: (
+          listener: (children: readonly ChildInfo[]) => void
+        ) => {
+          listeners.add(listener);
+          return () => {
+            listeners.delete(listener);
+          };
+        }
+      }
+    };
+  }
+
+  it('windowTreeSource is not starved by a tree slower than its interval; changes meanwhile ask once more (#95 review, B1)', async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = slowTree(1_500);
+      const source = windowTreeSource(fake.iwpc, { interval: 1_000 });
+      const off = source.subscribe(() => {});
+      await vi.advanceTimersByTimeAsync(1_600);
+      expect(source.get()?.windowId).toBe('answer-1');
+      // One question at a time: the ticks while it was out asked once more.
+      expect(fake.asked()).toBe(2);
+      fake.changeChildren();
+      fake.changeChildren();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(source.get()?.windowId).toMatch(/^answer-/);
+      const latest: string = source.get()?.windowId ?? '';
+      expect(Number(latest.slice(7))).toBeGreaterThan(2);
+      off();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('windowTreeSource checks interval and timeout (B1)', () => {
+    const fake = slowTree(1);
+    for (const bad of [0, -1, Number.NaN]) {
+      expect(() => windowTreeSource(fake.iwpc, { interval: bad })).toThrow(
+        RangeError
+      );
+      expect(() => windowTreeSource(fake.iwpc, { timeout: bad })).toThrow(
+        RangeError
+      );
+    }
+  });
+
+  it('windowTreeSource forgets its value when the last subscriber leaves, and reports a rejected tree() to onError (B4)', async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = slowTree(10);
+      const source = windowTreeSource(fake.iwpc);
+      const off = source.subscribe(() => {});
+      await vi.advanceTimersByTimeAsync(20);
+      expect(source.get()).toBeDefined();
+      off();
+      expect(source.get()).toBeUndefined();
+
+      const failing = slowTree(10, () => new Error('disposed'));
+      const errors: unknown[] = [];
+      const other = windowTreeSource(failing.iwpc, {
+        onError: (error) => errors.push(error)
+      });
+      const offOther = other.subscribe(() => {});
+      await vi.advanceTimersByTimeAsync(20);
+      expect(errors).toHaveLength(1);
+      expect(other.get()).toBeUndefined();
+      offOther();
+      // Without onError the rejection is ignored (no unhandled rejection).
+      const quiet = windowTreeSource(failing.iwpc);
+      const offQuiet = quiet.subscribe(() => {});
+      await vi.advanceTimersByTimeAsync(20);
+      offQuiet();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closeGuardSource holds the guard while subscribed, once for every subscriber', async () => {
+    const fake = fakeTree();
+    const source = closeGuardSource(fake.iwpc, () => false);
+    expect(source.get()).toBe(false);
+    const a = source.subscribe(() => {});
+    const b = source.subscribe(() => {});
+    expect(source.get()).toBe(true);
+    expect(fake.guards.size).toBe(1);
+    expect(await fake.ask()).toBe(false);
+    a();
+    a();
+    expect(fake.guards.size).toBe(1);
+    b();
+    expect(fake.guards.size).toBe(0);
+    expect(source.get()).toBe(false);
+    expect(await fake.ask()).toBe(true);
+  });
+
+  it('a guard held by closeGuardSource refuses a real close request', async () => {
+    const iwpc = createIwpc(window);
+    const off = closeGuardSource(iwpc, () => false).subscribe(() => {});
+    const result = await iwpc.closeWindow();
+    expect(result).toMatchObject({ closed: false, reason: 'refused' });
+    off();
+    iwpc.dispose();
   });
 });

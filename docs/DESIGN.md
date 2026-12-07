@@ -442,7 +442,7 @@ Properties the model must establish (the verification work refines these):
 - **IdSpaces** — no call of a child page has the id of one of its
   `$/connect` attempts.
 
-## Window tree (#73; model checked; core and shell implemented)
+## Window tree (#73; model checked; core, shell, Web Lock liveness and bindings implemented)
 
 An application's windows form a tree: one root, the windows it opened or
 embeds, the windows those opened. This section is the protocol for that
@@ -1166,8 +1166,8 @@ Rules they share:
 - Size is checked on the built files, minified and gzipped in the check (the
   published files are not minified): the core entry with its chunks, and
   what each other entry adds on top of it. Measured 2026-12: core 30.1 kB;
-  on top of it, React 1.3 kB, Vue 1.3 kB, Solid 1.3 kB, Svelte 1.2 kB,
-  Angular 1.3 kB, testing 0.8 kB. Each limit is the measurement plus about
+  on top of it, React 1.8 kB, Vue 1.8 kB, Solid 1.8 kB, Svelte 1.7 kB,
+  Angular 1.8 kB, testing 0.8 kB. Each limit is the measurement plus about
   10%.
 
 ## Public entry points

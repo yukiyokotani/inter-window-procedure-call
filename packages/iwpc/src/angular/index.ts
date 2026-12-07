@@ -17,3 +17,9 @@ export { injectPeerState } from './injectPeerState';
 export { injectBus, injectBusListener } from './injectBus';
 export type { MaybeSignal } from './source';
 export type { ParentConnection } from '../binding';
+export {
+  injectChildren,
+  injectCloseGuard,
+  injectWindowTree
+} from './injectTree';
+export type { WindowTreeOptions } from '../binding';

@@ -5,9 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createBus,
   createBusListener,
+  createChildren,
+  createCloseGuard,
   createParent,
   createPeerState,
-  createWindowIwpc
+  createWindowIwpc,
+  createWindowTree
 } from '.';
 import { implement } from '../contract';
 import { createIwpc } from '../iwpc';
@@ -17,6 +20,7 @@ import {
   childApi,
   events,
   fakePeer,
+  fakeTree,
   isDisposed,
   openNoopenerParent,
   parentApi,
@@ -508,5 +512,62 @@ describe('createBus and createBusListener', () => {
       flush();
     }
     expect(channels.open).toBe(0);
+  });
+});
+
+describe('the window tree (#73)', () => {
+  it('createChildren follows the accessor and the children', () => {
+    const fake = fakeTree();
+    const [iwpc, setIwpc] = createSignal<Iwpc | null>(null);
+    const { result, unmount } = mount(() => createChildren(iwpc));
+    flush();
+    expect(result()).toEqual([]);
+    setIwpc(fake.iwpc);
+    flush();
+    fake.setChildren(['a']);
+    flush();
+    expect(result().map((c) => c.windowId)).toEqual(['a']);
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('createWindowTree shows the latest answer', async () => {
+    const fake = fakeTree();
+    const { result, unmount } = mount(() => createWindowTree(fake.iwpc));
+    flush();
+    await tick();
+    flush();
+    expect(result()?.windowId).toBe('root');
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('createWindowTree follows options given as an accessor: a change asks anew (#95 review, B5)', async () => {
+    const fake = fakeTree();
+    const [timeout, setTimeoutOption] = createSignal(1_000);
+    const { result, unmount } = mount(() =>
+      createWindowTree(fake.iwpc, () => ({ timeout: timeout() }))
+    );
+    flush();
+    await tick();
+    flush();
+    expect(result()?.windowId).toBe('root');
+    const asked = fake.asked();
+    setTimeoutOption(2_000);
+    flush();
+    await tick();
+    flush();
+    expect(fake.asked()).toBe(asked + 1);
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('createCloseGuard holds the guard for the life of the owner', async () => {
+    const fake = fakeTree();
+    const { unmount } = mount(() => createCloseGuard(fake.iwpc, () => false));
+    flush();
+    expect(await fake.ask()).toBe(false);
+    unmount();
+    expect(fake.guards.size).toBe(0);
   });
 });
