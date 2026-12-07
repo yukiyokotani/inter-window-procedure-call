@@ -13,3 +13,17 @@ declare module '*?highlight&lang=ts' {
   const highlighted: Highlighted;
   export default highlighted;
 }
+
+declare module '*.md?doc' {
+  import type { Doc } from '@/lib/doc';
+
+  const doc: Doc;
+  export default doc;
+}
+
+declare module 'virtual:iwpc-spec' {
+  import type { SpecData } from '@/lib/spec';
+
+  const spec: SpecData;
+  export default spec;
+}

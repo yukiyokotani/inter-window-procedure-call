@@ -134,3 +134,116 @@
     );
   }
 }
+
+/*
+ * Japanese pages: Geist has no Japanese glyphs, so name the system's Japanese
+ * fonts after it (nothing is downloaded), and break lines by Japanese rules.
+ */
+:lang(ja) {
+  --font-geist-sans:
+    'Geist', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI',
+    'Yu Gothic', 'Noto Sans JP', 'Noto Sans CJK JP', Meiryo, system-ui,
+    sans-serif;
+  --font-geist-mono:
+    'Geist Mono', ui-monospace, 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP',
+    monospace;
+  line-break: strict;
+  overflow-wrap: break-word;
+  /* No half-width gap before an opening bracket at the start of a line. */
+  text-spacing-trim: trim-start;
+}
+
+/*
+ * Short Japanese text (headings, the hero paragraph) breaks between phrases
+ * where the browser can do it, instead of in the middle of a word.
+ */
+:lang(ja) :is(h1, h2, h3, .wrap-phrase) {
+  word-break: auto-phrase;
+}
+
+@layer components {
+  /* Long-form documentation text: Markdown pages and the Verification page. */
+  .doc-prose {
+    @apply flex flex-col gap-4 text-base leading-7 text-muted-foreground;
+  }
+  :lang(ja) .doc-prose {
+    line-height: 1.85;
+  }
+  .doc-prose h2 {
+    @apply mt-6 scroll-mt-10 text-xl font-semibold tracking-tight text-foreground sm:text-2xl;
+  }
+  .doc-prose h3 {
+    @apply mt-2 scroll-mt-10 text-base font-semibold text-foreground;
+  }
+  .doc-prose a {
+    @apply text-foreground underline decoration-muted-foreground/60 underline-offset-4 transition-colors hover:decoration-foreground;
+  }
+  .doc-prose strong {
+    @apply font-semibold text-foreground;
+  }
+  .doc-prose code {
+    @apply font-mono text-[0.875em] text-foreground;
+  }
+  .doc-prose ul,
+  .doc-prose ol {
+    @apply flex flex-col gap-2 pl-5;
+  }
+  .doc-prose ul {
+    @apply list-disc;
+  }
+  .doc-prose ol {
+    @apply list-decimal;
+  }
+  .doc-prose li::marker {
+    @apply text-muted-foreground/70;
+  }
+  .doc-prose li > ul {
+    @apply mt-2;
+  }
+
+  .doc-table {
+    @apply overflow-x-auto rounded-lg border border-border bg-card/40 outline-none focus-visible:ring-2 focus-visible:ring-ring;
+  }
+  /* Below these widths the table scrolls in its box instead of squeezing. */
+  .doc-table table {
+    @apply w-full min-w-[30rem] border-collapse text-left text-sm leading-relaxed;
+  }
+  .doc-table table:has(th:nth-child(3)) {
+    @apply min-w-[40rem];
+  }
+  .doc-table table:has(th:nth-child(4)) {
+    @apply min-w-[44rem];
+  }
+  .doc-table th {
+    @apply border-b border-border bg-muted/40 px-4 py-2 font-mono text-xs font-medium uppercase tracking-wider whitespace-nowrap text-muted-foreground;
+  }
+  .doc-table td {
+    @apply border-b border-border px-4 py-3 align-top;
+  }
+  .doc-table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+  .doc-table td:first-child {
+    @apply min-w-28 text-foreground;
+  }
+  .doc-table td.num,
+  .doc-table th.num {
+    @apply text-right font-mono tabular-nums whitespace-nowrap;
+  }
+}
+
+@layer components {
+  /* Label and value pairs under a property on the Verification page. */
+  .doc-facts {
+    @apply grid grid-cols-1 gap-x-4 gap-y-1 text-sm leading-relaxed text-muted-foreground sm:grid-cols-[6.5rem_minmax(0,1fr)] sm:gap-y-2;
+  }
+  .doc-facts dt {
+    @apply font-mono text-xs leading-[1.625rem] uppercase tracking-wider;
+  }
+  .doc-facts dt:not(:first-child) {
+    @apply mt-2 sm:mt-0;
+  }
+  .doc-facts code {
+    @apply font-mono text-[0.9em] text-foreground;
+  }
+}

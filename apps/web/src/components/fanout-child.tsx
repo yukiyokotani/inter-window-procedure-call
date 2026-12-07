@@ -1,8 +1,8 @@
-import { implement } from '@silurus/iwpc';
-import { useIwpc, useParent } from '@silurus/iwpc/react';
+import type { PeerStatus } from '@silurus/iwpc';
 import { useState } from 'react';
 
 import { CodeBlock } from '@/components/code-block';
+import { PlainTsNote } from '@/components/plain-ts-note';
 import {
   Card,
   CardContent,
@@ -12,7 +12,9 @@ import {
 } from '@/components/ui/card';
 import { WindowFrame, type Session } from '@/components/window-frame';
 import type { Highlighted } from '@/lib/highlight';
-import { childApi, parentApi } from '@/snippets/fanout/contract';
+import { tr } from '@/lib/i18n';
+import { useStarted } from '@/lib/use-started';
+import { startChild } from '@/snippets/fanout/child';
 
 type Props = {
   session: Session;
@@ -22,31 +24,42 @@ type Props = {
 
 export function FanoutChildBody({ session, contract, snippet }: Props) {
   const [count, setCount] = useState(0);
-  const iwpc = useIwpc({
-    serve: implement(childApi, { increment: () => setCount((c) => c + 1) })
-  });
-  const { state } = useParent(iwpc, { remote: parentApi });
+  const [state, setState] = useState<PeerStatus>('connecting');
+  // The iwpc part is the plain module in `snippets/fanout/child.ts`.
+  useStarted((guard) =>
+    startChild({ count: guard(setCount), parent: guard(setState) })
+  );
 
   return (
     <WindowFrame
-      title='Broadcast listener'
+      title={tr('Notification receiver', '通知を受け取る側')}
       role='Child'
       session={session}
       status={state}
     >
       <Card className='bg-card/60 backdrop-blur-sm'>
         <CardHeader>
-          <CardTitle>Local counter</CardTitle>
+          <CardTitle>
+            {tr('Local counter', 'このウィンドウのカウンター')}
+          </CardTitle>
           <CardDescription>
-            This counter ticks up every time the parent notifies its{' '}
-            <code className='font-mono'>increment</code>. No return value — just
-            a fan-out notification.
+            {tr(
+              <>
+                This counter goes up each time the parent sends the{' '}
+                <code className='font-mono'>increment</code> notification. A
+                notification has no return value.
+              </>,
+              <>
+                親が <code className='font-mono'>increment</code>{' '}
+                の通知を送るたびに、このカウンターが増えます。通知に戻り値はありません。
+              </>
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent>
           <div className='flex items-center justify-between rounded-lg border border-border bg-background/50 p-6'>
             <span className='font-mono text-xs uppercase tracking-widest text-muted-foreground'>
-              Count
+              {tr('Count', 'カウント')}
             </span>
             <span
               data-testid='count'
@@ -60,12 +73,14 @@ export function FanoutChildBody({ session, contract, snippet }: Props) {
 
       <Card className='bg-card/60 backdrop-blur-sm'>
         <CardHeader>
-          <CardTitle>Code</CardTitle>
-          <CardDescription>The child side.</CardDescription>
+          <CardTitle>{tr('Code', 'コード')}</CardTitle>
+          <CardDescription>
+            {tr('The child side.', '子側のコードです。')} <PlainTsNote />
+          </CardDescription>
         </CardHeader>
         <CardContent className='flex flex-col gap-3'>
           <CodeBlock snippet={contract} filename='contract.ts' />
-          <CodeBlock snippet={snippet} filename='child.tsx' />
+          <CodeBlock snippet={snippet} filename='child.ts' />
         </CardContent>
       </Card>
     </WindowFrame>

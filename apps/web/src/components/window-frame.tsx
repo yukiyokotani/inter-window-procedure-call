@@ -2,7 +2,9 @@ import type { PeerStatus } from '@silurus/iwpc';
 import { AppWindow, Loader2, Wifi, WifiOff } from 'lucide-react';
 import type { ReactNode } from 'react';
 
+import { LanguageSwitch } from '@/components/site-chrome';
 import { Badge } from '@/components/ui/badge';
+import { tr } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 /** A peer's state, or `idle` for a window that has no peer yet. */
@@ -42,10 +44,16 @@ export function WindowFrame({
             <div className='flex items-center gap-2 text-muted-foreground'>
               <AppWindow className='size-4' />
               <span className='text-xs uppercase tracking-widest'>
-                {role} window
+                {role === 'Parent'
+                  ? tr('Parent window', '親ウィンドウ')
+                  : tr('Child window', '子ウィンドウ')}
               </span>
             </div>
-            {status !== null && <ConnectionPill status={status} />}
+            <div className='flex items-center gap-2'>
+              {status !== null && <ConnectionPill status={status} />}
+              {/* A child keeps its URL: its connection is tied to it. */}
+              {role === 'Parent' && <LanguageSwitch className='-mr-3' />}
+            </div>
           </div>
           <h1 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
             {title}
@@ -69,13 +77,13 @@ export function WindowFrame({
 
 function ConnectionPill({ status }: { status: Status }) {
   if (status === 'idle') {
-    return <Badge variant='secondary'>No peer yet</Badge>;
+    return <Badge variant='secondary'>{tr('No peer yet', 'ピアなし')}</Badge>;
   }
   if (status === 'connecting') {
     return (
       <Badge variant='secondary' className='gap-1.5'>
         <Loader2 className='size-3 animate-spin' />
-        Connecting…
+        {tr('Connecting…', '接続中…')}
       </Badge>
     );
   }
@@ -83,7 +91,7 @@ function ConnectionPill({ status }: { status: Status }) {
     return (
       <Badge variant='secondary' className='gap-1.5'>
         <Loader2 className='size-3 animate-spin' />
-        Reconnecting…
+        {tr('Reconnecting…', '再接続中…')}
       </Badge>
     );
   }
@@ -91,14 +99,14 @@ function ConnectionPill({ status }: { status: Status }) {
     return (
       <Badge variant='success' className='gap-1.5'>
         <Wifi className='size-3' />
-        Connected
+        {tr('Connected', '接続済み')}
       </Badge>
     );
   }
   return (
     <Badge variant='destructive' className='gap-1.5'>
       <WifiOff className='size-3' />
-      Disconnected
+      {tr('Closed', 'クローズ済み')}
     </Badge>
   );
 }

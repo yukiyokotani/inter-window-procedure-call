@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "lint": "oxlint --type-aware --deny-warnings",
     "typecheck": "tsc --noEmit",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "favicon": "node scripts/favicon.mjs"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.4",
@@ -31,6 +32,7 @@
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "^6.3.1",
+    "marked": "^18.4.0",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0",
     "shiki": "^4.6.0",

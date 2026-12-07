@@ -129,7 +129,14 @@ jobs:
             for t in postmessage broadcast; do
               test -f "apps/web/dist/$d/$t/index.html"
               test -f "apps/web/dist/$d/$t/child/index.html"
+              test -f "apps/web/dist/ja/$d/$t/index.html"
+              test -f "apps/web/dist/ja/$d/$t/child/index.html"
             done
+          done
+          test -f apps/web/dist/ja/index.html
+          for l in "" ja/; do
+            test -f "apps/web/dist/${l}docs/index.html"
+            test -f "apps/web/dist/${l}docs/verification/index.html"
           done
 
       - uses: actions/upload-pages-artifact@v3
