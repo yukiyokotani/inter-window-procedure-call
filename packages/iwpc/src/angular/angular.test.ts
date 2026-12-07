@@ -29,9 +29,12 @@ import {
 import {
   injectBus,
   injectBusListener,
+  injectChildren,
+  injectCloseGuard,
   injectIwpc,
   injectParent,
-  injectPeerState
+  injectPeerState,
+  injectWindowTree
 } from '.';
 import type { Bus } from '../bus';
 import { implement } from '../contract';
@@ -42,6 +45,7 @@ import {
   childApi,
   events,
   fakePeer,
+  fakeTree,
   isDisposed,
   openNoopenerParent,
   parentApi,
@@ -422,11 +426,9 @@ describe('injectBus and injectBusListener', () => {
     late.unmount();
   });
 
-  // #82 finding 20(5): `iwpc.bus()` opens a channel of its own per call, so
-  // two buses of one name in one window hear each other, against "a window
-  // does not receive its own emits". The fix belongs in the core (one
-  // channel per name per instance); when it lands this test passes and
-  // `.fails` must go.
+  // #82 finding 20(5): the `bus()` calls of one `Iwpc` with one name share
+  // one channel, so two components of one window that each open the bus do
+  // not hear each other: a window does not receive its own emits.
   it('an emit does not reach a listener of another context in the same window', async () => {
     const iwpc = createIwpc(window);
     const received: number[] = [];
@@ -518,5 +520,69 @@ describe('in a component (JIT, development mode)', () => {
     expect(errors).not.toHaveBeenCalled();
     pair.parent.close();
     pair.child.close();
+  });
+});
+
+describe('the window tree (#73)', () => {
+  it('injectChildren follows the signal and the children', () => {
+    const fake = fakeTree();
+    const iwpc = signal<Iwpc | null>(null);
+    const { result, unmount } = mount(() => injectChildren(iwpc));
+    expect(result()).toEqual([]);
+    iwpc.set(fake.iwpc);
+    TestBed.tick();
+    fake.setChildren(['a']);
+    expect(result().map((c) => c.windowId)).toEqual(['a']);
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('injectWindowTree shows the latest answer', async () => {
+    const fake = fakeTree();
+    const { result, unmount } = mount(() => injectWindowTree(fake.iwpc));
+    await tick();
+    expect(result()?.windowId).toBe('root');
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('injectWindowTree follows options given as a signal: a change asks anew (#95 review, B5)', async () => {
+    const fake = fakeTree();
+    const options = signal({ timeout: 1_000 });
+    const { result, unmount } = mount(() =>
+      injectWindowTree(fake.iwpc, options)
+    );
+    await tick();
+    expect(result()?.windowId).toBe('root');
+    const asked = fake.asked();
+    options.set({ timeout: 2_000 });
+    TestBed.tick();
+    await tick();
+    expect(fake.asked()).toBe(asked + 1);
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('injectCloseGuard holds the guard for the life of the context', async () => {
+    const fake = fakeTree();
+    const { unmount } = mount(() => injectCloseGuard(fake.iwpc, () => false));
+    expect(await fake.ask()).toBe(false);
+    unmount();
+    expect(fake.guards.size).toBe(0);
+  });
+
+  it('subscribes to nothing where PLATFORM_ID is not "browser"', () => {
+    TestBed.overrideProvider(PLATFORM_ID, { useValue: 'server' });
+    const fake = fakeTree();
+    const { result, unmount } = mount(() => ({
+      children: injectChildren(fake.iwpc),
+      tree: injectWindowTree(fake.iwpc),
+      guard: injectCloseGuard(fake.iwpc, () => false)
+    }));
+    expect(result.children()).toEqual([]);
+    expect(result.tree()).toBeUndefined();
+    expect(fake.guards.size).toBe(0);
+    expect(fake.asked()).toBe(0);
+    unmount();
   });
 });

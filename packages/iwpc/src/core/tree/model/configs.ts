@@ -79,6 +79,66 @@ export const TREE_CONFIGS: readonly {
     },
     tlc: { states: 54_399, depth: 25 },
     fast: false
+  },
+  {
+    name: 'TreeRelease.cfg',
+    bounds: { ...BASE, releasers: ['a'] },
+    tlc: { states: 117_612, depth: 23 },
+    fast: false
+  },
+  {
+    name: 'TreeReleaseReload.cfg',
+    bounds: { ...BASE, releasers: ['a'], reloaders: ['a'] },
+    tlc: { states: 165_459, depth: 24 },
+    fast: false
+  },
+  {
+    name: 'TreeReleaseLeaf.cfg',
+    bounds: { ...BASE, releasers: ['g'], forcing: [false], calls: [] },
+    tlc: { states: 57_181, depth: 21 },
+    fast: false
+  },
+  {
+    name: 'TreeDrops.cfg',
+    bounds: { ...BASE, maxDrops: 1, forcing: [false], calls: [] },
+    tlc: { states: 107_964, depth: 22 },
+    fast: false
+  },
+  {
+    name: 'TreeDropsForced.cfg',
+    bounds: { ...BASE, maxDrops: 1, forcing: [true], calls: [] },
+    tlc: { states: 20_417, depth: 17 },
+    fast: true
+  },
+  {
+    name: 'TreeDropsUnbound.cfg',
+    bounds: { ...BASE, bound: ['g'], maxDrops: 1, calls: [] },
+    tlc: { states: 126_027, depth: 22 },
+    fast: false
+  },
+  {
+    name: 'TreeDropsKeep.cfg',
+    bounds: {
+      ...BASE,
+      policy: 'keep',
+      maxDrops: 1,
+      forcing: [false],
+      calls: []
+    },
+    tlc: { states: 165_155, depth: 24 },
+    fast: false
+  },
+  {
+    name: 'TreeReleaseDrops.cfg',
+    bounds: {
+      ...BASE,
+      releasers: ['a'],
+      maxDrops: 1,
+      forcing: [true],
+      calls: []
+    },
+    tlc: { states: 81_716, depth: 20 },
+    fast: false
   }
 ];
 
@@ -110,5 +170,20 @@ export const TREE_DEEP_CONFIGS: readonly {
       calls: []
     },
     tlc: { states: 846_818, depth: 30 }
+  },
+  {
+    name: 'TreeDeepDrops.cfg',
+    bounds: { ...BASE, maxDrops: 1, forcing: [false] },
+    tlc: { states: 222_284, depth: 23 }
+  },
+  {
+    name: 'TreeDeepDropsUnbound.cfg',
+    bounds: { ...BASE, bound: ['g'], maxDrops: 1 },
+    tlc: { states: 259_034, depth: 23 }
+  },
+  {
+    name: 'TreeDeepDropsKeep.cfg',
+    bounds: { ...BASE, policy: 'keep', maxDrops: 1 },
+    tlc: { states: 394_728, depth: 25 }
   }
 ];

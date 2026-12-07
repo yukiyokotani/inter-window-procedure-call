@@ -172,7 +172,12 @@ The shell adds two inputs that are model actions already: the parent's
 reports `windowClosed` / `transportClosed`). The same pair is fed when a
 popup child's opener closes, and when a `noopener` parent finds its child
 page's Web Lock free for its handshake timeout while `reconnecting` (#82,
-findings 8 and 9). A `connect()` peer (`singleSession`) feeds `dispose`
+findings 8 and 9). The window tree feeds `endNoticed` for a session when
+the other page's Web Lock is granted (`src/tree/lock.ts`): the model's
+`HeartbeatTimeout`, which may fire whenever a peer is connected; for the
+model such a peer is in `Heartbeat` whether or not it pings. The explorer
+checks that `endNoticed` takes the same step as the heartbeat timeout
+wherever that fires. A `connect()` peer (`singleSession`) feeds `dispose`
 when `step` reports `reconnecting`, and reports neither that state nor
 `attemptsExhausted` (finding 12): the session's end and `Dispose`, two model
 actions. The handshake path's `suspend` runs after the `suspend` event and

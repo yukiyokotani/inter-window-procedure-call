@@ -128,6 +128,18 @@ export function step(state: PeerState, event: PeerEvent): StepResult {
       return onTimer(state, event.timer);
     case 'transportClosed':
       return onTransportClosed(state, event.transport);
+    case 'endNoticed': {
+      // HeartbeatTimeout(r), noticed by a released Web Lock instead of a
+      // missing `$/ping` answer: for the model the peer is in `Heartbeat`.
+      const conn = state.conn;
+      if (
+        conn.status !== 'connected' ||
+        conn.session.transport !== event.transport
+      ) {
+        return [state, NO_EFFECTS];
+      }
+      return endSessionNoticed(state, conn);
+    }
     default:
       exhaustive(event);
       return [state, NO_EFFECTS];
@@ -1006,22 +1018,30 @@ function onTimer(state: PeerState, timer: TimerId): StepResult {
       if (conn.status !== 'connected' || state.heartbeat === null) {
         return [state, NO_EFFECTS];
       }
-      const [next, effects] = loseSession(state, conn);
-      return [
-        next,
-        [
-          send(
-            conn.session.transport,
-            notification(ReservedMethod.Bye, { suspended: true })
-          ),
-          ...effects
-        ]
-      ];
+      return endSessionNoticed(state, conn);
     }
     default:
       exhaustive(timer);
       return [state, NO_EFFECTS];
   }
+}
+
+/**
+ * `HeartbeatTimeout(r)`: the other side may merely be slow; `$/bye` with
+ * `suspended: true` makes it end the session too, so the two reconnect.
+ */
+function endSessionNoticed(state: PeerState, conn: Connected): StepResult {
+  const [next, effects] = loseSession(state, conn);
+  return [
+    next,
+    [
+      send(
+        conn.session.transport,
+        notification(ReservedMethod.Bye, { suspended: true })
+      ),
+      ...effects
+    ]
+  ];
 }
 
 /** Not modelled: send a `$/ping` unless one is still unanswered. */

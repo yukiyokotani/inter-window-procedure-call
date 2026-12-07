@@ -44,6 +44,10 @@ export type TreeBounds = {
   readonly targets: readonly Kid[];
   readonly forcing: readonly boolean[];
   readonly calls: readonly Kid[];
+  /** Children whose edge either side may release (`Releasers`). */
+  readonly releasers?: readonly Kid[];
+  /** Session drops between live pages (`MaxDrops`). */
+  readonly maxDrops?: number;
 };
 
 export type TreeStep = (state: TreeState, event: TreeEvent) => TreeStepResult;
@@ -51,15 +55,24 @@ export type TreeStep = (state: TreeState, event: TreeEvent) => TreeStepResult;
 /**
  * Environment mutants: what the shell, not `treeStep`, would get wrong
  * (the model's `MutantOpenWhileHeld`, `MutantDropCalls`,
- * `MutantNoOrphanTimer`).
+ * `MutantNoOrphanTimer`, `MutantDropIsEnd`, `MutantNoGiveUp`,
+ * `MutantReleaseCloses`).
  */
-export type TreeShellMutant = 'openWhileHeld' | 'dropCalls' | 'noOrphanTimer';
+export type TreeShellMutant =
+  | 'openWhileHeld'
+  | 'dropCalls'
+  | 'noOrphanTimer'
+  | 'dropIsEnd'
+  | 'noGiveUp'
+  | 'releaseCloses';
 
 export const TREE_INVARIANTS = [
   'RefusalClosesNothing',
   'NoUnaskedClose',
   'ClosingSetOnly',
   'LeavesFirst',
+  'ReleaseRespected',
+  'NoCloseWhileReachable',
   'Conformance'
 ] as const;
 export const TREE_LIVENESS = [
@@ -68,7 +81,9 @@ export const TREE_LIVENESS = [
   'RequestCompletes',
   'HeldReleased',
   'OrphanResolves',
-  'ForcedCloseCloses'
+  'ForcedCloseCloses',
+  'EdgeConverges',
+  'ReleaseReaches'
 ] as const;
 export type TreeProperty =
   | (typeof TREE_INVARIANTS)[number]
@@ -111,7 +126,15 @@ export type TreeReport = {
 type St = 'unborn' | 'live' | 'reloading' | 'gone';
 type Note = 'none' | 'gone' | 'reload';
 type Cd = 'idle' | 'pending' | 'settled';
-type Phase = 'none' | 'asking' | 'closing' | 'aborted' | 'done' | 'dead';
+type Phase =
+  | 'none'
+  | 'asking'
+  | 'closing'
+  | 'aborted'
+  | 'done'
+  | 'dead'
+  | 'released';
+type Link = 'up' | 'down';
 
 export type World = {
   readonly st: Readonly<Record<Win, St>>;
@@ -129,6 +152,9 @@ export type World = {
   readonly note: Readonly<Record<Kid, Note>>;
   readonly down: Readonly<Record<Kid, readonly TreeMessage[]>>;
   readonly up: Readonly<Record<Kid, readonly TreeMessage[]>>;
+  /** The edge's session (E4). */
+  readonly link: Readonly<Record<Kid, Link>>;
+  readonly drops: number;
   readonly cd: Readonly<Record<Kid, Cd>>;
   /** Per request (index k - 1). */
   readonly phase: readonly Phase[];
@@ -138,6 +164,10 @@ export type World = {
   /** Armed timers: windows whose adopt timer runs; requests whose give-up runs. */
   readonly adopt: readonly Kid[];
   readonly giveUp: readonly number[];
+  /** Children whose give-up timer on their parent runs. */
+  readonly parentGiveUp: readonly Kid[];
+  /** Children whose parent's give-up timer on them runs. */
+  readonly childGiveUp: readonly Kid[];
   // Ghosts
   readonly closedBy: Readonly<Record<Win, number>>;
   readonly cause: Readonly<Record<Win, number>>;
@@ -145,6 +175,11 @@ export type World = {
   readonly skipped: readonly (readonly Win[])[];
   readonly refusing: readonly (readonly Win[])[];
   readonly early: boolean;
+  readonly freed: Readonly<Record<Kid, boolean>>;
+  readonly gaveUp: Readonly<Record<Kid, boolean>>;
+  readonly cut: Readonly<Record<Kid, boolean>>;
+  /** Model `rel`: the parent page that released the child, plus one (0: none). */
+  readonly rel: Readonly<Record<Kid, number>>;
 };
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -159,6 +194,8 @@ type Draft = {
   note: Record<Kid, Note>;
   down: Record<Kid, TreeMessage[]>;
   up: Record<Kid, TreeMessage[]>;
+  link: Record<Kid, Link>;
+  drops: number;
   cd: Record<Kid, Cd>;
   phase: Phase[];
   target: (Kid | '-')[];
@@ -166,12 +203,18 @@ type Draft = {
   forced: boolean[];
   adopt: Kid[];
   giveUp: number[];
+  parentGiveUp: Kid[];
+  childGiveUp: Kid[];
   closedBy: Record<Win, number>;
   cause: Record<Win, number>;
   consent: Win[][];
   skipped: Win[][];
   refusing: Win[][];
   early: boolean;
+  freed: Record<Kid, boolean>;
+  gaveUp: Record<Kid, boolean>;
+  cut: Record<Kid, boolean>;
+  rel: Record<Kid, number>;
 };
 
 function draft(w: World): Draft {
@@ -193,6 +236,8 @@ function draft(w: World): Draft {
     note: { ...w.note },
     down: kids(w.down),
     up: kids(w.up),
+    link: { ...w.link },
+    drops: w.drops,
     cd: { ...w.cd },
     phase: [...w.phase],
     target: [...w.target],
@@ -200,12 +245,18 @@ function draft(w: World): Draft {
     forced: [...w.forced],
     adopt: [...w.adopt],
     giveUp: [...w.giveUp],
+    parentGiveUp: [...w.parentGiveUp],
+    childGiveUp: [...w.childGiveUp],
     closedBy: { ...w.closedBy },
     cause: { ...w.cause },
     consent: w.consent.map((s) => [...s]),
     skipped: w.skipped.map((s) => [...s]),
     refusing: w.refusing.map((s) => [...s]),
-    early: w.early
+    early: w.early,
+    freed: { ...w.freed },
+    gaveUp: { ...w.gaveUp },
+    cut: { ...w.cut },
+    rel: { ...w.rel }
   };
 }
 
@@ -235,6 +286,8 @@ export function explore(options: TreeExploreOptions): TreeReport {
   const kidsOf = (w: Win): Kid[] => KIDS.filter((c) => PAR[c] === w);
   const REQ = Array.from({ length: b.maxRequests }, (_, i) => i + 1);
   const isBound = (c: Kid): boolean => b.bound.includes(c);
+  const releasers = b.releasers ?? [];
+  const maxDrops = b.maxDrops ?? 0;
 
   // --- the model's variables, read from a world ----------------------------
 
@@ -248,13 +301,26 @@ export function explore(options: TreeExploreOptions): TreeReport {
     w.tree[x]?.parts[reqId(k)]?.state ?? 'idle';
   const cl = (w: World | Draft, k: number, x: Win): readonly string[] =>
     w.tree[x]?.parts[reqId(k)]?.closeTo ?? [];
-  const linked = (w: World | Draft, c: Kid): boolean =>
+  const sessionUp = (w: World | Draft, c: Kid): boolean =>
+    w.link[c] === 'up' &&
     cv(w, c) === 'up' &&
     w.st[c] === 'live' &&
     w.st[PAR[c]] === 'live' &&
     w.ep[c] === w.page[PAR[c]] &&
-    pv(w, c) &&
     w.ec[c] === w.page[c];
+  const linked = (w: World | Draft, c: Kid): boolean =>
+    sessionUp(w, c) && pv(w, c);
+  /** Model `RelLives(c)`: the page that released c is still the live parent page. */
+  const relLives = (w: World | Draft, c: Kid): boolean =>
+    w.rel[c] === w.page[PAR[c]] + 1 && w.st[PAR[c]] === 'live';
+  /** Model `CanReturn(c)`: c may still connect to its parent's current page. */
+  const canReturn = (w: World | Draft, c: Kid): boolean =>
+    (w.st[c] === 'live' || w.st[c] === 'reloading') &&
+    (cv(w, c) === 'waiting' ||
+      (cv(w, c) === 'up' && w.ep[c] === w.page[PAR[c]]));
+  const settleCall = (d: Draft, c: Kid): void => {
+    if (d.cd[c] === 'pending') d.cd[c] = 'settled';
+  };
   const originLives = (w: World | Draft, k: number): boolean => {
     const t = w.target[k - 1] ?? '-';
     if (t === '-') return false;
@@ -325,8 +391,13 @@ export function explore(options: TreeExploreOptions): TreeReport {
         case 'settle': {
           const k = reqIndex(effect.req);
           const result = effect.result;
-          d.phase[k - 1] =
-            !result.closed && result.reason === 'refused' ? 'aborted' : 'done';
+          d.phase[k - 1] = result.closed
+            ? 'done'
+            : result.reason === 'refused' || result.reason === 'unreachable'
+              ? 'aborted'
+              : result.reason === 'released'
+                ? 'released'
+                : 'done';
           break;
         }
         case 'dropChild': {
@@ -335,21 +406,29 @@ export function explore(options: TreeExploreOptions): TreeReport {
             d.cd[c] = 'settled';
           break;
         }
-        case 'armTimer':
-          if (effect.timer.kind === 'adopt') add(d.adopt, x as Kid);
-          else add(d.giveUp, reqIndex(effect.timer.req));
+        case 'armTimer': {
+          const t = effect.timer;
+          if (t.kind === 'adopt') add(d.adopt, x as Kid);
+          else if (t.kind === 'forcedGiveUp') add(d.giveUp, reqIndex(t.req));
+          else if (t.kind === 'parentGiveUp') add(d.parentGiveUp, x as Kid);
+          else add(d.childGiveUp, t.child as Kid);
           break;
-        case 'clearTimer':
-          if (effect.timer.kind === 'adopt')
-            d.adopt = d.adopt.filter((c) => c !== x);
-          else {
-            const k = reqIndex(effect.timer.req);
+        }
+        case 'clearTimer': {
+          const t = effect.timer;
+          if (t.kind === 'adopt') d.adopt = d.adopt.filter((c) => c !== x);
+          else if (t.kind === 'forcedGiveUp') {
+            const k = reqIndex(t.req);
             d.giveUp = d.giveUp.filter((j) => j !== k);
-          }
+          } else if (t.kind === 'parentGiveUp')
+            d.parentGiveUp = d.parentGiveUp.filter((c) => c !== x);
+          else d.childGiveUp = d.childGiveUp.filter((c) => c !== t.child);
           break;
+        }
         case 'askUser':
         case 'cancelAsk':
         case 'closeSelf':
+        case 'dropParent':
           break;
       }
     }
@@ -384,7 +463,12 @@ export function explore(options: TreeExploreOptions): TreeReport {
       'Cascade',
       'DeliverDown',
       'DeliverUp',
-      'Respond'
+      'Respond',
+      'DeliverUnlink',
+      'DeliverUnlinkUp',
+      'DeliverSync',
+      'ChildGiveUp',
+      'ParentGiveUp'
     ]) {
       group(`${a}(${c})`);
     }
@@ -425,10 +509,12 @@ export function explore(options: TreeExploreOptions): TreeReport {
             ? { ...link, status: 'waiting' }
             : link;
       d.adopt = d.adopt.filter((y) => y !== c);
+      d.parentGiveUp = d.parentGiveUp.filter((y) => y !== c);
     }
     for (const c of kidsOf(x)) {
       d.up[c] = [];
       if (d.cd[c] === 'pending') d.cd[c] = 'settled';
+      d.childGiveUp = d.childGiveUp.filter((y) => y !== c);
     }
     for (const k of REQ) {
       const t = d.target[k - 1] ?? '-';
@@ -491,6 +577,7 @@ export function explore(options: TreeExploreOptions): TreeReport {
         d.tree[c] = initialTreeState();
         d.ep[c] = d.page[p];
         d.ec[c] = d.page[c];
+        d.link[c] = 'up';
         fire(
           d,
           c,
@@ -548,12 +635,29 @@ export function explore(options: TreeExploreOptions): TreeReport {
         fire(d, p, { type: 'childEnded', child: c }, issues);
         push(d, `ParentDetect(${c})`, group(`ParentDetect(${c})`), issues);
       }
-      // Readopt(c)
-      if (cv(w, c) === 'waiting' && w.st[c] === 'live' && w.st[p] === 'live') {
+      // Readopt(c), or (MutantReleaseCloses) the released child's adopt
+      // timer runs out: its next page's session was ended untold.
+      if (
+        shell.has('releaseCloses') &&
+        relLives(w, c) &&
+        cv(w, c) === 'waiting' &&
+        w.st[c] === 'live'
+      ) {
+        const d = draft(w);
+        const issues: Issue[] = [];
+        d.adopt = d.adopt.filter((y) => y !== c);
+        fire(d, c, { type: 'timer', timer: { kind: 'adopt' } }, issues);
+        push(d, `Readopt(${c})`, group(`Readopt(${c})`), issues);
+      } else if (
+        cv(w, c) === 'waiting' &&
+        w.st[c] === 'live' &&
+        w.st[p] === 'live'
+      ) {
         const d = draft(w);
         const issues: Issue[] = [];
         d.ep[c] = d.page[p];
         d.ec[c] = d.page[c];
+        d.link[c] = 'up';
         d.down[c] = [];
         d.up[c] = [];
         if (d.cd[c] === 'pending') d.cd[c] = 'settled';
@@ -608,7 +712,33 @@ export function explore(options: TreeExploreOptions): TreeReport {
       }
       // DeliverDown(c)
       const downHead = w.down[c][0];
-      if (downHead !== undefined && w.st[c] === 'live' && cv(w, c) === 'up') {
+      const reads =
+        downHead !== undefined &&
+        w.st[c] === 'live' &&
+        cv(w, c) === 'up' &&
+        w.link[c] === 'up';
+      // DeliverUnlink(c), DeliverSync(c)
+      if (reads && (downHead.op === 'unlink' || downHead.op === 'sync')) {
+        const d = draft(w);
+        const issues: Issue[] = [];
+        d.down[c] = d.down[c].slice(1);
+        const unlink = downHead.op === 'unlink';
+        if (unlink) d.freed[c] = true;
+        fire(
+          d,
+          c,
+          { type: 'received', from: 'parent', message: downHead },
+          issues
+        );
+        // Freed: nothing more from the parent, no goodbye pending.
+        if (unlink && cv(d, c) !== 'up') {
+          d.down[c] = [];
+          d.note[c] = 'none';
+        }
+        const a = unlink ? 'DeliverUnlink' : 'DeliverSync';
+        push(d, `${a}(${c})`, group(`${a}(${c})`), issues);
+      }
+      if (reads && downHead.op !== 'unlink' && downHead.op !== 'sync') {
         const d = draft(w);
         const issues: Issue[] = [];
         d.down[c] = d.down[c].slice(1);
@@ -635,7 +765,31 @@ export function explore(options: TreeExploreOptions): TreeReport {
       }
       // DeliverUp(c)
       const upHead = w.up[c][0];
-      if (upHead !== undefined && w.st[p] === 'live' && pv(w, c)) {
+      const hears =
+        upHead !== undefined &&
+        w.st[p] === 'live' &&
+        pv(w, c) &&
+        w.link[c] === 'up';
+      // DeliverUnlinkUp(c)
+      if (hears && upHead.op === 'unlink') {
+        const d = draft(w);
+        const issues: Issue[] = [];
+        d.up[c] = [];
+        d.cut[c] = true;
+        fire(
+          d,
+          p,
+          { type: 'received', from: 'child', child: c, message: upHead },
+          issues
+        );
+        push(
+          d,
+          `DeliverUnlinkUp(${c})`,
+          group(`DeliverUnlinkUp(${c})`),
+          issues
+        );
+      }
+      if (hears && upHead.op !== 'unlink') {
         const d = draft(w);
         const issues: Issue[] = [];
         d.up[c] = d.up[c].slice(1);
@@ -651,6 +805,118 @@ export function explore(options: TreeExploreOptions): TreeReport {
           group(`DeliverUp(${c})`),
           issues
         );
+      }
+      // ParentRelease(c): also between the child's pages (T13)
+      if (
+        releasers.includes(c) &&
+        w.st[p] === 'live' &&
+        (pv(w, c) ||
+          (!w.cut[c] && w.st[c] !== 'unborn' && w.ep[c] === w.page[p]))
+      ) {
+        const d = draft(w);
+        const issues: Issue[] = [];
+        d.up[c] = [];
+        d.cut[c] = true;
+        d.rel[c] = w.page[p] + 1;
+        fire(d, p, { type: 'releaseChild', child: c }, issues);
+        push(d, `ParentRelease(${c})`, NONE, issues);
+      }
+      // ForgetRelease(c): the remnant that keeps a release ends
+      if (relLives(w, c) && !canReturn(w, c)) {
+        const d = draft(w);
+        const issues: Issue[] = [];
+        d.rel[c] = 0;
+        fire(d, p, { type: 'childForgotten', child: c }, issues);
+        push(d, `ForgetRelease(${c})`, NONE, issues);
+      }
+      // ChildRelease(c)
+      if (releasers.includes(c) && cv(w, c) === 'up' && w.st[c] === 'live') {
+        const d = draft(w);
+        const issues: Issue[] = [];
+        d.freed[c] = true;
+        d.refusing = d.refusing.map((s) => s.filter((y) => y !== c));
+        d.down[c] = [];
+        d.note[c] = 'none';
+        fire(d, c, { type: 'releaseParent' }, issues);
+        push(d, `ChildRelease(${c})`, NONE, issues);
+      }
+      // Drop(c)
+      if (w.drops < maxDrops && sessionUp(w, c)) {
+        const d = draft(w);
+        const issues: Issue[] = [];
+        d.drops += 1;
+        d.link[c] = 'down';
+        d.down[c] = [];
+        d.up[c] = [];
+        settleCall(d, c);
+        if (shell.has('dropIsEnd')) {
+          fire(d, c, { type: 'parentEnded', goodbye: 'gone' }, issues);
+        } else {
+          fire(d, c, { type: 'parentSession', up: false }, issues);
+        }
+        fire(d, p, { type: 'childSession', child: c, up: false }, issues);
+        push(d, `Drop(${c})`, NONE, issues);
+      }
+      // Reconnect(c)
+      if (
+        w.link[c] === 'down' &&
+        cv(w, c) === 'up' &&
+        w.st[c] === 'live' &&
+        w.st[p] === 'live' &&
+        w.ep[c] === w.page[p] &&
+        w.ec[c] === w.page[c]
+      ) {
+        const d = draft(w);
+        const issues: Issue[] = [];
+        d.link[c] = 'up';
+        d.down[c] = [];
+        d.up[c] = [];
+        fire(d, p, { type: 'childSession', child: c, up: true }, issues);
+        fire(d, c, { type: 'parentSession', up: true }, issues);
+        push(d, `Reconnect(${c})`, NONE, issues);
+      }
+      // ChildGiveUp(c)
+      if (
+        !shell.has('noGiveUp') &&
+        w.link[c] === 'down' &&
+        cv(w, c) === 'up' &&
+        w.st[c] === 'live'
+      ) {
+        const d = draft(w);
+        const issues: Issue[] = [];
+        if (!w.parentGiveUp.includes(c)) {
+          issues.push([
+            'Conformance',
+            `${c} holds an unreachable parent with no timer`
+          ]);
+        }
+        d.parentGiveUp = d.parentGiveUp.filter((y) => y !== c);
+        d.gaveUp[c] = true;
+        d.note[c] = 'none';
+        d.down[c] = [];
+        fire(d, c, { type: 'timer', timer: { kind: 'parentGiveUp' } }, issues);
+        push(d, `ChildGiveUp(${c})`, group(`ChildGiveUp(${c})`), issues);
+      }
+      // ParentGiveUp(c)
+      if (!shell.has('noGiveUp') && w.link[c] === 'down' && pv(w, c)) {
+        const d = draft(w);
+        const issues: Issue[] = [];
+        if (!w.childGiveUp.includes(c)) {
+          issues.push([
+            'Conformance',
+            `${p} holds unreachable ${c} with no timer`
+          ]);
+        }
+        d.childGiveUp = d.childGiveUp.filter((y) => y !== c);
+        d.cut[c] = true;
+        d.up[c] = [];
+        fire(
+          d,
+          p,
+          { type: 'timer', timer: { kind: 'childGiveUp', child: c } },
+          issues
+        );
+        push(d, `ParentGiveUp(${c})`, group(`ParentGiveUp(${c})`), issues);
       }
     }
 
@@ -702,7 +968,11 @@ export function explore(options: TreeExploreOptions): TreeReport {
       // Request(k, t, f)
       if (w.phase[k - 1] === 'none' && (k === 1 || w.phase[k - 2] !== 'none')) {
         for (const t of b.targets) {
-          if (!KIDS.includes(t) || !linked(w, t)) continue;
+          if (!KIDS.includes(t)) continue;
+          // Also while the session is down: Reconnect re-sends it.
+          const hung =
+            w.link[t] === 'down' && pv(w, t) && w.st[PAR[t]] === 'live';
+          if (!linked(w, t) && !hung) continue;
           for (const f of b.forcing) {
             const d = draft(w);
             const issues: Issue[] = [];
@@ -747,7 +1017,10 @@ export function explore(options: TreeExploreOptions): TreeReport {
             cl(w, k, x).some((e) => {
               const c = e as Kid;
               return (
-                w.st[c] === 'live' && cv(w, c) === 'up' && w.ep[c] === w.page[x]
+                w.st[c] === 'live' &&
+                cv(w, c) === 'up' &&
+                w.ep[c] === w.page[x] &&
+                !w.cut[c]
               );
             });
           d.st[x] = 'gone';
@@ -831,6 +1104,35 @@ export function explore(options: TreeExploreOptions): TreeReport {
         'LeavesFirst',
         'a window closed before a child it told to close'
       ]);
+    for (const c of KIDS) {
+      if (w.freed[c] && cv(w, c) === 'lost') {
+        issues.push(['ReleaseRespected', `released ${c} is lost`]);
+      }
+      if (relLives(w, c) && !w.gaveUp[c] && cv(w, c) === 'lost') {
+        issues.push([
+          'ReleaseRespected',
+          `${c} is lost while the page that released it lives`
+        ]);
+      }
+      if (
+        cv(w, c) === 'lost' &&
+        w.st[PAR[c]] === 'live' &&
+        w.ep[c] === w.page[PAR[c]] &&
+        !w.gaveUp[c]
+      ) {
+        issues.push([
+          'NoCloseWhileReachable',
+          `${c} is lost while its parent's page lives`
+        ]);
+      }
+      // The code's view of the session agrees with the edge's.
+      if (cv(w, c) === 'up' && w.st[c] === 'live') {
+        const parent = w.tree[c]?.parent;
+        if ((parent?.reachable !== false) !== (w.link[c] === 'up')) {
+          issues.push(['Conformance', `${c}: reachable disagrees with link`]);
+        }
+      }
+    }
     // The code decides what the model enables, no more, no less.
     for (const x of W) {
       const tree = w.tree[x];
@@ -868,7 +1170,7 @@ export function explore(options: TreeExploreOptions): TreeReport {
       name: 'CascadeCloses',
       label: c,
       p: (w) => w.st[PAR[c]] === 'gone' && w.st[c] !== 'unborn',
-      q: (w) => w.st[c] === 'gone'
+      q: (w) => w.st[c] === 'gone' || w.freed[c]
     });
   }
   for (const c of KIDS) {
@@ -884,13 +1186,35 @@ export function explore(options: TreeExploreOptions): TreeReport {
       p: (w) => cv(w, c) === 'waiting' && w.st[c] === 'live',
       q: (w) => cv(w, c) !== 'waiting' || w.st[c] !== 'live'
     });
+    live.push({
+      name: 'ReleaseReaches',
+      label: c,
+      p: (w) => relLives(w, c) && w.st[c] === 'live',
+      q: (w) =>
+        w.freed[c] ||
+        w.gaveUp[c] ||
+        cv(w, c) === 'none' ||
+        w.st[c] !== 'live' ||
+        !relLives(w, c)
+    });
+    live.push({
+      name: 'EdgeConverges',
+      label: c,
+      p: (w) => w.link[c] === 'down',
+      q: (w) =>
+        w.link[c] === 'up' ||
+        (!pv(w, c) && !(cv(w, c) === 'up' && w.st[c] === 'live'))
+    });
   }
   for (const k of REQ) {
     live.push({
       name: 'RequestCompletes',
       label: String(k),
       p: (w) => w.phase[k - 1] === 'asking' || w.phase[k - 1] === 'closing',
-      q: (w) => ['aborted', 'done', 'dead'].includes(w.phase[k - 1] ?? 'none')
+      q: (w) =>
+        ['aborted', 'done', 'dead', 'released'].includes(
+          w.phase[k - 1] ?? 'none'
+        )
     });
     for (const x of W) {
       live.push({
@@ -908,7 +1232,14 @@ export function explore(options: TreeExploreOptions): TreeReport {
         (w.phase[k - 1] === 'closing' || w.phase[k - 1] === 'done'),
       q: (w) => {
         const t = w.target[k - 1] ?? '-';
-        return t !== '-' && (w.st[t] === 'gone' || !originLives(w, k));
+        return (
+          t !== '-' &&
+          (w.st[t] === 'gone' ||
+            !originLives(w, k) ||
+            w.phase[k - 1] === 'released' ||
+            w.freed[t] ||
+            w.gaveUp[t])
+        );
       }
     });
   }
@@ -1044,6 +1375,8 @@ function initialWorld(requests: number): World {
     note: perKid(() => 'none' as const),
     down: perKid(() => []),
     up: perKid(() => []),
+    link: perKid(() => 'up' as const),
+    drops: 0,
     cd: perKid(() => 'idle' as const),
     phase: Array.from({ length: requests }, () => 'none' as const),
     target: Array.from({ length: requests }, () => '-' as const),
@@ -1051,16 +1384,24 @@ function initialWorld(requests: number): World {
     forced: Array.from({ length: requests }, () => false),
     adopt: [],
     giveUp: [],
+    parentGiveUp: [],
+    childGiveUp: [],
     closedBy: perWin(() => 0),
     cause: perWin(() => 0),
     consent: Array.from({ length: requests }, () => []),
     skipped: Array.from({ length: requests }, () => []),
     refusing: Array.from({ length: requests }, () => []),
-    early: false
+    early: false,
+    freed: perKid(() => false),
+    gaveUp: perKid(() => false),
+    cut: perKid(() => false),
+    rel: perKid(() => 0)
   };
 }
 
 function describe(m: TreeMessage): string {
+  if (m.op === 'unlink') return 'unlink';
+  if (m.op === 'sync') return `sync ${m.reqs.join(',')}`;
   return `${m.op} ${m.req}`;
 }
 
@@ -1083,7 +1424,12 @@ export function modelKey(
     w.st[c] === 'live'
       ? (w.tree[c]?.parent?.status ?? 'none')
       : (w.held[c]?.status ?? 'none');
-  const msg = (m: TreeMessage): string => `${m.req}:${m.op}`;
+  const msg = (m: TreeMessage): string =>
+    m.op === 'unlink'
+      ? 'unlink'
+      : m.op === 'sync'
+        ? `sync:${[...m.reqs].sort().join(',')}`
+        : `${m.req}:${m.op}`;
   const sorted = (xs: readonly string[]): string[] => [...xs].sort();
   return JSON.stringify([
     W.map((x) => w.st[x]),
@@ -1096,6 +1442,8 @@ export function modelKey(
     KIDS.map((c) => w.note[c]),
     KIDS.map((c) => w.down[c].map(msg)),
     KIDS.map((c) => w.up[c].map(msg)),
+    KIDS.map((c) => w.link[c]),
+    w.drops,
     w.phase,
     w.target,
     w.opage,
@@ -1110,7 +1458,11 @@ export function modelKey(
     w.consent.map((s) => sorted(s)),
     w.skipped.map((s) => sorted(s)),
     w.refusing.map((s) => sorted(s)),
-    w.early
+    w.early,
+    KIDS.map((c) => w.freed[c]),
+    KIDS.map((c) => w.gaveUp[c]),
+    KIDS.map((c) => w.cut[c]),
+    KIDS.map((c) => w.rel[c])
   ]);
 }
 

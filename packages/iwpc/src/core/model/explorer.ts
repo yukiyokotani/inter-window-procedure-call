@@ -940,6 +940,7 @@ export function explore(options: ExploreOptions): Report {
           default:
             break;
         }
+        if (timer.kind === 'heartbeatTimeout') sameAsEndNoticed(w, r);
         const d = draft(w);
         d.timers[r] = d.timers[r].filter((k) => k !== key);
         if (timer.kind === 'connectRetry') d.sends += 1;
@@ -1581,6 +1582,29 @@ function timerKeys(effects: readonly PeerEffect[]): string[] {
   return effects
     .flatMap((e) => (e.type === 'armTimer' ? [timerKey(e.timer)] : []))
     .sort();
+}
+
+/**
+ * `endNoticed` (a released Web Lock) is the model's `HeartbeatTimeout` too:
+ * wherever the timer fires, the event must take the same step.
+ */
+function sameAsEndNoticed(
+  w: { parent: PeerState; child: PeerState },
+  r: R
+): void {
+  const state = stateOf(w, r);
+  const transport = currentTransport(state);
+  if (transport === null) return;
+  const timer = step(state, {
+    type: 'timer',
+    timer: { kind: 'heartbeatTimeout' }
+  });
+  const noticed = step(state, { type: 'endNoticed', transport });
+  if (JSON.stringify(timer) !== JSON.stringify(noticed)) {
+    throw new Error(
+      `endNoticed and the heartbeat timeout differ for the ${r === PARENT ? 'parent' : 'child'}`
+    );
+  }
 }
 
 function parseTimerKey(key: string): TimerId | undefined {

@@ -166,6 +166,61 @@ const goneBlocks: TreeStep = (state, event): TreeStepResult => {
   return [{ ...next, parts }, kept];
 };
 
+/** MutantReleaseIgnored: a child reads its release but keeps its parent. */
+const releaseIgnored: TreeStep = (state, event) => {
+  if (
+    event.type === 'received' &&
+    event.from === 'parent' &&
+    event.message.op === 'unlink'
+  ) {
+    return [state, []];
+  }
+  return treeStep(state, event);
+};
+
+/**
+ * MutantReleaseForgotten: a page that released a child between the child's
+ * pages takes the next page back.
+ */
+const releaseForgotten: TreeStep = (state, event) => {
+  if (event.type === 'childLinked') {
+    const link = state.children[event.child];
+    if (link?.released === true) {
+      const { released: _released, ...rest } = link;
+      const children = { ...state.children, [event.child]: rest };
+      return treeStep({ ...state, children }, event);
+    }
+  }
+  return treeStep(state, event);
+};
+
+/**
+ * MutantReleaseUnsaid: a page that released a child while its session was
+ * down says nothing when the session is back.
+ */
+const releaseUnsaid: TreeStep = (state, event) => {
+  if (
+    event.type === 'childSession' &&
+    event.up &&
+    state.children[event.child]?.linked === false
+  ) {
+    const [next, effects] = treeStep(state, event);
+    return [
+      next,
+      effects.filter(
+        (e) =>
+          !(
+            e.type === 'send' &&
+            e.to === 'child' &&
+            e.child === event.child &&
+            e.message.op === 'unlink'
+          )
+      )
+    ];
+  }
+  return treeStep(state, event);
+};
+
 export const TREE_MUTANTS: readonly TreeMutant[] = [
   {
     name: 'MutantPartialClose',
@@ -232,5 +287,63 @@ export const TREE_MUTANTS: readonly TreeMutant[] = [
     property: 'ForcedCloseCloses',
     bounds: { ...BASE, reloaders: ['a'], maxReloads: 1, forcing: [true] },
     options: { step: forcedEndsWithPage }
+  },
+  {
+    name: 'MutantReleaseIgnored',
+    property: 'ReleaseRespected',
+    bounds: { ...BASE, maxReloads: 1, maxRequests: 0, releasers: ['a'] },
+    options: { step: releaseIgnored }
+  },
+  {
+    name: 'MutantReleaseForgotten',
+    property: 'ReleaseReaches',
+    bounds: {
+      ...BASE,
+      reloaders: ['a'],
+      maxReloads: 1,
+      enders: [],
+      maxRequests: 0,
+      releasers: ['a']
+    },
+    options: { step: releaseForgotten }
+  },
+  {
+    name: 'MutantReleaseUnsaid',
+    property: 'ReleaseReaches',
+    bounds: {
+      ...BASE,
+      reloaders: [],
+      maxReloads: 0,
+      enders: [],
+      maxRequests: 0,
+      releasers: ['a'],
+      maxDrops: 1
+    },
+    options: { step: releaseUnsaid }
+  },
+  {
+    name: 'MutantReleaseCloses',
+    property: 'ReleaseRespected',
+    bounds: {
+      ...BASE,
+      reloaders: ['a'],
+      maxReloads: 1,
+      enders: [],
+      maxRequests: 0,
+      releasers: ['a']
+    },
+    options: { shell: ['releaseCloses'] }
+  },
+  {
+    name: 'MutantDropIsEnd',
+    property: 'NoCloseWhileReachable',
+    bounds: { ...BASE, maxReloads: 1, maxRequests: 0, maxDrops: 1 },
+    options: { shell: ['dropIsEnd'] }
+  },
+  {
+    name: 'MutantNoGiveUp',
+    property: 'EdgeConverges',
+    bounds: { ...BASE, maxReloads: 1, maxRequests: 0, maxDrops: 1 },
+    options: { shell: ['noGiveUp'] }
   }
 ];

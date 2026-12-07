@@ -4,13 +4,23 @@ import { renderToString } from 'react-dom/server';
 import * as v from 'valibot';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { useBus, useBusListener, useIwpc, useParent, usePeerState } from '.';
+import {
+  useBus,
+  useBusListener,
+  useChildren,
+  useCloseGuard,
+  useIwpc,
+  useParent,
+  usePeerState,
+  useWindowTree
+} from '.';
 import { defineContract, implement } from '../contract';
 import { createIwpc } from '../iwpc';
 import type { Iwpc } from '../iwpc';
 import type { Peer, PeerStatus, StateListener } from '../peer';
 import {
   fakePeer as scriptedPeer,
+  fakeTree,
   pendingParent,
   tick
 } from '../test-helpers/binding';
@@ -345,11 +355,9 @@ describe('#82: server render, disposed instances and the bus', () => {
     late.unmount();
   });
 
-  // Finding 20(5): `iwpc.bus()` opens a channel of its own per call, so two
-  // buses of one name in one window hear each other, against "a window does
-  // not receive its own emits". The fix belongs in the core (one channel
-  // per name per instance); when it lands this test passes and `.fails`
-  // must go.
+  // #82 finding 20(5): the `bus()` calls of one `Iwpc` with one name share
+  // one channel, so two components of one window that each open the bus do
+  // not hear each other: a window does not receive its own emits.
   it('an emit does not reach a listener of another component in the same window', async () => {
     const iwpc = createIwpc(window);
     const received: number[] = [];
@@ -367,5 +375,97 @@ describe('#82: server render, disposed instances and the bus', () => {
       b.unmount();
       iwpc.dispose();
     }
+  });
+});
+
+describe('the window tree (#73)', () => {
+  it('useChildren re-renders when a child joins or leaves, [] without an instance', () => {
+    const fake = fakeTree();
+    const { result, rerender, unmount } = renderHook(
+      ({ iwpc }: { iwpc: Iwpc | null }) => useChildren(iwpc),
+      { initialProps: { iwpc: null as Iwpc | null } }
+    );
+    expect(result.current).toEqual([]);
+    rerender({ iwpc: fake.iwpc });
+    act(() => fake.setChildren(['a', 'b']));
+    expect(result.current.map((c) => c.windowId)).toEqual(['a', 'b']);
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('useWindowTree reports a rejected tree() to the latest onError (#95 review, B4, B5)', async () => {
+    const listeners = new Set<() => void>();
+    const failing = {
+      tree: () => Promise.reject(new Error('disposed')),
+      onChildrenChange: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      }
+    } as unknown as Pick<Iwpc, 'tree' | 'onChildrenChange'>;
+    const first = vi.fn();
+    const second = vi.fn();
+    const { rerender, unmount } = renderHook(
+      ({ onError }: { onError: (error: unknown) => void }) =>
+        useWindowTree(failing, { onError }),
+      { initialProps: { onError: first } }
+    );
+    await waitFor(() => expect(first).toHaveBeenCalledTimes(1));
+    rerender({ onError: second });
+    // The same source asks again: the new onError hears it, not the old.
+    act(() => {
+      for (const listener of [...listeners]) listener();
+    });
+    await waitFor(() => expect(second).toHaveBeenCalledTimes(1));
+    expect(first).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it('useWindowTree shows the latest answer', async () => {
+    const fake = fakeTree();
+    const { result, unmount } = renderHook(() => useWindowTree(fake.iwpc), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <StrictMode>{children}</StrictMode>
+      )
+    });
+    await waitFor(() => expect(result.current?.windowId).toBe('root'));
+    act(() => fake.setChildren(['a']));
+    await waitFor(() =>
+      expect(result.current?.children.map((c) => c.windowId)).toEqual(['a'])
+    );
+    unmount();
+    expect(fake.childListeners.size).toBe(0);
+  });
+
+  it('useCloseGuard asks the latest guard while mounted, under StrictMode', async () => {
+    const fake = fakeTree();
+    const { rerender, unmount } = renderHook(
+      ({ dirty }: { dirty: boolean }) => useCloseGuard(fake.iwpc, () => !dirty),
+      {
+        initialProps: { dirty: true },
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <StrictMode>{children}</StrictMode>
+        )
+      }
+    );
+    expect(fake.guards.size).toBe(1);
+    expect(await fake.ask()).toBe(false);
+    rerender({ dirty: false });
+    expect(await fake.ask()).toBe(true);
+    unmount();
+    expect(fake.guards.size).toBe(0);
+  });
+
+  it('renders [] and undefined on the server, adding no guard', () => {
+    const fake = fakeTree();
+    function View() {
+      const children = useChildren(fake.iwpc);
+      const tree = useWindowTree(fake.iwpc);
+      useCloseGuard(fake.iwpc, () => false);
+      return (
+        <p>{`${children.length} ${tree === undefined ? 'undefined' : 'tree'}`}</p>
+      );
+    }
+    expect(renderToString(<View />)).toContain('0 undefined');
+    expect(fake.guards.size).toBe(0);
   });
 });

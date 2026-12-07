@@ -224,7 +224,7 @@ describe('connectionClaim: one live page per noopener connection (#39)', () => {
     a.release();
     await Promise.resolve();
     await Promise.resolve();
-    expect(held.has('iwpc-connection:iwpc:X')).toBe(false);
+    expect(held.has('iwpc:connection:iwpc:X')).toBe(false);
     expect(await b.take()).toBe(true);
   });
 
@@ -316,6 +316,27 @@ describe('watchConnectionLock: a noopener parent notices its child page is gone 
     await vi.advanceTimersByTimeAsync(2_000);
     expect(gone).toBe(0);
     await vi.advanceTimersByTimeAsync(1_000);
+    expect(gone).toBe(1);
+  });
+
+  it('free polls of earlier reconnects do not add up (a run of quick reloads)', async () => {
+    vi.useFakeTimers();
+    let episode = 0;
+    let gone = 0;
+    watchConnectionLock(lockedHost(new Set()), 'iwpc', 'X', {
+      active: () => true,
+      episode: () => episode,
+      grace: 3_000,
+      onGone: () => (gone += 1)
+    });
+    // Each poll lands in another reconnect, between a page and the next.
+    for (let i = 0; i < 10; i++) {
+      episode += 1;
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(gone).toBe(0);
+    // One reconnect free for the whole grace: gone.
+    await vi.advanceTimersByTimeAsync(3_000);
     expect(gone).toBe(1);
   });
 

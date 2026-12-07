@@ -20,6 +20,7 @@ import { defineContract, implement } from './contract';
 import type { ContractDefinition, Implementation } from './contract';
 import {
   IwpcAbortError,
+  IwpcClosingError,
   IwpcDisposedError,
   IwpcHandshakeError
 } from './errors';
@@ -28,7 +29,109 @@ import { createPeer } from './peer';
 import type { HeartbeatOptions, Peer, PeerHandle } from './peer';
 import { checkDuration, checkHeartbeat } from './peer';
 import type { Transport } from './transport';
+import {
+  DEFAULT_ADOPT_TIMEOUT,
+  TreeShell,
+  adoptBeacon,
+  clampDelay,
+  isAdoptBeacon
+} from './tree/shell';
+import type { ChildEdgeOptions, KeptChild } from './tree/shell';
+import type {
+  ChildInfo,
+  CloseGuard,
+  CloseResult,
+  CloseWindowOptions,
+  KeptWindow,
+  Lifetime,
+  ParentReloadPolicy,
+  WindowId,
+  WindowNode
+} from './tree/types';
 import { createEpoch } from './wire';
+
+/**
+ * A `noopener` child's page, watched by its connection's Web Lock while
+ * its peer is `reconnecting`: gone if the lock stays free for `grace` ms
+ * of one reconnect (#82, finding 8).
+ */
+function watchChildLock<R extends ContractDefinition>(
+  host: Window,
+  channel: string,
+  connectionId: string,
+  handle: PeerHandle<R>,
+  grace: number
+): () => void {
+  let episode = 0;
+  const off = handle.peer.onStateChange((state) => {
+    if (state === 'reconnecting') episode += 1;
+  });
+  const stop = watchConnectionLock(host, channel, connectionId, {
+    active: () => handle.peer.state === 'reconnecting',
+    episode: () => episode,
+    grace,
+    onGone: () => handle.gone('windowClosed')
+  });
+  return () => {
+    off();
+    stop();
+  };
+}
+
+/** `promise`, or the error `late()` gives once `ms` have passed first. */
+function within<T>(
+  promise: Promise<T>,
+  ms: number,
+  late: () => Error
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(late()), clampDelay(ms));
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
+/**
+ * The `iframe` (or `frame`) element of `target` in `root`, looking into
+ * open shadow roots too; `null` if there is none.
+ */
+function frameOf(
+  root: Document | ShadowRoot | undefined,
+  target: Window
+): HTMLIFrameElement | null {
+  // A host with no document (a test double, a worker-like global).
+  if (root === undefined || root === null) return null;
+  try {
+    // Same-origin: the window knows its element (in any shadow root).
+    const own = target.frameElement as HTMLIFrameElement | null;
+    const doc = root.nodeType === 9 ? root : root.ownerDocument;
+    if (own !== null && own.ownerDocument === doc) return own;
+  } catch {
+    // Cross-origin: search.
+  }
+  for (const element of Array.from(root.querySelectorAll('*'))) {
+    if (
+      (element.localName === 'iframe' || element.localName === 'frame') &&
+      (element as HTMLIFrameElement).contentWindow === target
+    ) {
+      return element as HTMLIFrameElement;
+    }
+    const shadow = element.shadowRoot;
+    if (shadow !== null) {
+      const found = frameOf(shadow, target);
+      if (found !== null) return found;
+    }
+  }
+  return null;
+}
 
 /**
  * Contracts and implementations are typed as checked, but JavaScript callers
@@ -64,6 +167,10 @@ function checkConnection(
   checkDuration(connection.timeout, 'timeout');
   checkDuration(connection.handshakeTimeout, 'handshakeTimeout');
   checkHeartbeat(connection.heartbeat);
+  checkDuration(
+    (connection as { readonly adoptTimeout?: unknown }).adoptTimeout,
+    'adoptTimeout'
+  );
 }
 
 export interface IwpcOptions<
@@ -91,6 +198,38 @@ export interface IwpcOptions<
    * without running its handler. Default 10 000.
    */
   readonly maxConcurrentHandlers?: number | undefined;
+  /**
+   * Asked when this window's parent (or this window itself, through
+   * `iwpc.closeWindow()`) asks this window's closing set to close. Return
+   * `false` to refuse: then nothing closes. Not asked for a forced close.
+   * More guards: `iwpc.addCloseGuard`.
+   */
+  readonly onCloseRequest?: CloseGuard | undefined;
+  /**
+   * How long this window's close guards may take, in ms; no answer in time
+   * is a refusal. A request's own `timeout` overrides it. Default 10 000.
+   */
+  readonly closeRequestTimeout?: number | undefined;
+}
+
+/** Where a child sits in the window tree (`open()` and `attach()`). */
+export interface TreeOptions {
+  /**
+   * `'bound'`: the child closes when this page ends for good, and its
+   * closing set is closed with this window's. `'detached'`: it outlives
+   * this page and becomes a root. Default `'bound'` for `open()`,
+   * `'detached'` for `attach()`.
+   */
+  readonly lifetime?: Lifetime | undefined;
+  /**
+   * What this page's reload does to a bound child. `'close'` (default): it
+   * closes, as if this page closed. `'keep'`: it waits up to
+   * `adoptTimeout` for this tab's next page to call `iwpc.adopt()`. An
+   * `iframe` ends with this page whatever the policy.
+   */
+  readonly onParentReload?: ParentReloadPolicy | undefined;
+  /** `'keep'`: how long the child waits for this tab, in ms. Default 10 000. */
+  readonly adoptTimeout?: number | undefined;
 }
 
 export interface ConnectionOptions<R extends ContractDefinition> {
@@ -111,9 +250,8 @@ export interface ConnectionOptions<R extends ContractDefinition> {
   readonly signal?: AbortSignal | undefined;
 }
 
-export interface OpenOptions<
-  R extends ContractDefinition
-> extends ConnectionOptions<R> {
+export interface OpenOptions<R extends ContractDefinition>
+  extends ConnectionOptions<R>, TreeOptions {
   /** `window.open` target. Default `'_blank'`. */
   readonly target?: string | undefined;
   readonly width?: number | undefined;
@@ -133,9 +271,8 @@ export interface OpenOptions<
   readonly origin?: string | undefined;
 }
 
-export interface AttachOptions<
-  R extends ContractDefinition
-> extends ConnectionOptions<R> {
+export interface AttachOptions<R extends ContractDefinition>
+  extends ConnectionOptions<R>, TreeOptions {
   /** The attached window's origin. Default: this window's origin. */
   readonly origin?: string | undefined;
   /**
@@ -216,8 +353,52 @@ export interface Iwpc {
   ): Promise<Peer<R>>;
   /** A validated broadcast bus shared by every same-origin window that opens `name`. */
   bus<C extends BusContract>(name: string, contract: C): Bus<C>;
-  /** Closes every peer (sending `$/bye`) and bus. Also done on `pagehide`. */
+  /**
+   * Closes every peer (sending `$/bye`) and bus. Its tree edges are
+   * released first: children become roots (with their own subtrees) and
+   * this window leaves its parent; no window closes. On `pagehide` the
+   * same happens without the release: bound children close (T1).
+   */
   dispose(): void;
+
+  /** This window's id in the window tree (kept across reloads of this tab). */
+  readonly windowId: WindowId;
+  /** The ids from the root to this window. */
+  readonly path: readonly WindowId[];
+  /** The children of this window that are connected and joined the tree. */
+  readonly children: readonly ChildInfo[];
+  /** Called with the new list whenever `children` changes; returns an unsubscribe function. */
+  onChildrenChange(
+    listener: (children: readonly ChildInfo[]) => void
+  ): () => void;
+  /**
+   * The subtree below this window, asked of every child (each level waits
+   * a little less than the one above it). Default timeout 2 000 ms.
+   */
+  tree(options?: {
+    readonly timeout?: number | undefined;
+  }): Promise<WindowNode>;
+  /**
+   * Closes this window and its bound descendants, as its parent's
+   * `peer.closeWindow()` would: asks them first (unless `force`), and any
+   * refusal closes nothing. A window with no parent asks its own closing
+   * set. A window not opened by script cannot close itself; it is
+   * disposed and stays open.
+   */
+  closeWindow(options?: CloseWindowOptions): Promise<CloseResult>;
+  /** Adds a close guard (see `onCloseRequest`); returns a function that removes it. */
+  addCloseGuard(guard: CloseGuard): () => void;
+  /** Children this tab's last page kept (`onParentReload: 'keep'`), not yet adopted. */
+  readonly keptWindows: readonly KeptWindow[];
+  /**
+   * Connects to a child this tab's last page opened with
+   * `onParentReload: 'keep'`. Rejects with `IwpcHandshakeError` when it does
+   * not come back within its `adoptTimeout`.
+   */
+  adopt<R extends ContractDefinition>(
+    windowId: WindowId,
+    options: ConnectionOptions<R>
+  ): Promise<Peer<R>>;
 }
 
 /** A peer or bus of this instance, as the page lifecycle sees it. */
@@ -267,6 +448,7 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
   }
   checkDuration(options.timeout, 'timeout');
   checkDuration(options.handshakeTimeout, 'handshakeTimeout');
+  checkDuration(options.closeRequestTimeout, 'closeRequestTimeout');
   if (
     options.maxConcurrentHandlers !== undefined &&
     !(
@@ -287,30 +469,148 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
   const attached = new Set<Window>();
   /** The open bus channels, by name (one each). */
   const buses = new Map<string, { channel: BusChannel; item: Live }>();
+  /** The last `parent()` call's options: policy `keep` reconnects with them. */
+  let parentOptionsUsed: ParentOptions<ContractDefinition> | undefined;
+  let beacon: ReturnType<typeof setInterval> | undefined;
+  /** This page's parent window, as the first `parent()` call found it. */
+  let parentRef: Window | null | undefined;
+  /**
+   * Peers of no caller's that carry a release to a child's next session
+   * (`TreeShell`), by window: attaching that window again ends its
+   * remnant first.
+   */
+  const remnants = new Map<Window, PeerHandle<ContractDefinition>>();
+  /**
+   * A prerendered page posts nothing until it is shown: peers start and
+   * bus channels open at activation.
+   */
+  let prerendered = isPrerendering(host);
+  const activation: Promise<void> | undefined = prerendered
+    ? new Promise<void>((resolve) => {
+        const activate = (): void => {
+          host.document.removeEventListener('prerenderingchange', activate);
+          prerendered = false;
+          for (const { item } of buses.values()) item.resume();
+          resolve();
+        };
+        host.document.addEventListener('prerenderingchange', activate);
+      })
+    : undefined;
+
+  const tree = new TreeShell({
+    host,
+    onCloseRequest: options.onCloseRequest,
+    closeRequestTimeout: options.closeRequestTimeout,
+    endPage: () => {
+      end(true);
+      // A window not opened by script stays open (disposed); an iframe is
+      // removed by its parent.
+      host.close();
+    },
+    reconnectParent: () => {
+      // After this peer's `closed` listeners ran (`parent()` then starts anew).
+      setTimeout(reconnect, 0);
+    },
+    parentHung: () => startBeacon()
+  });
 
   // Obligation 7. A page that goes into the back/forward cache
   // (`persisted`) is suspended, not disposed, and resumed when it comes
   // back (R13): the instance and its peers stay usable. Any other
   // `pagehide` is the end of this page (the model's reload): dispose.
   const onPageHide = (event: PageTransitionEvent): void => {
+    // The next page of this window takes its tree id over (finding 1).
+    tree.handOff(event.persisted);
     if (event.persisted) {
+      tree.suspend();
       for (const item of [...live]) item.suspend();
     } else {
-      dispose();
+      // A reload looks the same as a close here: say `ending`, not `gone`.
+      end(false);
     }
   };
   const onPageShow = (event: PageTransitionEvent): void => {
     if (!event.persisted) return;
+    tree.takeBack();
+    tree.resume();
     for (const item of [...live]) item.resume();
   };
   host.addEventListener('pagehide', onPageHide);
   host.addEventListener('pageshow', onPageShow);
 
+  /**
+   * Policy `keep`: while this window waits for its parent's tab, connect to
+   * whatever page that tab shows next, again and again until adopted or
+   * the adopt timer decides.
+   */
+  function reconnect(): void {
+    const given = parentOptionsUsed;
+    if (given === undefined || disposed || !tree.waitingForParent) return;
+    // The first caller's `signal` ended only its own wait: a reconnect is
+    // this instance's, and stops only when the instance is disposed.
+    api.parent({ ...given, signal: undefined }).catch(() => {
+      if (tree.waitingForParent && !disposed)
+        setTimeout(reconnect, CONNECT_RETRY_INTERVAL);
+    });
+    startBeacon();
+  }
+
+  /**
+   * A window child tells the parent's next page who it is, while it waits
+   * for it or while its session to the parent is down (the parent's page
+   * may have died without a word, and its next one may adopt it). It
+   * watches the parent's window: closed (or the reference severed, as
+   * Firefox and WebKit do when an opener closes) means it is not coming
+   * back.
+   */
+  function startBeacon(): void {
+    const given = parentOptionsUsed;
+    if (given === undefined || disposed) return;
+    if (beacon !== undefined || noopenerConnectionId(host) !== null) return;
+    const opener = parentRef;
+    if (opener === null || opener === undefined) return;
+    const origin = given.origin ?? host.location.origin;
+    beacon = setInterval(() => {
+      if ((!tree.waitingForParent && !tree.parentHung) || disposed) {
+        clearInterval(beacon);
+        beacon = undefined;
+        return;
+      }
+      let gone: boolean;
+      try {
+        gone = opener.closed || parentWindowOf(host) === null;
+        if (!gone) opener.postMessage(adoptBeacon(tree.windowId), origin);
+      } catch {
+        gone = true;
+      }
+      if (gone) tree.parentWindowGone();
+    }, CONNECT_RETRY_INTERVAL * 2);
+  }
+
+  /**
+   * An explicit `dispose()` with the page alive releases this window's
+   * tree edges first (T13): its children become roots, it leaves its
+   * parent; no window closes. A page that ends (`pagehide`, closing
+   * itself) does not release: its bound children close (T1). Asked for
+   * while the tree takes a step (a listener), the releases run first.
+   * An edge whose session is down at that moment cannot be told: its
+   * child gives up on this window after its adopt timeout (a bound one
+   * then closes), as for a page that ended.
+   */
   function dispose(): void {
+    if (disposed) return;
+    tree.release(() => end(true));
+  }
+
+  /** `gone`: this window's tree ends for good (obligation 5). */
+  function end(gone: boolean): void {
     if (disposed) return;
     disposed = true;
     host.removeEventListener('pagehide', onPageHide);
     host.removeEventListener('pageshow', onPageShow);
+    if (beacon !== undefined) clearInterval(beacon);
+    tree.goodbye(gone);
+    tree.dispose();
     // On `pagehide` this is the model's reload: `$/bye` when connected.
     for (const item of [...live]) item.close();
     live.clear();
@@ -335,8 +635,13 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       readonly afterSuspend?: () => void;
       /** Runs before the peer resumes; `false` closes it instead. */
       readonly beforeResume?: () => Promise<boolean>;
+      /** Joins the peer to the window tree; the promise waits for it too. */
+      readonly join?: (handle: PeerHandle<R>) => Promise<void>;
     } = {}
   ): Promise<Peer<R>> {
+    if (prerendered && activation !== undefined) {
+      return activation.then(() => start(role, handshake, connection, extra));
+    }
     if (disposed) {
       handshake.close();
       extra.onClosed?.();
@@ -351,6 +656,10 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       return Promise.reject(new IwpcAbortError('connect', signal.reason));
     }
     let handle: PeerHandle<R>;
+    const handshakeTimeout =
+      connection.handshakeTimeout ??
+      options.handshakeTimeout ??
+      DEFAULT_HANDSHAKE_TIMEOUT;
     try {
       handle = createPeer({
         role,
@@ -358,10 +667,7 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
         handshake,
         serve,
         timeout: connection.timeout ?? options.timeout ?? DEFAULT_TIMEOUT,
-        handshakeTimeout:
-          connection.handshakeTimeout ??
-          options.handshakeTimeout ??
-          DEFAULT_HANDSHAKE_TIMEOUT,
+        handshakeTimeout,
         connectRetryInterval: CONNECT_RETRY_INTERVAL,
         maxAttempts: extra.maxAttempts,
         pin: extra.pin,
@@ -378,6 +684,21 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
     }
     extra.onHandle?.(handle);
     const stopWatch = extra.watch?.(handle) ?? (() => {});
+    const joined = extra.join?.(handle);
+    // Connected, the other window joins the tree with one more message
+    // (`link`, then `hello`): a page that never sends it does not keep the
+    // caller waiting (#92 review, finding 8).
+    const ready =
+      joined === undefined
+        ? handle.ready
+        : handle.ready.then((peer) =>
+            within(joined, handshakeTimeout, () => {
+              handle.close();
+              return new IwpcHandshakeError(
+                `The other window connected but did not join the window tree within ${handshakeTimeout} ms`
+              );
+            }).then(() => peer)
+          );
     // Every suspend, resume and close starts a new phase: what a resume
     // awaited (the Web Lock) acts only if nothing happened since (#82,
     // finding 6), or the page resumes while frozen again, or a closed peer
@@ -421,14 +742,14 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       live.delete(item);
       extra.onClosed?.();
     });
-    if (signal === undefined) return handle.ready;
+    if (signal === undefined) return ready;
     let aborted = false;
     const onAbort = (): void => {
       aborted = true;
       handle.close();
     };
     signal.addEventListener('abort', onAbort, { once: true });
-    return handle.ready.then(
+    return ready.then(
       (peer) => {
         signal.removeEventListener('abort', onAbort);
         return peer;
@@ -444,12 +765,54 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
    * A parent-side peer for `target`. One per window: two would both answer
    * its `$/connect`, and each acceptance ends the other's session (R8).
    */
+  /**
+   * A remnant for a released child (`ChildEdgeOptions.remnant`): a parent
+   * peer for the same child that serves nothing and is no caller's. It
+   * lives until the tree ends it (its next session was told, or the
+   * release is forgotten), or the child's window closes.
+   */
+  function remnantOf(
+    makeHandshake: () => Handshake,
+    target: Window | undefined,
+    pin: boolean
+  ): () => PeerHandle<ContractDefinition> {
+    return () => {
+      const handle = createPeer({
+        role: 'parent',
+        remote: {},
+        handshake: makeHandshake(),
+        timeout: DEFAULT_TIMEOUT,
+        // The tree's own limit ends it; the child's next page may be slow.
+        handshakeTimeout: Infinity,
+        connectRetryInterval: CONNECT_RETRY_INTERVAL,
+        pin,
+        maxConcurrentHandlers: 1,
+        onProtocolError: options.onProtocolError
+      });
+      const stop =
+        target === undefined
+          ? () => {}
+          : watchClosed(target, () => handle.gone('windowClosed'));
+      if (target !== undefined) remnants.set(target, handle);
+      handle.peer.onStateChange((state) => {
+        if (state !== 'closed') return;
+        stop();
+        if (target !== undefined && remnants.get(target) === handle)
+          remnants.delete(target);
+      });
+      return handle;
+    };
+  }
+
   function startFor<R extends ContractDefinition>(
     target: Window,
     origin: string,
     connection: ConnectionOptions<R>,
+    edge: ChildEdgeOptions,
     pin = false
   ): Promise<Peer<R>> {
+    // A window attached again: what was kept of its release is over.
+    remnants.get(target)?.close();
     if (attached.has(target)) {
       return Promise.reject(
         new IwpcHandshakeError(
@@ -466,14 +829,87 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       return Promise.reject(error);
     }
     attached.add(target);
+    const withRemnant: ChildEdgeOptions = {
+      ...edge,
+      remnant: remnantOf(
+        () => parentWindowHandshake(host, target, origin),
+        target,
+        pin
+      )
+    };
     return start('parent', handshake, connection, {
       watch: (handle) => watchClosed(target, () => handle.gone('windowClosed')),
       onClosed: () => attached.delete(target),
-      pin
+      pin,
+      join: (handle) => joinChild(handle, withRemnant)
     });
   }
 
-  return {
+  function joinChild<R extends ContractDefinition>(
+    handle: PeerHandle<R>,
+    edge: ChildEdgeOptions
+  ): Promise<void> {
+    const generic = handle as unknown as PeerHandle<ContractDefinition>;
+    const { api: treeApi, hello } = tree.addChild(generic, edge);
+    handle.setTreeApi(treeApi);
+    return hello;
+  }
+
+  /** T4 (obligation 7): a window taking part in a close request opens nothing. */
+  function refuseWhileHeld(): Promise<never> | undefined {
+    if (!tree.held && !tree.ending) return undefined;
+    return Promise.reject(
+      new IwpcClosingError(
+        'This window is being asked to close (or is closing): it cannot open or attach windows until the request ends'
+      )
+    );
+  }
+
+  function edgeOptions(
+    given: TreeOptions,
+    lifetime: Lifetime,
+    discard: (() => void) | undefined,
+    keep: KeptChild | undefined
+  ): ChildEdgeOptions {
+    const policy = given.onParentReload ?? 'close';
+    return {
+      lifetime: given.lifetime ?? lifetime,
+      policy,
+      adoptTimeout: clampDelay(given.adoptTimeout ?? DEFAULT_ADOPT_TIMEOUT),
+      discard,
+      keep:
+        policy === 'keep' && keep !== undefined
+          ? {
+              url: keep.url,
+              origin: keep.origin,
+              channel: keep.channel,
+              connectionId: keep.connectionId
+            }
+          : undefined
+    };
+  }
+
+  /**
+   * Removes `target`'s `iframe` if it is one of this page's, else closes it.
+   * The frame element is found when the window is attached (it may sit in
+   * a shadow root, where `querySelectorAll` does not look) and checked
+   * again when it is discarded.
+   */
+  function discardOf(target: Window): () => void {
+    let element = frameOf(host.document, target);
+    return () => {
+      if (element === null || element.contentWindow !== target) {
+        element = frameOf(host.document, target);
+      }
+      if (element !== null) {
+        element.remove();
+        return;
+      }
+      if (!target.closed) target.close();
+    };
+  }
+
+  const api: Iwpc = {
     open(url, openOptions) {
       // Everything that can refuse is checked before a window opens, and
       // reported through the promise (#47).
@@ -486,6 +922,8 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       if (signal?.aborted === true) {
         return Promise.reject(new IwpcAbortError('connect', signal.reason));
       }
+      const held = refuseWhileHeld();
+      if (held !== undefined) return held;
       let href: URL;
       try {
         checkConnection(openOptions, 'open');
@@ -522,6 +960,22 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
         const connectionId = createEpoch();
         const channel = openOptions.channel ?? DEFAULT_CHANNEL;
         href.searchParams.set(CONNECTION_PARAM, connectionId);
+        const edge: ChildEdgeOptions = {
+          ...edgeOptions(openOptions, 'bound', undefined, {
+            windowId: '',
+            lifetime: 'bound',
+            adoptTimeout: 0,
+            url: href.href,
+            origin: href.origin,
+            channel,
+            connectionId
+          }),
+          remnant: remnantOf(
+            () => parentBroadcastHandshake(channel, connectionId),
+            undefined,
+            false
+          )
+        };
         // Listen first: a `noopener` child is never reachable afterwards.
         const peer = start(
           'parent',
@@ -531,14 +985,16 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
             // No window to poll: the child page's Web Lock says whether it
             // is still there to come back (#82, finding 8).
             watch: (handle) =>
-              watchConnectionLock(host, channel, connectionId, {
-                active: () => handle.peer.state === 'reconnecting',
-                grace:
-                  openOptions.handshakeTimeout ??
+              watchChildLock(
+                host,
+                channel,
+                connectionId,
+                handle,
+                openOptions.handshakeTimeout ??
                   options.handshakeTimeout ??
-                  DEFAULT_HANDSHAKE_TIMEOUT,
-                onGone: () => handle.gone('windowClosed')
-              })
+                  DEFAULT_HANDSHAKE_TIMEOUT
+              ),
+            join: (handle) => joinChild(handle, edge)
           }
         );
         host.open(href, target, featureString([...features, 'noopener']));
@@ -552,15 +1008,38 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
           )
         );
       }
-      return startFor(child, openOptions.origin ?? href.origin, openOptions);
+      const origin = openOptions.origin ?? href.origin;
+      return startFor(
+        child,
+        origin,
+        openOptions,
+        edgeOptions(openOptions, 'bound', discardOf(child), {
+          windowId: '',
+          lifetime: 'bound',
+          adoptTimeout: 0,
+          url: href.href,
+          origin
+        })
+      );
     },
 
     attach(target, attachOptions) {
       try {
         checkConnection(attachOptions, 'attach');
+        if (
+          attachOptions.onParentReload === 'keep' &&
+          frameOf(host.document, target) !== null
+        ) {
+          // A frame goes with this page: there is nothing to keep.
+          throw new TypeError(
+            "attach(): an iframe ends with its parent's page; onParentReload: 'keep' is for windows"
+          );
+        }
       } catch (error) {
         return Promise.reject(error);
       }
+      const held = refuseWhileHeld();
+      if (held !== undefined) return held;
       if (attachOptions.sandboxed === true) {
         if (attachOptions.origin !== undefined) {
           return Promise.reject(
@@ -569,12 +1048,33 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
             )
           );
         }
-        return startFor(target, OPAQUE_ORIGIN, attachOptions, true);
+        return startFor(
+          target,
+          OPAQUE_ORIGIN,
+          attachOptions,
+          // An opaque origin cannot be found again after a reload.
+          edgeOptions(attachOptions, 'detached', discardOf(target), undefined),
+          true
+        );
+      }
+      const origin = attachOptions.origin ?? host.location.origin;
+      let url = '';
+      try {
+        url = target.location.href;
+      } catch {
+        // Cross-origin: the URL is not readable.
       }
       return startFor(
         target,
-        attachOptions.origin ?? host.location.origin,
-        attachOptions
+        origin,
+        attachOptions,
+        edgeOptions(attachOptions, 'detached', discardOf(target), {
+          windowId: '',
+          lifetime: 'detached',
+          adoptTimeout: 0,
+          url,
+          origin
+        })
       );
     },
 
@@ -625,6 +1125,8 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
       } catch (error) {
         return Promise.reject(error);
       }
+      parentOptionsUsed =
+        parentOptions as unknown as ParentOptions<ContractDefinition>;
       if (parentEntry !== undefined && !parentEntry.over.value) {
         // The page's one connection serves every caller (#82, finding 5):
         // each gets a `Peer` typed by its own contract, provided it asks
@@ -639,6 +1141,28 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
         }
         return joinParent(parentEntry, parentOptions);
       }
+      let parentClosed: () => void = () => {};
+      const joinTree = (handle: PeerHandle<R>): Promise<void> => {
+        const generic = handle as unknown as PeerHandle<ContractDefinition>;
+        const joined = tree.setParent(generic);
+        parentClosed = joined.windowClosed;
+        handle.setTreeApi(joined.api);
+        return joined.linked;
+      };
+      // A window parent that closes (or crashes) is gone for good: a page
+      // that crashed sends no `$/bye`, so watch it as a parent watches a
+      // child.
+      const parentWindow = parentWindowOf(host);
+      parentRef ??= parentWindow;
+      const watchParent =
+        parentWindow === null
+          ? undefined
+          : (handle: PeerHandle<R>) =>
+              watchClosed(parentWindow, () => {
+                parentClosed();
+                handle.gone('windowClosed');
+                tree.parentWindowGone();
+              });
       const over = { value: false };
       const markOver = (): void => {
         over.value = true;
@@ -669,19 +1193,13 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
           )
         );
       } else if (connectionId === null) {
-        const opener = host.opener as Window | null;
         promise = start('child', handshake, connection, {
           onHandle,
           maxAttempts: parentOptions.maxAttempts,
-          // A popup sees its opener close; a parent that crashed says no
-          // goodbye, and the child would look for it for ever (#82,
-          // finding 9).
-          ...(opener === null
-            ? {}
-            : {
-                watch: (handle: PeerHandle<R>) =>
-                  watchClosed(opener, () => handle.gone('windowClosed'))
-              }),
+          join: joinTree,
+          // A parent window that closes (or crashes) says no goodbye, and
+          // the child would look for it for ever (#82, finding 9).
+          ...(watchParent === undefined ? {} : { watch: watchParent }),
           onClosed: markOver
         });
       } else {
@@ -742,7 +1260,8 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
                       markOver();
                     },
                     afterSuspend: () => claim.release(),
-                    beforeResume: () => claim.take()
+                    beforeResume: () => claim.take(),
+                    join: joinTree
                   })
                 );
               },
@@ -803,14 +1322,201 @@ export function createIwpc<S extends ContractDefinition = ContractDefinition>(
           resume: () => channel.resume()
         };
         live.add(item);
+        // Nothing goes out of a prerendered page until it is shown.
+        if (prerendered) item.suspend();
         shared = { channel, item };
         buses.set(name, shared);
       }
       return shared.channel.open(contract);
     },
 
-    dispose
+    dispose,
+
+    get windowId() {
+      return tree.windowId;
+    },
+    get path() {
+      return tree.path;
+    },
+    get children() {
+      return tree.children;
+    },
+    onChildrenChange: (listener) => tree.onChildrenChange(listener),
+    tree: (treeOptions) => tree.tree(treeOptions),
+    closeWindow: (closeOptions) =>
+      disposed
+        ? Promise.reject(
+            new IwpcDisposedError('This iwpc instance was disposed')
+          )
+        : tree.closeWindow(closeOptions),
+    addCloseGuard: (guard) => tree.addCloseGuard(guard),
+    get keptWindows() {
+      return tree.keptChildren().map((k) =>
+        Object.freeze({
+          windowId: k.windowId,
+          lifetime: k.lifetime,
+          url: k.url
+        })
+      );
+    },
+
+    adopt<R extends ContractDefinition>(
+      windowId: WindowId,
+      adoptOptions: ConnectionOptions<R>
+    ): Promise<Peer<R>> {
+      if (disposed) {
+        return Promise.reject(
+          new IwpcDisposedError('This iwpc instance was disposed')
+        );
+      }
+      try {
+        checkConnection(adoptOptions, 'adopt');
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      const signal = adoptOptions.signal;
+      if (signal?.aborted === true) {
+        return Promise.reject(new IwpcAbortError('connect', signal.reason));
+      }
+      const held = refuseWhileHeld();
+      if (held !== undefined) return held;
+      const kept = tree.keptChildren().find((k) => k.windowId === windowId);
+      if (kept === undefined) {
+        return Promise.reject(
+          new IwpcHandshakeError(
+            `adopt(): no window '${windowId}' was kept by this tab's last page`
+          )
+        );
+      }
+      const edge: ChildEdgeOptions = {
+        ...edgeOptions(
+          {
+            lifetime: kept.lifetime,
+            onParentReload: 'keep',
+            adoptTimeout: kept.adoptTimeout
+          },
+          kept.lifetime,
+          undefined,
+          kept
+        ),
+        adopting: windowId
+      };
+      // A kept window that does not come back, or that this page stops
+      // waiting for, is not listed again.
+      const forget = <T>(promise: Promise<T>): Promise<T> =>
+        promise.catch((error: unknown) => {
+          tree.forgetKept(windowId);
+          throw error;
+        });
+      const timeout = <T>(promise: Promise<T>, stop: () => void): Promise<T> =>
+        new Promise<T>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            stop();
+            reject(
+              new IwpcHandshakeError(
+                `adopt(): window '${windowId}' did not come back within ${kept.adoptTimeout} ms`
+              )
+            );
+          }, clampDelay(kept.adoptTimeout));
+          promise.then(
+            (value) => {
+              clearTimeout(timer);
+              resolve(value);
+            },
+            (error: unknown) => {
+              clearTimeout(timer);
+              reject(error);
+            }
+          );
+        });
+      if (kept.channel !== undefined && kept.connectionId !== undefined) {
+        const { channel, connectionId } = kept;
+        let handle: PeerHandle<R> | undefined;
+        const peer = start(
+          'parent',
+          parentBroadcastHandshake(channel, connectionId),
+          adoptOptions,
+          {
+            onHandle: (made) => {
+              handle = made;
+            },
+            // As for `open()`: the child page's Web Lock says whether it
+            // is still there to come back.
+            watch: (made) =>
+              watchChildLock(
+                host,
+                channel,
+                connectionId,
+                made,
+                adoptOptions.handshakeTimeout ??
+                  options.handshakeTimeout ??
+                  DEFAULT_HANDSHAKE_TIMEOUT
+              ),
+            join: (made) =>
+              joinChild(made, {
+                ...edge,
+                remnant: remnantOf(
+                  () => parentBroadcastHandshake(channel, connectionId),
+                  undefined,
+                  false
+                )
+              })
+          }
+        );
+        return forget(timeout(peer, () => handle?.close()));
+      }
+      // A window child: its beacon says which window it is; then the usual
+      // handshake (its `parent()` posts `$/connect` meanwhile).
+      let listener: ((event: MessageEvent) => void) | undefined;
+      let onAbort: (() => void) | undefined;
+      const stop = (): void => {
+        if (listener !== undefined)
+          host.removeEventListener('message', listener);
+        listener = undefined;
+        if (onAbort !== undefined)
+          signal?.removeEventListener('abort', onAbort);
+        onAbort = undefined;
+      };
+      const found = new Promise<Window>((resolve, reject) => {
+        listener = (event) => {
+          if (
+            event.origin !== kept.origin ||
+            !isAdoptBeacon(event.data, windowId)
+          )
+            return;
+          const source = event.source as Window | null;
+          if (source === null) return;
+          stop();
+          resolve(source);
+        };
+        host.addEventListener('message', listener);
+        if (signal !== undefined) {
+          onAbort = () => {
+            stop();
+            reject(new IwpcAbortError('connect', signal.reason));
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+      });
+      return forget(
+        timeout(found, stop).then((source) =>
+          startFor(source, kept.origin, adoptOptions, {
+            ...edge,
+            discard: discardOf(source)
+          })
+        )
+      );
+    }
   };
+  return api;
+}
+
+function isPrerendering(host: Window): boolean {
+  try {
+    return (host.document as { prerendering?: boolean }).prerendering === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -962,12 +1668,7 @@ function parentHandshake(
       connectionId
     );
   }
-  const target =
-    host.opener !== null
-      ? (host.opener as Window)
-      : host.parent !== host
-        ? host.parent
-        : null;
+  const target = parentWindowOf(host);
   if (target === null) return null;
   if (options.origin === undefined && host.origin === OPAQUE_ORIGIN) {
     throw new TypeError(
@@ -979,6 +1680,15 @@ function parentHandshake(
     target,
     options.origin ?? host.location.origin
   );
+}
+
+/** `window.opener`, else `window.parent` of a frame, else none. */
+function parentWindowOf(host: Window): Window | null {
+  return host.opener !== null && host.opener !== undefined
+    ? (host.opener as Window)
+    : host.parent !== host
+      ? host.parent
+      : null;
 }
 
 function featureString(parts: readonly string[]): string {

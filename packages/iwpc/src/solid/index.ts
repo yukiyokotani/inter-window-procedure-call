@@ -13,3 +13,9 @@ export { createPeerState } from './createPeerState';
 export { createBus, createBusListener } from './createBus';
 export type { MaybeAccessor } from './source';
 export type { ParentConnection } from '../binding';
+export {
+  createChildren,
+  createCloseGuard,
+  createWindowTree
+} from './createTree';
+export type { WindowTreeOptions } from '../binding';

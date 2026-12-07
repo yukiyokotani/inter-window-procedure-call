@@ -46,6 +46,32 @@ windows); the API, the wire format and the guarantees are new, and there is
   compiler is needed to build the package). `@angular/core` is an optional
   peer dependency.
 - `@silurus/iwpc/testing`: `createMemoryTransportPair`.
+- The window tree (#73). Windows opened (`open()`) or attached (`attach()`)
+  are children of the window that opened them: `iwpc.windowId`, `path`,
+  `children`, `onChildrenChange` and `tree()` describe it. A child's
+  `lifetime` is `'bound'` (the default for `open()`: it closes when its
+  parent's page ends for good, and on its reload unless
+  `onParentReload: 'keep'`, which lets the next page `iwpc.adopt()` it) or
+  `'detached'` (the default for `attach()`: it becomes a root).
+  `peer.closeWindow()` and `iwpc.closeWindow()` close a window and its bound
+  descendants after asking each (`onCloseRequest`, `iwpc.addCloseGuard`),
+  or at once with `force`; `open()` and `attach()` reject with
+  `IwpcClosingError` during a close request. On the same origin a page's
+  end is noticed through a Web Lock it holds, also when its goodbye is
+  lost. The state machine is checked against `spec/tree/WindowTree.tla`.
+- Tree functions in every binding: `useChildren`, `useWindowTree`,
+  `useCloseGuard` (React, Vue), `createChildren`, `createWindowTree`,
+  `createCloseGuard` (Solid), `childrenStore`, `windowTreeStore`,
+  `closeGuardStore` (Svelte), `injectChildren`, `injectWindowTree`,
+  `injectCloseGuard` (Angular). Each takes any object with the methods it
+  uses. The window tree is asked one question at a time, is `undefined`
+  again once nothing subscribes, and reports a rejected `tree()` to
+  `onError`. `interval` and `timeout` must be positive (`RangeError`).
+  Its options may be a ref, accessor or signal (Vue, Solid, Angular).
+- A page takes its window's id and parent back only when it is that
+  window's next page; where Web Locks exist, a duplicated tab, a popup with
+  a copy of its opener's storage or a cloned frame is a new window
+  (`docs/DESIGN.md`, "Window identity").
 - Contract types that work in generic code (`Peer<C>` for a constrained `C`,
   `Implementation<C>` widening to `Implementation<ContractDefinition>`), and
   contracts that cannot work at run time are rejected up front: hand-written
@@ -57,6 +83,20 @@ windows); the API, the wire format and the guarantees are new, and there is
   scalar params are refused with a `TypeError` before sending. `implement`
   rejects extra
   handlers at compile time, and notification handlers may return a value.
+- The window tree: an application's windows form a tree. `open()` children
+  are bound to their parent's lifetime by default (`lifetime`), `attach()`
+  children are detached; `onParentReload: 'close' | 'keep'` with
+  `keptWindows` and `adopt()` for the next page; `closeWindow()` on a child's
+  peer asks the child's bound subtree first (`onCloseRequest`,
+  `addCloseGuard`, `closeRequestTimeout`), or forces it; `children`,
+  `onChildrenChange`, `path`, `tree()`. `peer.close()` on either side
+  releases the edge: the child becomes a root and no window closes, and
+  `dispose()` with the page alive does the same for every edge. A session
+  that drops between two live pages (a hang past the heartbeat timeout) is
+  not a page end: the edge resumes when the session comes back, and each
+  side gives up after `adoptTimeout`. The rules are specified in TLA+
+  (`spec/tree/WindowTree.tla`) and the state machine is explored against the
+  model.
 - The React hooks accept inline contracts, options and listeners (no
   `useMemo` needed): `useParent` reads its options once per `iwpc`, `useBus`
   is keyed on `iwpc` and `name`, `usePeerState` subscribes once per peer.
