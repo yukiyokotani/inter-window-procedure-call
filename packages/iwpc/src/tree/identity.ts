@@ -466,7 +466,16 @@ class Identity implements PageIdentity {
   readonly #host: Window;
   readonly #page: object;
   #place: Place | undefined;
+  /**
+   * The id this page shows: until the window lock answers, a fresh id of
+   * no other window (#92 round 4, F7); then the claimed one.
+   */
   #windowId: WindowId = createEpoch();
+  /** The id this page claims, and whether it takes the window's state over. */
+  #candidate: WindowId = this.#windowId;
+  #claimInherit = false;
+  /** Claims so far: an answer for an abandoned one is dropped. */
+  #claimNumber = 0;
   #inherited = false;
   #confirmed = false;
   /** A claim is waiting for the window lock. */
@@ -508,7 +517,7 @@ class Identity implements PageIdentity {
   }
 
   readParent(): StoredParent | undefined {
-    if (this.#place === undefined) return undefined;
+    if (!this.#confirmed || this.#place === undefined) return undefined;
     return readParentOf(this.#place.backing, this.#windowId);
   }
 
@@ -519,7 +528,7 @@ class Identity implements PageIdentity {
   }
 
   readKept(): KeptChild[] {
-    if (this.#place === undefined) return [];
+    if (!this.#confirmed || this.#place === undefined) return [];
     return readKeptOf(this.#place.backing, this.#windowId);
   }
 
@@ -552,10 +561,15 @@ class Identity implements PageIdentity {
     if (place !== undefined) {
       const now = Date.now();
       place.backing.set(SLOT + place.key, {
-        windowId: this.#windowId,
+        windowId: this.#confirmed ? this.#windowId : this.#candidate,
         handoff: now,
         seen: now
       });
+    }
+    // A claim still waiting is abandoned: `takeBack()` asks again (F1).
+    if (this.#claiming) {
+      this.#claiming = false;
+      this.#claimNumber += 1;
     }
     // The window's next page takes the lock (this page may stay in the cache).
     this.#lock.release();
@@ -566,8 +580,12 @@ class Identity implements PageIdentity {
   takeBack(): void {
     const place = this.#place;
     if (place === undefined || this.#claiming) return;
+    if (this.#confirmed) {
+      this.#candidate = this.#windowId;
+      this.#claimInherit = true;
+    }
     this.#confirmed = false;
-    this.#claim(place, this.#windowId, true);
+    this.#claim(place, this.#candidate, this.#claimInherit);
   }
 
   /** Decides the window id from the stored slot (the secondary evidence). */
@@ -607,7 +625,6 @@ class Identity implements PageIdentity {
     }
     if (candidate !== undefined) {
       this.#place = place;
-      this.#windowId = candidate;
       this.#claim(place, candidate, true);
       return;
     }
@@ -634,7 +651,11 @@ class Identity implements PageIdentity {
    */
   #claim(place: Place, windowId: WindowId, inherit: boolean): void {
     this.#claiming = true;
+    this.#candidate = windowId;
+    this.#claimInherit = inherit;
+    const number = ++this.#claimNumber;
     this.#lock.hold(windowId, WINDOW_LOCK_GRACE, (ours) => {
+      if (number !== this.#claimNumber) return;
       this.#claiming = false;
       let kept = ours;
       if (ours) {
@@ -644,6 +665,8 @@ class Identity implements PageIdentity {
       } else {
         this.#place = place.fresh();
         this.#windowId = createEpoch();
+        this.#candidate = this.#windowId;
+        this.#claimInherit = false;
         this.#inherited = false;
         kept = false;
         this.#lock.hold(this.#windowId, WINDOW_LOCK_GRACE, () => {});
