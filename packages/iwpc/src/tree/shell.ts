@@ -404,7 +404,10 @@ export class TreeShell {
 
   get path(): readonly WindowId[] {
     const status = this.#state.parent?.status ?? 'none';
-    return status === 'none'
+    // The edge is gone once its parent is lost (this page then closes, or
+    // stays open disposed when it cannot close itself), and a disposed
+    // instance has left its parent: its parent lists it no more.
+    return status === 'none' || status === 'lost' || this.#disposed
       ? [this.#windowId]
       : [...this.#parentPath, this.#windowId];
   }

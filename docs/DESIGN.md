@@ -1,7 +1,7 @@
-# @silurus/iwpc v1 — design
+# @silurus/iwpc — design
 
 Ground-up rewrite. The concept is unchanged: type-safe RPC between browser
-windows, tabs, popups and iframes. No backward compatibility with 0.x.
+windows, tabs, popups and iframes. No backward compatibility with 0.2 and earlier.
 
 Three decisions drive the rewrite:
 
@@ -235,8 +235,11 @@ which `step` ignores (its handshake timer, or a newer `$/connect`, ends
 the wait).
 
 **Broadcast handshake (`noopener`).** The parent generates a connection id and
-adds it to the child URL as the `__iwpc` query parameter. Both sides open the
-handshake channel `<channelName>:<connectionId>`, which carries only
+adds it to the child URL as the `__iwpc` query parameter. The child's tab
+keeps it in `sessionStorage` (`iwpc:noopener:connection`), so a later page of
+that tab whose URL has no parameter (a navigation over a page without iwpc
+and back) still reaches its parent, as a window child does through its
+opener. Both sides open the handshake channel `<channelName>:<connectionId>`, which carries only
 `$/connect` and its result. Each accepted `$/connect` gets its own session
 channel (R1).
 
@@ -966,7 +969,8 @@ for (const kept of iwpc.keptWindows) await iwpc.adopt(kept.windowId, { remote: e
   instance.
 - **One live page per `noopener` connection** (#39). The model has one live
   child page per connection; in window mode the window reference makes that
-  so. A `noopener` connection id is in the child's URL, so a duplicated tab
+  so. A `noopener` connection id is in the child's URL and its tab's
+  `sessionStorage`, so a duplicated tab
   (or the URL opened twice) is a second live page on the same handshake
   channel, and each would heal the other away (R7) for as long as both are
   open. `parent()` holds a Web Lock named after the handshake channel for as
@@ -1052,7 +1056,7 @@ keeps only plain facts about the message (`id`, `method`, `code`, `message`,
 result.
 
 Aborting a call, or its timeout, sends `$/cancel`, so the remote handler's
-`ctx.signal` fires — unlike 0.x, where abort only abandoned the local promise
+`ctx.signal` fires — unlike 0.2, where abort only abandoned the local promise
 (R17).
 
 Defaults: call timeout 30 s, handshake timeout 10 s, `$/connect` repost
@@ -1195,6 +1199,6 @@ Not exported: `core`, the wire parser, the `connect/` adapters, `validate`,
 
 - TypeScript strict; no `any`; no non-null assertions in library code.
 - Tests are vitest, colocated as `*.test.ts`, and assert observable behaviour.
-- The 0.x code (`iwpc-window`, `topic`, `react-hooks`) is gone; `src/index.ts`
+- The 0.2 code (`iwpc-window`, `topic`, `react-hooks`) is gone; `src/index.ts`
   is the v1 surface. Every code sample in the READMEs is a file in
   `packages/iwpc/examples/`, type-checked and compared with the README by a test.
