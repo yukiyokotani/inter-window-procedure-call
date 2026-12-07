@@ -1,7 +1,7 @@
-# @silurus/iwpc v1 — design
+# @silurus/iwpc — design
 
 Ground-up rewrite. The concept is unchanged: type-safe RPC between browser
-windows, tabs, popups and iframes. No backward compatibility with 0.x.
+windows, tabs, popups and iframes. No backward compatibility with 0.2 and earlier.
 
 Three decisions drive the rewrite:
 
@@ -1052,7 +1052,7 @@ keeps only plain facts about the message (`id`, `method`, `code`, `message`,
 result.
 
 Aborting a call, or its timeout, sends `$/cancel`, so the remote handler's
-`ctx.signal` fires — unlike 0.x, where abort only abandoned the local promise
+`ctx.signal` fires — unlike 0.2, where abort only abandoned the local promise
 (R17).
 
 Defaults: call timeout 30 s, handshake timeout 10 s, `$/connect` repost
@@ -1195,6 +1195,6 @@ Not exported: `core`, the wire parser, the `connect/` adapters, `validate`,
 
 - TypeScript strict; no `any`; no non-null assertions in library code.
 - Tests are vitest, colocated as `*.test.ts`, and assert observable behaviour.
-- The 0.x code (`iwpc-window`, `topic`, `react-hooks`) is gone; `src/index.ts`
+- The 0.2 code (`iwpc-window`, `topic`, `react-hooks`) is gone; `src/index.ts`
   is the v1 surface. Every code sample in the READMEs is a file in
   `packages/iwpc/examples/`, type-checked and compared with the README by a test.

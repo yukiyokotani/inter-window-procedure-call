@@ -108,7 +108,7 @@ const parent = await iwpc.parent({ remote: parentApi });
 parent.notify.log({ line: 'child is ready' });
 ```
 
-Contracts and validation, connection modes and custom transports, the error table, cancellation, reload behaviour, the bus, the React, Vue, Solid, Svelte and Angular bindings, testing, security notes and **migrating from 0.x** are in the **[package README](./packages/iwpc/README.md)** (the npm page).
+Contracts and validation, connection modes and custom transports, the error table, cancellation, reload behaviour, the bus, the React, Vue, Solid, Svelte and Angular bindings, testing, security notes and **migrating from 0.2** are in the **[package README](./packages/iwpc/README.md)** (the npm page).
 
 ## Repository
 

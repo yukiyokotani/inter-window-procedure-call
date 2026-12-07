@@ -396,7 +396,7 @@ export async function search(peer: Peer<typeof api>, query: string) {
 }
 ```
 
-- Aborting a call rejects it locally with `IwpcAbortError` **and** sends `$/cancel`, so the remote handler's `ctx.signal` fires and it can stop its work. (In 0.x, abort only abandoned the local promise.) The handler is answered at once (`-32001`, which the caller ignores); whatever it does later is dropped.
+- Aborting a call rejects it locally with `IwpcAbortError` **and** sends `$/cancel`, so the remote handler's `ctx.signal` fires and it can stop its work. (In 0.2, abort only abandoned the local promise.) The handler is answered at once (`-32001`, which the caller ignores); whatever it does later is dropped.
 - A call that times out does the same: it rejects with `IwpcTimeoutError` and sends `$/cancel`, so a handler the caller gave up on does not run on until the session ends.
 - `ctx.signal` also aborts when the session ends (the caller reloaded or closed), so handlers can release resources. For a notification handler it aborts only when the session ends.
 - Every call ends: through its response, its `timeout`, its `signal`, or the end of the session, whichever comes first. A peer that vanishes without a trace costs you at most the call's timeout. Turn on a heartbeat (`heartbeat: { interval, timeout }` on a connection) to notice a dead link sooner. It may run on one side only: a side whose heartbeat gives up on the session tells the other side, and the two reconnect once both run again. The timeout counts only once a ping has gone unanswered for `timeout - interval`, and a page whose timers ran late (a background tab, a long task) first reads the answers that arrived meanwhile, so throttling alone does not end a healthy session. A side that was only slow (a long task, a throttled background tab) is therefore reconnected, not lost: its pending calls reject with `IwpcConnectionLostError`. Over `connect()` there is no reconnecting, so a heartbeat that gives up closes the peer; choose a timeout that a busy page meets. A call whose result is still being validated by an asynchronous schema is pending too: its `signal`, its timeout, the back/forward cache and the end of the session end it as they end any other call.
@@ -1172,11 +1172,11 @@ The connection handshake, reloads, and the lifecycle of every call and handler a
 - Errors thrown by a handler reach the caller as `IwpcRemoteError` with the error's `name` and `message`. Do not put secrets in error messages.
 - **A peer cannot make you run unbounded work at once.** Each peer runs at most `maxConcurrentHandlers` handlers at a time (`createIwpc(window, { maxConcurrentHandlers })`, default 10 000); a request beyond that is answered at once with an error (the caller gets `IwpcRemoteError` named `TooManyRequests`) and its handler does not run. Requests that keep arriving still cost a little each (parsing, the answer), as any message does.
 
-## Migrating from 0.x
+## Migrating from 0.2
 
-v1 is a rewrite with no backward compatibility. The concept is the same; the wire format, the API and the guarantees changed.
+0.3 is a rewrite with no backward compatibility with 0.2 and earlier. The concept is the same; the wire format, the API and the guarantees changed.
 
-| 0.x                                                                                                | v1                                                                                                                                                   |
+| 0.2                                                                                                | 0.3                                                                                                                                                  |
 | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `new IwpcWindow(window, options)` + `initialize()`                                                 | `createIwpc(window, options)`: ready to use, no `initialize()` and no `ready`; connecting is `open()` / `parent()`.                                  |
 | `useIwpcWindow(options)`                                                                           | `useIwpc(options)` from `@silurus/iwpc/react`.                                                                                                       |
@@ -1200,7 +1200,7 @@ v1 is a rewrite with no backward compatibility. The concept is the same; the wir
 Migrating a procedure usually means writing its contract entry and moving the handler into `implement`:
 
 ```text
-// 0.x, for reference
+// 0.2, for reference
 iwpc.register<{ name: string }, string>('GREET', ({ name }) => `hello ${name}`);
 const message = await agent.invoke<{ name: string }, string>('GREET', { name });
 ```

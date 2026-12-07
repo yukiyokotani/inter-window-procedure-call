@@ -1,6 +1,6 @@
 {
   "name": "@silurus/iwpc",
-  "version": "1.0.0",
+  "version": "0.3.0",
   "description": "Type-safe RPC between browser windows, tabs, popups and iframes. JSON-RPC 2.0 over MessagePort or BroadcastChannel, with Standard Schema contracts (zod, valibot, arktype) validated on every call.",
   "keywords": [
     "angular",
