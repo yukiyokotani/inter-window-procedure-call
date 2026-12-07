@@ -548,6 +548,27 @@ test.describe('window identity: the decision table (#92 round 3)', () => {
     await closed(child.page).toBe(true);
   });
 
+  test('a noopener child that navigates over a page without iwpc to a URL without the connection id: it finds its parent again, and both sides agree', async ({
+    context,
+    page
+  }) => {
+    await root(page);
+    const child = await open(context, page, CHILD, { noopener: true });
+    await expect.poll(() => on(page, (t) => t.children())).toEqual([child.id]);
+    await child.page.goto('/plain.html');
+    await child.page.goto(CHILD);
+    await ready(child.page);
+    expect(child.page.url()).not.toContain('__iwpc');
+    const rootId = await on(page, (t) => t.windowId);
+    await expect.poll(() => on(child.page, (t) => t.windowId)).toBe(child.id);
+    await expect
+      .poll(() => on(child.page, (t) => t.path()))
+      .toEqual([rootId, child.id]);
+    await expect.poll(() => on(page, (t) => t.children())).toEqual([child.id]);
+    await page.close();
+    await closed(child.page).toBe(true);
+  });
+
   test('location.replace() in a popup with one history entry: the id is kept and the child stays bound', async ({
     context,
     page
