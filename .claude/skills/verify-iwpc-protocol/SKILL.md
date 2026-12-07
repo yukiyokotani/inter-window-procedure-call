@@ -147,6 +147,43 @@ fixed.
 
 ## Sync record
 
+- Current: confirmed at f78616a on `v1-rewrite` (after #92 and #95, with
+  the R20 three-way handshake, the `LoseResult` fault and the window tree
+  model `spec/tree/WindowTree.tla`). The counts below supersede the older
+  entries, which record earlier models.
+  - `check.sh --all`: all 29 configs pass (14 in `spec/`, 15 in
+    `spec/tree/`), all 34 mutants are caught. Distinct states: Iwpc 281,866;
+    IwpcChildCalls 24,392; IwpcCalls 594,946; IwpcHeartbeat 439,403;
+    IwpcHeartbeatParent 85,660; IwpcHeartbeatChild 4,532; IwpcFaults
+    53,713; IwpcFaultsChild 131,818; IwpcParentReload 19,812;
+    IwpcParentReloadHeartbeat 29,362; IwpcBfcache 161,327;
+    IwpcBfcacheChild 200,805; IwpcCombined 119,106; IwpcPinned 43,764.
+    Tree: TreeClose 22,760; TreeKeep 35,230; TreeSiblings 46,933;
+    TreeUnbound 6,438; TreeChildReload 28,061; TreeKeepChildReload 46,268;
+    TreeTwoRequests 54,399; TreeRelease 117,612; TreeReleaseReload 165,459;
+    TreeReleaseLeaf 57,181; TreeDrops 107,964; TreeDropsForced 20,417;
+    TreeDropsUnbound 126,027; TreeDropsKeep 165,155; TreeReleaseDrops
+    81,716.
+  - `check.sh --deep`: all 14 deep configs pass. Distinct states / depth:
+    IwpcDeepBfcache 11,202,094 / 32; IwpcDeepCalls 4,902,441 / 27;
+    IwpcDeepChildCalls 875,593 / 37; IwpcDeepEpochs 165,828 / 29;
+    IwpcDeepFaults 1,411,831 / 32; IwpcDeepHeartbeatChild 2,391,621 / 37;
+    IwpcDeepHeartbeatChildOnly 1,221,442 / 36; IwpcDeepParentReload
+    1,404,491 / 33; IwpcDeepParentReloadFaults 2,523 / 18; TreeDeepDrops
+    222,284 / 23; TreeDeepDropsKeep 394,728 / 25; TreeDeepDropsUnbound
+    259,034 / 23; TreeDeepReloads 925,324 / 29; TreeDeepRequests
+    846,818 / 30.
+  - With several workers, TLC can report a depth one higher than the true
+    one. TreeDeepDrops and TreeDeepDropsUnbound showed 24 with 10 workers
+    and 23 with `-workers 1`; the explorer agrees with 23. Compare state
+    counts, and check a differing depth with one worker before changing a
+    recorded number.
+  - `test:model` (87 tests) and `test:model:deep` (12 tests) pass with
+    these counts and depths. The explorer is skipped for IwpcDeepCalls and
+    IwpcDeepBfcache (memory); TLC checks them. `step` and `treeStep` were
+    checked against the models by these state-for-state mappings, not by a
+    separate line-by-line reading.
+
 - Model confirmed with TLC at the commit that adds this line on branch
   `claude/v1-core-903ba8` (find it with
   `git log -1 --format=%h -- .claude/skills/verify-iwpc-protocol/SKILL.md`),
