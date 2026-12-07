@@ -128,6 +128,8 @@ interface ChildEdge {
   linger: ReturnType<typeof setTimeout> | undefined;
   /** The `lock` name the child's page sent last. */
   lock: string | undefined;
+  /** This page's lock name as last sent on this edge (F5). */
+  toldLock: string | undefined;
   /** `closeMe` ids handled on this edge (a re-sent one is not run twice). */
   readonly closeMes: Map<string, CloseMeEntry>;
 }
@@ -353,13 +355,25 @@ export class TreeShell {
     } else if (!kept) {
       // Back from the cache, and another page took the window meanwhile.
       this.#windowId = this.#identity.windowId;
-      const parent = this.#state.parent;
-      if (parent !== null && this.#parent?.up !== true) {
+      // The edge to the parent belongs to that window, not to this copy:
+      // this page ends there (a goodbye `ending`, as at `pagehide`), and
+      // the page that holds the window links in its place.
+      if (this.#state.parent !== null) {
         this.#clearTimer({ kind: 'adopt' });
         this.#clearTimer({ kind: 'parentGiveUp' });
         this.#ending = false;
         this.#state = { ...this.#state, parent: null };
         this.#parentPath = [];
+      }
+      const edge = this.#parent;
+      if (edge !== undefined) {
+        if (edge.up) {
+          edge.handle.tree.send({
+            op: 'bye',
+            gone: false
+          } as unknown as JsonRpcParams);
+        }
+        this.#dropParent();
       }
       this.#afterStep();
     }
@@ -371,8 +385,11 @@ export class TreeShell {
     if (this.#disposed) return;
     const wire = { op: 'lock', lock: name } as unknown as JsonRpcParams;
     for (const edge of this.#children.values()) {
-      if (edge.sessionUp && !edge.hung && !edge.released)
+      // A hung edge hears it at the child's `hello` (F5).
+      if (edge.sessionUp && !edge.hung && !edge.released) {
         edge.handle.tree.send(wire);
+        edge.toldLock = name;
+      }
     }
     const parent = this.#parent;
     if (parent?.up === true && !parent.hung) parent.handle.tree.send(wire);
@@ -527,6 +544,7 @@ export class TreeShell {
       joined: false,
       linger: undefined,
       lock: undefined,
+      toldLock: undefined,
       closeMes: new Map()
     };
     this.#children.set(key, edge);
@@ -579,6 +597,7 @@ export class TreeShell {
             lock: this.#lock.name,
             page: this.#page
           } as unknown as JsonRpcParams);
+          edge.toldLock = this.#lock.name;
           edge.note = 'none';
           // After a drop, the child's `hello` tells whether it is the
           // same page (Reconnect) or the next one.
@@ -1691,6 +1710,8 @@ export class TreeShell {
     const nextPage = edge.hung || !edge.ready;
     if (edge.windowId !== undefined && edge.windowId !== windowId && !nextPage)
       return false;
+    // Not this window, nor one of its ancestors: a loop (F6).
+    if (this.path.includes(windowId)) return false;
     for (const other of this.#children.values()) {
       if (other !== edge && other.windowId === windowId) return false;
     }
@@ -1742,6 +1763,15 @@ export class TreeShell {
       return true;
     }
     this.#watchChild(edge, lock);
+    // A lock granted after `link` went out, while the edge was hung (F5).
+    const own = this.#lock.name;
+    if (own !== undefined && own !== edge.toldLock) {
+      edge.handle.tree.send({
+        op: 'lock',
+        lock: own
+      } as unknown as JsonRpcParams);
+      edge.toldLock = own;
+    }
     edge.hello();
     if (edge.options.keep !== undefined) this.#remember(edge);
     this.#childrenChanged();

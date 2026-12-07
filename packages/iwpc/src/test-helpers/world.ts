@@ -39,6 +39,8 @@ class Target {
  */
 export type PortTap = (data: unknown) => readonly unknown[];
 let portTap: PortTap | undefined;
+/** How long a session message (port or channel) takes to arrive (ms). */
+let portLatency = 0;
 
 /**
  * The page whose code runs now (its script, or a message delivered to
@@ -86,7 +88,7 @@ class FakePort extends Target {
     if (this.#closed || other === undefined || gone(this.owner)) return;
     for (const message of portTap === undefined ? [data] : portTap(data)) {
       const copy = structuredClone(message);
-      setTimeout(() => other.receive(copy), 0);
+      setTimeout(() => other.receive(copy), portLatency);
     }
   }
   receive(data: unknown): void {
@@ -132,7 +134,7 @@ class FakeBroadcastChannel extends Target {
         setTimeout(() => {
           if (other.#closed || gone(other.owner)) return;
           inPage(other.owner, () => other.dispatch('message', { data: copy }));
-        }, 0);
+        }, portLatency);
       }
     }
   }
@@ -211,6 +213,8 @@ interface LockEntry {
 export class FakeLockManager {
   readonly #held = new Map<string, LockEntry>();
   readonly #waiting: LockEntry[] = [];
+  /** How long a grant takes after the lock is free (ms). */
+  grantDelay = 0;
 
   view(owner: FakeWindow): object {
     return {
@@ -281,7 +285,7 @@ export class FakeLockManager {
   #grant(entry: LockEntry): void {
     this.#held.set(entry.name, entry);
     // Granted in a later task, as in browsers.
-    setTimeout(() => this.#run(entry, { name: entry.name }), 0);
+    setTimeout(() => this.#run(entry, { name: entry.name }), this.grantDelay);
   }
 
   #run(entry: LockEntry, lock: unknown): void {
@@ -548,6 +552,21 @@ export class FakeWindow extends Target {
   }
 
   /**
+   * A prerendered navigation of this window to `url`: the next page loads
+   * prerendered and `activate()` shows it. The current page's `pagehide`
+   * comes first here; in a browser it comes at activation, and the next
+   * page reads nothing before it is shown either way.
+   */
+  navigatePrerendered(url: string): void {
+    this.unload();
+    this.url = url;
+    this.navigation = 'navigate';
+    this.historyLength += 1;
+    this.prerendering = true;
+    this.load();
+  }
+
+  /**
    * `location.replace(url)`: another page in the same window, in place of
    * the current history entry (same origin).
    */
@@ -704,13 +723,19 @@ export class FakeWindow extends Target {
     return this.frame(url, source?.attributes);
   }
 
-  /** A duplicated tab: a copy of `sessionStorage`, no opener. */
-  duplicate(): FakeWindow {
+  /**
+   * A duplicated tab: a copy of `sessionStorage`, no opener. Its page
+   * loads as a navigation unless `navigation` says otherwise (what a
+   * browser reports there was not measured).
+   */
+  duplicate(
+    navigation: 'navigate' | 'reload' | 'back_forward' = 'navigate'
+  ): FakeWindow {
     const copy = new FakeWindow(this.world, this.url, {
       storage: this.tabStorage.copy()
     });
-    // The copy has the original's history; its page loads as a navigation.
     copy.historyLength = this.historyLength;
+    copy.navigation = navigation;
     this.world.windows.push(copy);
     copy.load();
     return copy;
@@ -823,10 +848,16 @@ export class World {
     portTap = tap;
   }
 
+  /** Session messages (port or channel) take `ms` to arrive from now on. */
+  latency(ms: number): void {
+    portLatency = ms;
+  }
+
   dispose(): void {
     vi.unstubAllGlobals();
     channels.clear();
     portTap = undefined;
+    portLatency = 0;
   }
 }
 

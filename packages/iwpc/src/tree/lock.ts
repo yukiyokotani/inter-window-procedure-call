@@ -184,7 +184,7 @@ export const WINDOW_LOCK_PREFIX = 'iwpc:window:';
  */
 export class WindowLock {
   readonly #locks: Locks | undefined;
-  #wanted: string | undefined;
+  #wanted: object | undefined;
   #abort: AbortController | undefined;
   #release: (() => void) | undefined;
 
@@ -206,8 +206,11 @@ export class WindowLock {
       return;
     }
     const name = `${WINDOW_LOCK_PREFIX}${windowId}`;
+    // This request, not its name: an abandoned request for the same name
+    // may still be granted later (#92 final review, F1).
+    const request = {};
     const controller = new AbortController();
-    this.#wanted = name;
+    this.#wanted = request;
     this.#abort = controller;
     let answered = false;
     const reply = (ours: boolean): void => {
@@ -217,7 +220,7 @@ export class WindowLock {
       answer(ours);
     };
     const timer = setTimeout(() => {
-      if (this.#wanted !== name) return;
+      if (this.#wanted !== request) return;
       this.#wanted = undefined;
       this.#abort = undefined;
       controller.abort();
@@ -225,14 +228,15 @@ export class WindowLock {
     }, grace);
     locks
       .request(name, { signal: controller.signal }, () => {
-        if (this.#wanted !== name) return undefined;
+        // Granted after it was given up: let it go at once.
+        if (this.#wanted !== request) return undefined;
         reply(true);
         return new Promise<void>((release) => {
           this.#release = release;
         });
       })
       .catch(() => {
-        if (this.#wanted !== name) return;
+        if (this.#wanted !== request) return;
         this.#wanted = undefined;
         this.#abort = undefined;
         if (answered) {
@@ -245,6 +249,10 @@ export class WindowLock {
       });
   }
 
+  /**
+   * Lets the lock go, and gives up a request still waiting: its answer
+   * never comes (the caller asks again).
+   */
   release(): void {
     this.#wanted = undefined;
     this.#abort?.abort();
