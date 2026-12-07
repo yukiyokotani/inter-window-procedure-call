@@ -59,7 +59,7 @@ jobs:
     # The protocol proof, rechecked on every pull request: TLC on the TLA+
     # model (every config passes, every mutant is caught), then the explorer
     # that checks the real `step` against the model at TLC's state counts.
-    # The tree model (29 configs, 34 mutants) takes 28 to 42 minutes on a
+    # With the window tree model this takes 28 to 42 minutes on a
     # hosted runner, so the limit leaves room for a slow one.
     name: Protocol model (TLC + conformance)
     runs-on: ubuntu-latest
