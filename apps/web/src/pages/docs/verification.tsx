@@ -4,13 +4,15 @@ import { DocShell } from '@/components/docs/doc-shell';
 import { Commands, DocTable, Inline } from '@/components/docs/parts';
 import { SpecFacts } from '@/components/docs/spec-facts';
 import { Badge } from '@/components/ui/badge';
-import { lang, text, tr } from '@/lib/i18n';
+import { href, lang, text, tr } from '@/lib/i18n';
 import type { SpecConfig } from '@/lib/spec';
 import { mount } from '@/mount';
 import { repoUrl } from '@/site';
 
 const SPEC = 'packages/iwpc/spec';
 const CORE = 'packages/iwpc/src/core';
+const TREE = `${SPEC}/tree`;
+const TREE_CORE = `${CORE}/tree`;
 
 const count = new Intl.NumberFormat(lang === 'ja' ? 'ja-JP' : 'en-US');
 const invariants = spec.properties.filter((p) => p.kind === 'invariant');
@@ -66,6 +68,49 @@ function Properties() {
   );
 }
 
+const treeInvariants = spec.tree.properties.filter(
+  (p) => p.kind === 'invariant'
+);
+const treeTemporal = spec.tree.properties.filter((p) => p.kind === 'temporal');
+
+function TreeProperties() {
+  return (
+    <ul className='flex flex-col divide-y divide-border rounded-lg border border-border bg-card/40 backdrop-blur-sm'>
+      {spec.tree.properties.map((property) => (
+        <li
+          key={property.name}
+          id={property.name}
+          className='flex scroll-mt-10 flex-col gap-3 p-4 sm:p-5'
+        >
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <h4 className='font-mono text-sm font-semibold'>{property.name}</h4>
+            <Badge variant='outline' className='font-normal'>
+              {property.kind === 'invariant'
+                ? tr('invariant', '不変条件')
+                : tr('temporal property', '時相的性質')}
+            </Badge>
+          </div>
+          <p className='text-base leading-7 text-foreground/90'>
+            <Inline>{text(property.says)}</Inline>
+          </p>
+          {property.mutants.map((mutant) => (
+            <dl key={mutant.flag} className='doc-facts'>
+              <dt>{tr('Mutant', 'ミュータント')}</dt>
+              <dd>
+                <Inline>{`\`${mutant.flag}\`: ${text(mutant.what)}`}</Inline>
+              </dd>
+              <dt>{tr('What TLC finds', 'TLC が見つける反例')}</dt>
+              <dd>
+                <Inline>{text(mutant.trace)}</Inline>
+              </dd>
+            </dl>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Configs({ configs, label }: { configs: SpecConfig[]; label: string }) {
   return (
     <DocTable
@@ -83,7 +128,7 @@ function Configs({ configs, label }: { configs: SpecConfig[]; label: string }) {
         <tr key={config.file}>
           <td>
             <code className='whitespace-nowrap'>
-              {config.file.replace(/^deep\//, '')}
+              {config.file.replace(/^(?:tree\/)?(?:deep\/)?/, '')}
             </code>
           </td>
           <td>{text(config.about)}</td>
@@ -97,7 +142,11 @@ function Configs({ configs, label }: { configs: SpecConfig[]; label: string }) {
   );
 }
 
-function Mutants() {
+function Mutants({
+  mutants = spec.mutants
+}: {
+  mutants?: typeof spec.mutants;
+}) {
   return (
     <DocTable
       label={tr('Mutant configurations', 'ミュータントの構成')}
@@ -111,10 +160,12 @@ function Mutants() {
         </tr>
       }
     >
-      {spec.mutants.map((mutant) => (
+      {mutants.map((mutant) => (
         <tr key={mutant.file}>
           <td>
-            <code className='whitespace-nowrap'>{mutant.file}</code>
+            <code className='whitespace-nowrap'>
+              {mutant.file.replace(/^tree\//, '')}
+            </code>
           </td>
           <td>
             {mutant.flags.map((flag) => (
@@ -166,11 +217,19 @@ function English() {
       <SpecFacts />
       <div className='doc-prose'>
         <p>
-          The model is <Repo path={`${SPEC}/Iwpc.tla`}>Iwpc.tla</Repo>. It was
-          written before the implementation, and the core of the implementation
-          is written to mirror it. The properties, configurations and state
-          counts on this page are read from <Repo path={SPEC} /> when the site
-          is built, and the CI commands from the workflow files.
+          There are two models. <Repo path={`${SPEC}/Iwpc.tla`}>Iwpc.tla</Repo>{' '}
+          is one connection between two windows: the handshake, reloads, calls
+          and handlers. It was written before the implementation, and the core
+          of the implementation is written to mirror it.{' '}
+          <Repo path={`${TREE}/WindowTree.tla`}>WindowTree.tla</Repo> is the
+          window tree: which windows close together, and how a close request is
+          asked and carried out. The sections up to{' '}
+          <a href='#tree'>The window tree model</a> are about the first.
+        </p>
+        <p>
+          The properties, configurations and state counts on this page are read
+          from <Repo path={SPEC} /> when the site is built, and the CI commands
+          from the workflow files. The four numbers above count both models.
         </p>
 
         <h2 id='modelled'>What is modelled</h2>
@@ -310,6 +369,126 @@ function English() {
       <Configs configs={spec.deepConfigs} label='Deep configurations' />
 
       <div className='doc-prose'>
+        <h2 id='tree'>The window tree model</h2>
+        <p>
+          The windows an instance opens or attaches are its children, and
+          together they form a tree (see{' '}
+          <a href={href('/docs/window-tree/')}>The window tree</a>).{' '}
+          <Repo path={`${TREE}/WindowTree.tla`}>WindowTree.tla</Repo> models a
+          root, one or two children of the root, and one grandchild. Each edge
+          between a parent and a child is one iwpc session. The tree model does
+          not repeat the handshake. It takes an edge as four facts about a
+          session, written to match what <code>Iwpc.tla</code> checks:
+        </p>
+        <ul>
+          <li>
+            Messages on a session arrive in order, and nothing is read from a
+            page after its end was noticed.
+          </li>
+          <li>
+            Each side eventually notices that the other side&apos;s page ended.
+            By that alone it cannot tell a reload from a close.
+          </li>
+          <li>
+            A call settles when it is answered, or when the end of its session
+            is noticed.
+          </li>
+          <li>
+            A session between two live pages may drop and lose what was in
+            flight. It then comes back to the same pages, or each side gives up
+            on it.
+          </li>
+        </ul>
+        <p>
+          The models are separate because one edge in <code>Iwpc.tla</code> has
+          hundreds of thousands of states, and three edges in one module would
+          have their product.
+        </p>
+        <h3 id='tree-modelled'>What is modelled</h3>
+        <ul>
+          <li>
+            <strong>Lifetimes.</strong> A child is bound to its parent or
+            detached. When a window ends for good, its bound descendants close,
+            also when its goodbye is lost. A detached child becomes a root.
+          </li>
+          <li>
+            <strong>A parent&apos;s reload</strong>, under both policies. With{' '}
+            <code>close</code> a bound child closes. With <code>keep</code> it
+            waits for the tab&apos;s next page, which adopts it, or it stops
+            waiting.
+          </li>
+          <li>
+            <strong>Close requests.</strong> First every window in the
+            target&apos;s closing set is asked, hop by hop, and any of them may
+            refuse. Then the windows close, leaves first. A forced close asks
+            nobody. Two requests may overlap, and a window may reload, close or
+            crash while it is being asked.
+          </li>
+          <li>
+            <strong>Release.</strong> <code>peer.close()</code> on either side
+            ends the edge and closes no window, also while the child is between
+            two pages or its session is down.
+          </li>
+          <li>
+            <strong>Session drops</strong> between two live pages: the edge
+            resumes, or each side gives up after its timer.
+          </li>
+          <li>
+            <strong>Calls</strong> to a window that closes.
+          </li>
+        </ul>
+        <p>
+          The user opens windows, calls, asks for or forces a close, reloads,
+          closes or crashes a window and releases an edge, at any moment and
+          with no assumption that any of it ever happens. The protocol&apos;s
+          own steps (noticing an end, delivering, answering, adopting, the
+          timers) are assumed to happen eventually.
+        </p>
+
+        <h3 id='tree-properties'>Properties</h3>
+        <p>
+          TLC checks {spec.tree.properties.length} properties of the tree.{' '}
+          {treeInvariants.length} are invariants and every configuration checks
+          them. {treeTemporal.length} are temporal properties (
+          {treeTemporal.map((p) => p.name).join(', ')}); a configuration checks
+          those that apply to what it explores. Each property is shown with its
+          mutant and with the trace TLC reports for that mutant.
+        </p>
+      </div>
+      <TreeProperties />
+      <div className='doc-prose'>
+        <h3 id='tree-mutants'>Mutants</h3>
+        <p>
+          <Repo path={`${TREE}/mutants`}>spec/tree/mutants/</Repo> has{' '}
+          {spec.tree.mutants.length} mutant configurations for the{' '}
+          {spec.tree.properties.length} properties.{' '}
+          <code>check.sh --mutants</code> requires TLC to report each one.
+        </p>
+      </div>
+      <Mutants mutants={spec.tree.mutants} />
+      <div className='doc-prose'>
+        <h3 id='tree-configurations'>Configurations and state counts</h3>
+        <p>
+          {spec.tree.configs.length} configurations run on every pull request.
+          In them the root is the top window, <code>a</code> its child,{' '}
+          <code>g</code> the child of <code>a</code>, and <code>b</code> a
+          second child of the root.
+        </p>
+      </div>
+      <Configs configs={spec.tree.configs} label='Tree configurations' />
+      <div className='doc-prose'>
+        <p>
+          {spec.tree.deepConfigs.length} configurations with larger bounds are
+          in <Repo path={`${TREE}/deep`}>spec/tree/deep/</Repo> and run every
+          night.
+        </p>
+      </div>
+      <Configs
+        configs={spec.tree.deepConfigs}
+        label='Deep tree configurations'
+      />
+
+      <div className='doc-prose'>
         <h2 id='code'>How the code is checked against the model</h2>
         <p>
           A model that passes says nothing about code that does not follow it.
@@ -362,6 +541,27 @@ function English() {
           was cleared. Each obligation is marked in <code>peer.ts</code> and has
           its own group of unit tests. Those are tests, not proofs.
         </p>
+        <p>
+          The tree has the same construction. Its rules are a second pure
+          function, <code>treeStep</code>, in{' '}
+          <Repo path={TREE_CORE}>src/core/tree/</Repo>. A second explorer runs
+          it in every window of the model&apos;s tree and checks the{' '}
+          {treeInvariants.length} invariants in every state, the{' '}
+          {treeTemporal.length} temporal properties on the explored graph, and
+          that the code decides a close exactly when the model allows it. For
+          every configuration the number of distinct states and the depth are
+          the same as TLC&apos;s, and every mutant is caught. Its shell,{' '}
+          <code>src/tree/shell.ts</code>, has {spec.tree.shellObligations}{' '}
+          obligations, listed in the{' '}
+          <a
+            href={repoUrl(`${TREE_CORE}/README.md`)}
+            target='_blank'
+            rel='noopener noreferrer'
+          >
+            tree core&apos;s README
+          </a>
+          , each with its own group of unit tests.
+        </p>
 
         <h2 id='ci'>When it runs</h2>
         <p>
@@ -382,9 +582,9 @@ function English() {
       <NotProven>
         <ul>
           <li>
-            <strong>Higher counts than the bounds.</strong> The model is one
-            connection between two windows. The bounds are not a number of
-            windows: they count what happens on that connection. No single
+            <strong>Higher counts than the bounds.</strong> The connection model
+            is one connection between two windows. The bounds are not a number
+            of windows: they count what happens on that connection. No single
             configuration has all of them at once.
             <ul>
               <li>
@@ -429,6 +629,47 @@ function English() {
             calling.
           </li>
           <li>
+            <strong>A larger tree.</strong> The tree model has a root, up to two
+            children and one grandchild. A run has at most{' '}
+            {spec.tree.bounds.MaxReloads} reload, {spec.tree.bounds.MaxRequests}{' '}
+            close requests and {spec.tree.bounds.MaxDrops} session drop; a
+            nightly configuration has {spec.tree.deepBounds.MaxReloads} reloads.
+            Wider and deeper trees are not checked by the model.
+          </li>
+          <li>
+            <strong>The link between the two models.</strong> The tree model
+            takes each edge as four facts about a session. They are written to
+            match what the connection model checks. TLC checks each model on its
+            own, not that match.
+          </li>
+          <li>
+            <strong>Window identity.</strong> Which id a page takes, and whether
+            it is its window&apos;s next page or a copy (a duplicated tab, a
+            popup that copied its opener&apos;s storage, a cloned{' '}
+            <code>iframe</code>), is decided outside the model. Each case of the
+            decision table in{' '}
+            <a
+              href={repoUrl('docs/DESIGN.md')}
+              target='_blank'
+              rel='noopener noreferrer'
+            >
+              the design document
+            </a>{' '}
+            (“Window identity”) has a unit test, run with and without Web Locks.
+            Where a browser driver can produce the case, it also has a test in
+            Chromium, Firefox and WebKit.
+          </li>
+          <li>
+            <strong>How the end of a page is noticed.</strong> The tree model
+            assumes that each side eventually notices that the other side&apos;s
+            page ended. In the implementation that comes from the Web Lock each
+            page holds, the watch on the other window, the heartbeat and the
+            handshake timeout. Unit tests and tests in the three browsers cover
+            them. Between two origins, in a frame with partitioned storage, or
+            in an insecure context the Web Lock cannot be used, and the other
+            signals remain.
+          </li>
+          <li>
             <strong>The browser.</strong> The model assumes how{' '}
             <code>MessagePort</code>, <code>BroadcastChannel</code> and the page
             lifecycle events behave. Tests in Chromium, Firefox and WebKit (
@@ -470,8 +711,9 @@ function English() {
             <strong>
               The shell around <code>step</code>.
             </strong>{' '}
-            Unit tests check <code>peer.ts</code> against each of its
-            obligations. These are tests, not a verification.
+            Unit tests check <code>peer.ts</code> and{' '}
+            <code>src/tree/shell.ts</code> against each of their obligations.
+            These are tests, not a verification.
           </li>
           <li>
             <strong>A peer that does not follow the protocol</strong>, beyond
@@ -511,8 +753,10 @@ function English() {
             sending anything only if it runs the heartbeat. Browsers do not
             reliably report that a <code>MessagePort</code> closed, and nobody
             is told when the other end of a <code>BroadcastChannel</code> goes
-            away. The implementation has one more source: a parent that holds a
-            window reference checks <code>closed</code> on it every 250 ms.
+            away. The implementation has two more sources. A side that holds a
+            window reference checks <code>closed</code> on it every 250 ms. On
+            the same origin each page holds a Web Lock that the other side waits
+            for, and the browser releases it when the page ends.
           </li>
           <li>
             A reloaded parent page always attaches to the same child window
@@ -554,10 +798,20 @@ function Japanese() {
       <SpecFacts />
       <div className='doc-prose'>
         <p>
-          モデルは <Repo path={`${SPEC}/Iwpc.tla`}>Iwpc.tla</Repo>{' '}
-          です。実装より先に書かれ、実装の中核部分はこのモデルに対応する形で書かれています。このページの性質、構成、状態数はサイトのビルド時に{' '}
+          モデルは 2 つあります。
+          <Repo path={`${SPEC}/Iwpc.tla`}>Iwpc.tla</Repo> は、2
+          つのウィンドウ間の接続 1
+          つ（ハンドシェイク、リロード、呼び出し、ハンドラー）を扱います。実装より先に書かれ、実装の中核部分はこのモデルに対応する形で書かれています。
+          <Repo path={`${TREE}/WindowTree.tla`}>WindowTree.tla</Repo>{' '}
+          はウィンドウツリーを扱います。どのウィンドウが一緒に閉じるか、クローズ要求がどう尋ねられ、どう実行されるかです。
+          <a href='#tree'>ウィンドウツリーのモデル</a>
+          より前の節は、1 つ目のモデルについての説明です。
+        </p>
+        <p>
+          このページの性質、構成、状態数はサイトのビルド時に{' '}
           <Repo path={SPEC} /> から、CI
-          のコマンドはワークフローのファイルから読み込んでいます。
+          のコマンドはワークフローのファイルから読み込んでいます。上の 4
+          つの数値は、2 つのモデルの合計です。
         </p>
 
         <h2 id='modelled'>モデル化の範囲</h2>
@@ -684,6 +938,120 @@ function Japanese() {
       <Configs configs={spec.deepConfigs} label='上限を大きくした構成' />
 
       <div className='doc-prose'>
+        <h2 id='tree'>ウィンドウツリーのモデル</h2>
+        <p>
+          インスタンスが開いた、または attach
+          したウィンドウはその子になり、全体でツリーを作ります（
+          <a href={href('/docs/window-tree/')}>ウィンドウツリー</a>を参照）。
+          <Repo path={`${TREE}/WindowTree.tla`}>WindowTree.tla</Repo>{' '}
+          は、ルート、ルートの子 1 つまたは 2 つ、孫 1
+          つをモデル化しています。親と子を結ぶエッジは、それぞれ iwpc
+          のセッション 1
+          つです。ツリーのモデルはハンドシェイクを繰り返さず、エッジを、セッションについての次の
+          4 つの事実として扱います。これらは <code>Iwpc.tla</code>{' '}
+          が検査している内容に合わせて書かれています。
+        </p>
+        <ul>
+          <li>
+            セッション上のメッセージは順序どおりに届きます。ページの終了に気づいたあとは、そのページからのメッセージを読みません。
+          </li>
+          <li>
+            どちらの側も、相手のページが終了したことにいずれ気づきます。ただし、それだけではリロードとクローズを区別できません。
+          </li>
+          <li>
+            呼び出しは、応答が届いたとき、またはセッションの終了に気づいたときに終わります。
+          </li>
+          <li>
+            生きている 2
+            つのページの間でも、セッションが切断され、送信中のメッセージが失われることがあります。そのあとは、同じページ同士でセッションが戻るか、両側がそれぞれ待つのをやめます。
+          </li>
+        </ul>
+        <p>
+          モデルを分けているのは、<code>Iwpc.tla</code> のエッジ 1
+          つだけで状態数が数十万あり、3 つのエッジを 1
+          つのモジュールに入れると、状態数がその積になるためです。
+        </p>
+        <h3 id='tree-modelled'>モデル化の範囲</h3>
+        <ul>
+          <li>
+            <strong>生存期間。</strong>子は、親に対して bound か detached
+            のどちらかです。ウィンドウが完全に終了すると、その bound
+            な子孫は閉じます。終了の通知が失われた場合も同じです。detached
+            な子はルートになります。
+          </li>
+          <li>
+            <strong>親のリロード。</strong>2 つの方針の両方を扱います。
+            <code>close</code> では bound な子が閉じます。<code>keep</code>{' '}
+            では、子はタブの次のページを待ち、そのページに引き取られるか、待つのをやめます。
+          </li>
+          <li>
+            <strong>クローズ要求。</strong>
+            まず、対象のウィンドウとその bound
+            な子孫のすべてに、親から子へ順に尋ねます。どのウィンドウも拒否できます。そのあと、末端のウィンドウから順に閉じます。強制クローズは誰にも尋ねません。2
+            つの要求が重なる場合や、尋ねられている最中にウィンドウがリロードされる、閉じる、クラッシュする場合も含みます。
+          </li>
+          <li>
+            <strong>解放。</strong>どちらの側の <code>peer.close()</code>{' '}
+            もエッジを終わらせ、ウィンドウは閉じません。子がページの切り替え中の場合や、セッションが切れている場合も含みます。
+          </li>
+          <li>
+            <strong>セッションの切断。</strong>生きている 2
+            つのページの間で起こる切断です。エッジが再開するか、タイマーのあとで両側がそれぞれ待つのをやめます。
+          </li>
+          <li>
+            <strong>呼び出し。</strong>
+            閉じていくウィンドウへの呼び出しを扱います。
+          </li>
+        </ul>
+        <p>
+          利用者は、ウィンドウを開く、呼び出す、クローズを要求または強制する、リロードする、ウィンドウを閉じるまたはクラッシュさせる、エッジを解放する、という操作を任意の時点で行います。これらの操作がいつか行われる、という仮定は置いていません。プロトコル自身のステップ（終了に気づく、配送する、応答する、引き取る、タイマー）は、いずれ起こるものと仮定しています。
+        </p>
+
+        <h3 id='tree-properties'>性質</h3>
+        <p>
+          TLC はツリーについて {spec.tree.properties.length}{' '}
+          個の性質を検査します。うち {treeInvariants.length}{' '}
+          個は不変条件で、すべての構成で検査します。残る {treeTemporal.length}{' '}
+          個（{treeTemporal.map((p) => p.name).join('、')}
+          ）は時相的性質で、各構成は、その構成の探索内容に当てはまるものを検査します。それぞれの性質に、対応するミュータントと、そのミュータントに対して
+          TLC が報告する反例を添えています。
+        </p>
+      </div>
+      <TreeProperties />
+      <div className='doc-prose'>
+        <h3 id='tree-mutants'>ミュータント</h3>
+        <p>
+          <Repo path={`${TREE}/mutants`}>spec/tree/mutants/</Repo> には、
+          {spec.tree.properties.length} 個の性質に対して{' '}
+          {spec.tree.mutants.length} 個のミュータントの構成があります。
+          <code>check.sh --mutants</code> は、TLC
+          がそのすべてを違反として報告することを要求します。
+        </p>
+      </div>
+      <Mutants mutants={spec.tree.mutants} />
+      <div className='doc-prose'>
+        <h3 id='tree-configurations'>構成と状態数</h3>
+        <p>
+          プルリクエストごとに {spec.tree.configs.length}{' '}
+          個の構成を検査します。表の中では、いちばん上のウィンドウをルート、その子を{' '}
+          <code>a</code>、<code>a</code> の子を <code>g</code>、ルートの 2
+          つ目の子を <code>b</code> と呼びます。
+        </p>
+      </div>
+      <Configs configs={spec.tree.configs} label='ツリーの構成' />
+      <div className='doc-prose'>
+        <p>
+          <Repo path={`${TREE}/deep`}>spec/tree/deep/</Repo>{' '}
+          に、上限を大きくした {spec.tree.deepConfigs.length}{' '}
+          個の構成があり、毎晩実行しています。
+        </p>
+      </div>
+      <Configs
+        configs={spec.tree.deepConfigs}
+        label='上限を大きくしたツリーの構成'
+      />
+
+      <div className='doc-prose'>
         <h2 id='code'>コードとモデルの照合</h2>
         <p>
           モデルが検査を通っても、コードがモデルに従っていなければ意味がありません。そのため、実装のうちプロトコルの振る舞いを決める部分は、純粋関数{' '}
@@ -730,6 +1098,26 @@ function Japanese() {
           <code>peer.ts</code>{' '}
           の該当箇所に印を付け、義務ごとにユニットテストのグループを設けています。これらはテストであり、証明ではありません。
         </p>
+        <p>
+          ツリーも同じ構成です。ツリーの規則は、もう 1 つの純粋関数{' '}
+          <code>treeStep</code> として{' '}
+          <Repo path={TREE_CORE}>src/core/tree/</Repo> にあります。もう 1
+          つの探索器が、モデルのツリーの各ウィンドウでこの関数を動かし、すべての状態で{' '}
+          {treeInvariants.length} 個の不変条件を、探索したグラフ上で{' '}
+          {treeTemporal.length}{' '}
+          個の時相的性質を検査します。コードがクローズを決めるのが、モデルがそれを許すときとちょうど一致することも検査します。すべての構成で状態数と深さが
+          TLC の値と一致し、すべてのミュータントが検出されます。シェルにあたる{' '}
+          <code>src/tree/shell.ts</code> には{' '}
+          <a
+            href={repoUrl(`${TREE_CORE}/README.md`)}
+            target='_blank'
+            rel='noopener noreferrer'
+          >
+            ツリーの core の README
+          </a>{' '}
+          に挙げた {spec.tree.shellObligations}{' '}
+          個の義務があり、義務ごとにユニットテストのグループを設けています。
+        </p>
 
         <h2 id='ci'>実行のタイミング</h2>
         <p>
@@ -751,7 +1139,7 @@ function Japanese() {
         <ul>
           <li>
             <strong>上限より多い回数。</strong>
-            モデルが扱うのは 2 つのウィンドウ間の接続 1
+            接続のモデルが扱うのは 2 つのウィンドウ間の接続 1
             つです。上限はウィンドウの数ではなく、その接続の上で起こる出来事の回数です。すべての上限を同時に含む構成はありません。
             <ul>
               <li>
@@ -794,6 +1182,48 @@ function Japanese() {
             回のリロード）で確認しています。
           </li>
           <li>
+            <strong>より大きなツリー。</strong>
+            ツリーのモデルにあるのは、ルート、最大 2 つの子、孫 1 つです。1
+            回の実行につき、リロードは {spec.tree.bounds.MaxReloads}{' '}
+            回、クローズ要求は {spec.tree.bounds.MaxRequests}{' '}
+            回、セッションの切断は {spec.tree.bounds.MaxDrops}{' '}
+            回までです。毎晩の検査には、リロード{' '}
+            {spec.tree.deepBounds.MaxReloads}{' '}
+            回の構成があります。これより幅の広いツリーや深いツリーは、モデルでは検査していません。
+          </li>
+          <li>
+            <strong>2 つのモデルのつながり。</strong>
+            ツリーのモデルは、エッジをセッションについての 4
+            つの事実として扱います。これらは接続のモデルが検査している内容に合わせて書かれていますが、TLC
+            が検査するのは各モデル単体で、両者の対応そのものではありません。
+          </li>
+          <li>
+            <strong>ウィンドウの同一性。</strong>
+            ページがどの id
+            を名乗るか、そのページがウィンドウの次のページなのか複製（複製されたタブ、opener
+            のストレージをコピーしたポップアップ、複製された <code>iframe</code>
+            ）なのかは、モデルの外で判定しています。
+            <a
+              href={repoUrl('docs/DESIGN.md')}
+              target='_blank'
+              rel='noopener noreferrer'
+            >
+              設計文書
+            </a>
+            （英語）の「Window identity」にある判定表の各ケースに、Web Locks
+            がある場合とない場合の両方で実行する単体テストがあります。ブラウザーのドライバーで再現できるケースには、Chromium、Firefox、WebKit
+            でのテストもあります。
+          </li>
+          <li>
+            <strong>ページの終了に気づく手段。</strong>
+            ツリーのモデルは、「どちらの側も、相手のページの終了にいずれ気づく」ことを仮定として置いています。実装でこれを担うのは、各ページが保持する
+            Web
+            Lock、相手ウィンドウの監視、ハートビート、ハンドシェイクのタイムアウトです。これらは単体テストと
+            3
+            つのブラウザーでのテストで確認しています。オリジンが異なる場合、ストレージが分割されたフレームの中、安全でないコンテキストでは
+            Web Lock を使えないため、残りの手段で気づきます。
+          </li>
+          <li>
             <strong>ブラウザー。</strong>モデルは <code>MessagePort</code>、
             <code>BroadcastChannel</code>
             、ページのライフサイクルイベントの挙動を仮定として置いています。実際のブラウザーがそのとおりに動くことは、Chromium、Firefox、WebKit
@@ -834,7 +1264,7 @@ function Japanese() {
             <strong>
               <code>step</code> の外側のシェル。
             </strong>
-            <code>peer.ts</code>{' '}
+            <code>peer.ts</code> と <code>src/tree/shell.ts</code>{' '}
             は、義務ごとの単体テストで確認しています。これはテストであり、検証ではありません。
           </li>
           <li>
@@ -874,9 +1304,11 @@ function Japanese() {
             モデルでは、相手が何も送らずにいなくなったことに気づけるのは、ハートビートを有効にしている側だけです。ブラウザーは{' '}
             <code>MessagePort</code> のクローズを確実には通知せず、
             <code>BroadcastChannel</code>{' '}
-            の相手がいなくなっても誰にも通知されません。実装にはもう 1
-            つ手段があり、ウィンドウへの参照を持つ親は、その <code>closed</code>{' '}
-            を 250 ms ごとに確認します。
+            の相手がいなくなっても誰にも通知されません。実装には手段があと 2
+            つあります。ウィンドウへの参照を持つ側は、その <code>closed</code>{' '}
+            を 250 ms ごとに確認します。また、同一オリジンでは各ページが Web
+            Lock
+            を保持し、相手側がその解放を待ちます。ページが終了すると、ブラウザーがこのロックを解放します。
           </li>
           <li>
             リロードされた親ページは、必ず同じ子ウィンドウに接続し直すものとします。これは最悪の場合を取った仮定で、実際には新しいページがそうした場合にだけ起こります。

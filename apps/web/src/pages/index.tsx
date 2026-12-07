@@ -322,6 +322,11 @@ function Verification() {
                 A disposed peer leaves no unanswered call and no timer behind,
                 and sends nothing more.
               </li>
+              <li>
+                Windows form a tree. A child window bound to its parent closes
+                when the parent&apos;s page ends for good, and a close request
+                that any window in it refuses closes nothing.
+              </li>
             </>,
             <>
               <li>どの呼び出しにも、結果かエラーが必ず 1 回だけ返ります。</li>
@@ -344,6 +349,11 @@ function Verification() {
               <li>
                 dispose
                 したピアは、応答待ちの呼び出しもタイマーも残さず、以後は何も送信しません。
+              </li>
+              <li>
+                ウィンドウはツリーを作ります。親に bound
+                な子ウィンドウは親のページが完全に終了すると閉じ、ツリー内のウィンドウが
+                1 つでも拒否したクローズ要求は、どのウィンドウも閉じません。
               </li>
             </>
           )}
@@ -407,19 +417,20 @@ function Verification() {
           {tr(
             <>
               <li>
-                Higher counts than the model has. The model is one connection
-                between two windows, with up to {pageLoads - 1} reload, {calls}{' '}
-                call in each direction and {spec.bounds.MaxFaults} lost or
-                duplicated message. A nightly check with higher bounds and load
-                tests in real browsers cover more.
+                Higher counts than the models have. The connection model is one
+                connection between two windows, with up to {pageLoads - 1}{' '}
+                reload, {calls} call in each direction and{' '}
+                {spec.bounds.MaxFaults} lost or duplicated message. The window
+                tree model has four windows. A nightly check with higher bounds
+                and load tests in real browsers cover more.
               </li>
               <li>
                 Browser behaviour. Playwright tests in Chromium, Firefox and
                 WebKit cover it.
               </li>
               <li>
-                Payloads, schema validation and origin checks. Unit tests and
-                tests in real browsers cover them.
+                Payloads, schema validation, origin checks and window identity.
+                Unit tests and tests in real browsers cover them.
               </li>
               <li>
                 The match between the code and the model. A test explores the
@@ -430,17 +441,19 @@ function Verification() {
             </>,
             <>
               <li>
-                モデルより多い回数。モデルが扱うのは 2 つのウィンドウ間の接続 1
-                つで、リロード {pageLoads - 1} 回、双方向の呼び出し各 {calls}{' '}
-                回、メッセージの消失または重複 {spec.bounds.MaxFaults}{' '}
-                回までです。それより多い回数は、上限を上げた毎晩の検査と、実際のブラウザーでの負荷テストで確認しています。
+                モデルより多い回数。接続のモデルが扱うのは 2
+                つのウィンドウ間の接続 1 つで、リロード {pageLoads - 1}{' '}
+                回、双方向の呼び出し各 {calls} 回、メッセージの消失または重複{' '}
+                {spec.bounds.MaxFaults}{' '}
+                回までです。ウィンドウツリーのモデルにあるウィンドウは 4
+                つです。それより多い回数は、上限を上げた毎晩の検査と、実際のブラウザーでの負荷テストで確認しています。
               </li>
               <li>
                 ブラウザーの挙動。Chromium、Firefox、WebKit での Playwright
                 テストで確認しています。
               </li>
               <li>
-                ペイロード、スキーマ検証、オリジンの確認。単体テストと、実際のブラウザーでのテストで確認しています。
+                ペイロード、スキーマ検証、オリジンの確認、ウィンドウの同一性。単体テストと、実際のブラウザーでのテストで確認しています。
               </li>
               <li>
                 コードとモデルの一致。実装の状態機械を同じ構成で探索し、状態数と深さがモデルと同じになることをテストで確認しています。これはテストであり、証明ではありません。

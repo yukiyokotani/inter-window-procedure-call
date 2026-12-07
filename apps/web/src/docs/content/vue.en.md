@@ -1,16 +1,19 @@
-`@silurus/iwpc/vue` has five composables. They cover the same five things as the other framework entry points: the instance, the parent connection, peer state, the bus, and a bus listener. `vue` is an optional peer dependency of the package, so there is nothing extra to install.
+`@silurus/iwpc/vue` has eight composables. They cover the same things as the other framework entry points: the instance, the parent connection, peer state, the bus and a bus listener, and from the window tree the children, the tree and a close guard. `vue` is an optional peer dependency of the package, so there is nothing extra to install.
 
 Inputs may be a value, a ref or a getter. Outputs are read-only refs. Call the composables synchronously in `setup` or inside `effectScope().run`: each one ends with the scope it was called in.
 
 ## Functions {#api}
 
-| Composable                              | Returns                                                                                                                                                                            |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `useIwpc(options?)`                     | A shallow ref of the window's `Iwpc`: `null` in `setup` and on the server, the instance once the component is mounted, disposed on unmount. Options are read once.                 |
-| `useParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each a computed ref. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. |
-| `usePeerState(peer)`                    | A ref of the peer's state. `undefined` while there is no peer.                                                                                                                     |
-| `useBus(iwpc, name, contract)`          | A shallow ref of the `Bus` while there is an instance, otherwise `null`. `name` may be a ref.                                                                                      |
-| `useBusListener(bus, method, listener)` | Subscribes to one bus notification while the scope lives.                                                                                                                          |
+| Composable                                               | Returns                                                                                                                                                                                                             |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useIwpc(options?)`                                      | A shallow ref of the window's `Iwpc`: `null` in `setup` and on the server, the instance once the component is mounted, disposed on unmount. Options are read once.                                                  |
+| `useParent(iwpc, { remote, … })`                         | `{ peer, state, error }`, each a computed ref. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away.                                  |
+| `usePeerState(peer)`                                     | A ref of the peer's state. `undefined` while there is no peer.                                                                                                                                                      |
+| `useBus(iwpc, name, contract)`                           | A shallow ref of the `Bus` while there is an instance, otherwise `null`. `name` may be a ref.                                                                                                                       |
+| `useBusListener(bus, method, listener)`                  | Subscribes to one bus notification while the scope lives.                                                                                                                                                           |
+| `useChildren(iwpc)`                                      | A ref of this window's connected children. `[]` while there is no instance.                                                                                                                                         |
+| `useWindowTree(iwpc, { interval?, timeout?, onError? })` | A ref of the result of `iwpc.tree()`. `undefined` until the first answer. It is asked again when the children change, and every `interval` ms if given. The options may be a ref or a getter; a change starts anew. |
+| `useCloseGuard(iwpc, guard)`                             | Adds a close guard while the scope lives. `guard` is taken once and called at each request, so it reads the current values of your refs.                                                                            |
 
 ## The instance and its teardown {#instance}
 
@@ -38,6 +41,14 @@ The parent side opens windows from event handlers, so it keeps the peer in a ref
 The example above also opens a bus with `useBus` and listens with `useBusListener`. See [The bus](doc:bus) for what a bus is.
 
 After the instance has been disposed, the bus function gives `null` instead of throwing, because it opens the bus from an effect, where nothing could catch the error.
+
+## The window tree {#tree}
+
+`useChildren`, `useWindowTree` and `useCloseGuard` are the window tree's part of this entry point. See [The window tree](doc:window-tree) for what the tree is and how a close request works.
+
+- `useWindowTree` asks one question at a time, and its value is `undefined` again once nothing subscribes to it.
+- A `tree()` that rejects is reported to `onError`.
+- `interval` and `timeout` must be positive. Another value throws a `RangeError`.
 
 ## On the server {#server}
 

@@ -62,7 +62,7 @@ Handlers are passed when the instance is created, so every procedure is served f
 
 The core entry point has no framework dependency. Create one instance per window, when the page starts or in its root component, and call `dispose()` when that is torn down. The demos on this site are built that way: the iwpc part of each one is a plain TypeScript module, and the page's UI only calls it.
 
-There are entry points for [Angular](doc:angular), [React](doc:react), [Solid](doc:solid), [Svelte](doc:svelte) and [Vue](doc:vue). Each wraps the same five things in that framework's own form: the instance, the parent connection, peer state, the bus, and a bus listener.
+There are entry points for [Angular](doc:angular), [React](doc:react), [Solid](doc:solid), [Svelte](doc:svelte) and [Vue](doc:vue). Each wraps the same things in that framework's own form: the instance, the parent connection, peer state, the bus and a bus listener, and from [the window tree](doc:window-tree) the children, the tree and a close guard.
 
 ## Next {#next}
 

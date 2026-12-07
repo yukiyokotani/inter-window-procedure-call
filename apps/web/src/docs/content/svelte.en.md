@@ -1,16 +1,19 @@
-`@silurus/iwpc/svelte` has four stores and one function. They cover the same five things as the other framework entry points: the instance, the parent connection, peer state, the bus, and a bus listener. `svelte` is an optional peer dependency of the package, so there is nothing extra to install.
+`@silurus/iwpc/svelte` has seven stores and one function. They cover the same things as the other framework entry points: the instance, the parent connection, peer state, the bus and a bus listener, and from the window tree the children, the tree and a close guard. `svelte` is an optional peer dependency of the package, so there is nothing extra to install.
 
 The stores follow the store contract of `svelte/store`, and `$store` works in components of Svelte 4 and 5, runes mode included. Inputs may be a value or a store.
 
 ## Functions {#api}
 
-| Function                           | Returns                                                                                                                                                                                                  |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `iwpcStore(options?)`              | A store of the window's `Iwpc`: created a microtask after the first subscriber arrives, disposed when the last one leaves. `null` otherwise and on the server.                                           |
-| `parentStore(iwpc, { remote, … })` | A store of `{ peer, state, error }`. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. Subscribing keeps `iwpc` alive. |
-| `peerStateStore(peer)`             | A store of the peer's state. `undefined` while there is no peer. `peer` may be a store.                                                                                                                  |
-| `busStore(iwpc, name, contract)`   | A store of the `Bus` while subscribed and there is an instance, otherwise `null`. `name` may be a store. Subscribing keeps `iwpc` alive.                                                                 |
-| `onBus(bus, method, listener)`     | Subscribes to one bus notification and returns the function that stops it. Written for `onMount(() => onBus(…))`.                                                                                        |
+| Function                                                   | Returns                                                                                                                                                                                                                                |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `iwpcStore(options?)`                                      | A store of the window's `Iwpc`: created a microtask after the first subscriber arrives, disposed when the last one leaves. `null` otherwise and on the server.                                                                         |
+| `parentStore(iwpc, { remote, … })`                         | A store of `{ peer, state, error }`. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. Subscribing keeps `iwpc` alive.                               |
+| `peerStateStore(peer)`                                     | A store of the peer's state. `undefined` while there is no peer. `peer` may be a store.                                                                                                                                                |
+| `busStore(iwpc, name, contract)`                           | A store of the `Bus` while subscribed and there is an instance, otherwise `null`. `name` may be a store. Subscribing keeps `iwpc` alive.                                                                                               |
+| `onBus(bus, method, listener)`                             | Subscribes to one bus notification and returns the function that stops it. Written for `onMount(() => onBus(…))`.                                                                                                                      |
+| `childrenStore(iwpc)`                                      | A store of this window's connected children. `[]` while there is no instance.                                                                                                                                                          |
+| `windowTreeStore(iwpc, { interval?, timeout?, onError? })` | A store of the result of `iwpc.tree()` while subscribed. `undefined` until the first answer. It is asked again when the children change, and every `interval` ms if given. The options are read once; make a new store to change them. |
+| `closeGuardStore(iwpc, guard)`                             | Adds a close guard while subscribed (`$guard` in a component keeps it for the component's life). Its value says whether the guard is added. `guard` is taken once and called at each request, so read stores in it with `get()`.       |
 
 ## The instance and its teardown {#instance}
 
@@ -42,6 +45,14 @@ The parent side opens windows from event handlers, so it keeps the peer in a sto
 The first example on this page opens a bus with `busStore` and listens with `onBus`. `busStore` closes its bus when it loses its subscribers. See [The bus](doc:bus) for what a bus is.
 
 After the instance has been disposed, the bus function gives `null` instead of throwing, because it opens the bus from an effect, where nothing could catch the error.
+
+## The window tree {#tree}
+
+`childrenStore`, `windowTreeStore` and `closeGuardStore` are the window tree's part of this entry point. See [The window tree](doc:window-tree) for what the tree is and how a close request works.
+
+- `windowTreeStore` asks one question at a time, and its value is `undefined` again once nothing subscribes to it.
+- A `tree()` that rejects is reported to `onError`.
+- `interval` and `timeout` must be positive. Another value throws a `RangeError`.
 
 ## On the server {#server}
 

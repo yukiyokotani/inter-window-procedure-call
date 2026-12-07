@@ -7,7 +7,7 @@ import type { Text } from '@/site';
  * wording in `src/docs/verification-ja.ts`.
  */
 export type SpecConfig = {
-  /** File name below `spec/`, e.g. `Iwpc.cfg` or `deep/IwpcDeepCalls.cfg`. */
+  /** Path below `spec/`, e.g. `Iwpc.cfg`, `deep/IwpcDeepCalls.cfg`, `tree/TreeClose.cfg`. */
   file: string;
   /** The config's own first comment line. */
   about: Text;
@@ -43,6 +43,22 @@ export type SpecProperty = {
   mutant: Text;
 };
 
+/** A property of the window tree model (`spec/tree/WindowTree.tla`). */
+export type TreeProperty = {
+  name: string;
+  kind: 'invariant' | 'temporal';
+  says: Text;
+  /** Its mutants: the switch, what it breaks, and the trace TLC finds. */
+  mutants: { flag: string; what: Text; trace: Text }[];
+};
+
+/** Bounds of the tree model, by the name of the constant in its `.cfg` files. */
+export type TreeBounds = {
+  MaxReloads: number;
+  MaxRequests: number;
+  MaxDrops: number;
+};
+
 export type SpecData = {
   tlcVersion: string;
   properties: SpecProperty[];
@@ -68,6 +84,17 @@ export type SpecData = {
   load: { concurrentCalls: number; reloads: number };
   /** How many obligations `src/core/README.md` puts on the shell (`peer.ts`). */
   shellObligations: number;
+  /** The window tree model, `spec/tree/`. */
+  tree: {
+    properties: TreeProperty[];
+    configs: SpecConfig[];
+    deepConfigs: SpecConfig[];
+    mutants: { file: string; expect: string; flags: string[] }[];
+    bounds: TreeBounds;
+    deepBounds: TreeBounds;
+    /** How many obligations `src/core/tree/README.md` puts on its shell. */
+    shellObligations: number;
+  };
   /** How many request ids the code remembers per session, if the spec says. */
   requestMemory?: number;
 };

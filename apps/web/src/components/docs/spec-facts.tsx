@@ -6,21 +6,23 @@ const count = new Intl.NumberFormat(lang === 'ja' ? 'ja-JP' : 'en-US');
 
 /** The model check in four numbers, all read from the spec at build time. */
 export function SpecFacts({ columns = 4 }: { columns?: 2 | 4 }) {
-  const largest = Math.max(...spec.configs.map((config) => config.states ?? 0));
+  // Both models: the connection (`Iwpc.tla`) and the window tree.
+  const configs = [...spec.configs, ...spec.tree.configs];
+  const largest = Math.max(...configs.map((config) => config.states ?? 0));
   const facts = [
     {
-      value: count.format(spec.properties.length),
+      value: count.format(spec.properties.length + spec.tree.properties.length),
       label: tr('properties checked', '検査している性質')
     },
     {
-      value: count.format(spec.configs.length),
+      value: count.format(configs.length),
       label: tr(
         'configurations on every pull request',
         'プルリクエストごとに検査する構成'
       )
     },
     {
-      value: count.format(spec.mutants.length),
+      value: count.format(spec.mutants.length + spec.tree.mutants.length),
       label: tr(
         'mutants that must be caught',
         '検出しなければならないミュータント'

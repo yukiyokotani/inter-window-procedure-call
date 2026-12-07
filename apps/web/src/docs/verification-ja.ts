@@ -139,5 +139,47 @@ export const CONFIGS_JA: Record<string, string> = {
   'deep/IwpcDeepParentReload.cfg':
     '親のリロードに、双方向の呼び出しと、1 試行あたり 2 回の送信を組み合わせる。',
   'deep/IwpcDeepParentReloadFaults.cfg':
-    '親のリロードに、セッションのメッセージ 1 通の消失または重複を組み合わせる（最後の $/bye が失われた場合は、仕様のルール R7 で回復する）。'
+    '親のリロードに、セッションのメッセージ 1 通の消失または重複を組み合わせる（最後の $/bye が失われた場合は、仕様のルール R7 で回復する）。',
+  // The window tree model. The root is the top window, a its child, g the
+  // child of a, b a second child of the root.
+  'tree/TreeClose.cfg':
+    'リロード時の方針は close。a と g は bound。ルートはリロードされるか閉じる。a へのクローズ要求 1 回（尋ねる場合と強制の両方）。ルートから a への呼び出しあり。',
+  'tree/TreeKeep.cfg':
+    'リロード時の方針は keep。bound な子は、親のタブが戻るのを待って引き取られるか、引き取られずに閉じる。',
+  'tree/TreeSiblings.cfg':
+    'ルートの子が 2 つ（a は bound、b は detached）と、bound な孫が 1 つ。a へのクローズ要求が b に影響しないことを確かめる。',
+  'tree/TreeUnbound.cfg':
+    'g は a に対して detached。a へのクローズ要求（尋ねる場合と強制の両方）は a だけを閉じ、g は a より長く残る。',
+  'tree/TreeChildReload.cfg':
+    'クローズ要求の途中で a がリロードされる。g と a の結び付き、a のルートへの再接続を確かめる。',
+  'tree/TreeKeepChildReload.cfg':
+    'TreeChildReload.cfg と同じ条件で、リロード時の方針を keep にしたもの。',
+  'tree/TreeTwoRequests.cfg':
+    '2 つのクローズ要求（ルートから a へ、a から g へ）が重なる。リロードなし。',
+  'tree/TreeRelease.cfg':
+    '解放。a のエッジをどちらかの側が終わらせる（peer.close()）。a はルートになり、g は a に bound のまま残る。ルートのリロードまたはクローズ、a へのクローズ要求（尋ねる場合と強制の両方）、a への呼び出しが、解放と行き違う。',
+  'tree/TreeReleaseReload.cfg':
+    '子のリロードをまたぐ解放。a のページが動いている間、またはページの切り替え中に、ルートが a を解放する。a の次のページは解放を伝えられ、子には戻らない。a へのクローズ要求（尋ねる場合と強制の両方）と a への呼び出しが行き違う。',
+  'tree/TreeReleaseLeaf.cfg':
+    '親の a がクローズを尋ねられている間に、g のエッジをどちらかの側が解放する。g の拒否が送信中のこともある。尋ねる要求のみで、呼び出しなし。',
+  'tree/TreeDrops.cfg':
+    'bound なエッジでのセッションの切断。セッションが同じページ同士に戻るか、どちらかの側が待つのをやめる。a に尋ねる要求が切断と行き違う。a への呼び出しを加えたものは deep/TreeDeepDrops.cfg。',
+  'tree/TreeDropsForced.cfg':
+    'bound なエッジでのセッションの切断が、a の強制クローズと行き違う。',
+  'tree/TreeDropsUnbound.cfg':
+    'detached なエッジでのセッションの切断。a が待つのをやめてルートになるか、セッションが戻る。a の強制クローズが行き違う。a への呼び出しを加えたものは deep/TreeDeepDropsUnbound.cfg。',
+  'tree/TreeDropsKeep.cfg':
+    'リロード時の方針が keep のときのセッションの切断。セッションが戻るか、ルートがリロードされて次のページが子を引き取るか、どちらかの側が待つのをやめる。a に尋ねる要求が行き違う。上限を大きくしたものは deep/TreeDeepDropsKeep.cfg。',
+  'tree/TreeReleaseDrops.cfg':
+    'セッションの切断と行き違う解放。unlink が失われ、セッションが戻ったときに送り直されるか、どちらかの側が待つのをやめる。',
+  'tree/deep/TreeDeepReloads.cfg':
+    'ルートまたは a のリロード 2 回。リロード時の方針は keep。クローズ要求 1 回（尋ねる場合と強制の両方）。a と g への呼び出しあり。',
+  'tree/deep/TreeDeepRequests.cfg':
+    '重なり合う 2 つのクローズ要求（ルートから a へ、a から g へ）に、ルートのリロード 1 回を組み合わせる。リロード時の方針は keep。',
+  'tree/deep/TreeDeepDrops.cfg':
+    'bound なエッジでのセッションの切断に、a に尋ねる要求と a への呼び出しが行き違う。',
+  'tree/deep/TreeDeepDropsUnbound.cfg':
+    'detached なエッジでのセッションの切断に、a の強制クローズと a への呼び出しが行き違う。',
+  'tree/deep/TreeDeepDropsKeep.cfg':
+    'リロード時の方針が keep のときのセッションの切断に、a へのクローズ要求（尋ねる場合と強制の両方）と a への呼び出しが行き違う。'
 };

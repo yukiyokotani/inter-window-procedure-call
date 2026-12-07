@@ -1,16 +1,19 @@
-`@silurus/iwpc/angular` has five functions for an injection context. They cover the same five things as the other framework entry points: the instance, the parent connection, peer state, the bus, and a bus listener. `@angular/core` is an optional peer dependency of the package, so there is nothing extra to install.
+`@silurus/iwpc/angular` has eight functions for an injection context. They cover the same things as the other framework entry points: the instance, the parent connection, peer state, the bus and a bus listener, and from the window tree the children, the tree and a close guard. `@angular/core` is an optional peer dependency of the package, so there is nothing extra to install.
 
 Inputs may be a value or a signal. Outputs are signals. Call the functions where `inject()` works: a field initializer or the constructor of a component, directive or service, or `runInInjectionContext`. Each one ends with the `DestroyRef` of that context.
 
 ## Functions {#api}
 
-| Function                                   | Returns                                                                                                                                                                      |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `injectIwpc(options?)`                     | A signal of the window's `Iwpc`: `null` at injection and on the server, the instance after the next render, disposed on destroy.                                             |
-| `injectParent(iwpc, { remote, … })`        | `{ peer, state, error }`, each a signal. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away. |
-| `injectPeerState(peer)`                    | A signal of the peer's state. `undefined` while there is no peer.                                                                                                            |
-| `injectBus(iwpc, name, contract)`          | A signal of the `Bus` while there is an instance, otherwise `null`. `name` may be a signal.                                                                                  |
-| `injectBusListener(bus, method, listener)` | Subscribes to one bus notification while the context lives.                                                                                                                  |
+| Function                                                    | Returns                                                                                                                                                                                                       |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `injectIwpc(options?)`                                      | A signal of the window's `Iwpc`: `null` at injection and on the server, the instance after the next render, disposed on destroy.                                                                              |
+| `injectParent(iwpc, { remote, … })`                         | `{ peer, state, error }`, each a signal. `state` is `'connecting'` before there is a peer and `'closed'` if connecting failed. Connects anew when the parent page goes away.                                  |
+| `injectPeerState(peer)`                                     | A signal of the peer's state. `undefined` while there is no peer.                                                                                                                                             |
+| `injectBus(iwpc, name, contract)`                           | A signal of the `Bus` while there is an instance, otherwise `null`. `name` may be a signal.                                                                                                                   |
+| `injectBusListener(bus, method, listener)`                  | Subscribes to one bus notification while the context lives.                                                                                                                                                   |
+| `injectChildren(iwpc)`                                      | A signal of this window's connected children. `[]` while there is no instance.                                                                                                                                |
+| `injectWindowTree(iwpc, { interval?, timeout?, onError? })` | A signal of the result of `iwpc.tree()`. `undefined` until the first answer. It is asked again when the children change, and every `interval` ms if given. The options may be a signal; a change starts anew. |
+| `injectCloseGuard(iwpc, guard)`                             | Adds a close guard while the context lives. `guard` is taken once and called at each request, so it reads the current values of your signals.                                                                 |
 
 ## The instance and its teardown {#instance}
 
@@ -40,9 +43,17 @@ The example above also opens a bus with `injectBus` and listens with `injectBusL
 
 After the instance has been disposed, the bus function gives `null` instead of throwing, because it opens the bus from an effect, where nothing could catch the error.
 
+## The window tree {#tree}
+
+`injectChildren`, `injectWindowTree` and `injectCloseGuard` are the window tree's part of this entry point. See [The window tree](doc:window-tree) for what the tree is and how a close request works.
+
+- `injectWindowTree` asks one question at a time, and its value is `undefined` again once nothing subscribes to it.
+- A `tree()` that rejects is reported to `onError`.
+- `interval` and `timeout` must be positive. Another value throws a `RangeError`.
+
 ## On the server {#server}
 
-`afterNextRender` does not run on the server, so no instance is created there and the signal of `injectIwpc` is `null`. That holds with an explicit `host` option too. All five functions do nothing unless `PLATFORM_ID` is `'browser'`, so on a custom platform with another id they stay `null` or `'connecting'`.
+`afterNextRender` does not run on the server, so no instance is created there and the signal of `injectIwpc` is `null`. That holds with an explicit `host` option too. Every function of this entry point does nothing unless `PLATFORM_ID` is `'browser'`, so on a custom platform with another id they stay `null` or `'connecting'`.
 
 ## Versions and tests {#versions}
 

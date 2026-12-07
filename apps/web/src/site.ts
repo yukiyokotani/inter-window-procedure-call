@@ -111,6 +111,15 @@ export const DOCS: readonly DocPage[] = [
     }
   },
   {
+    slug: 'window-tree',
+    group: 'guide',
+    title: { en: 'The window tree', ja: 'ウィンドウツリー' },
+    description: {
+      en: 'Which windows close together: bound and detached children, close requests that a window can refuse, and what a parent reload does to its children.',
+      ja: 'どのウィンドウが一緒に閉じるかを決める仕組みです。bound な子と detached な子、ウィンドウが拒否できるクローズ要求、親のリロードが子に与える影響を説明します。'
+    }
+  },
+  {
     slug: 'bus',
     group: 'guide',
     title: { en: 'The bus', ja: 'バス' },

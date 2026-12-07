@@ -4,11 +4,17 @@ import { join } from 'node:path';
 import type { Plugin } from 'vite';
 
 import { CONFIGS_JA, PROPERTIES_JA } from '../src/docs/verification-ja';
+import {
+  TREE_MUTANTS_JA,
+  TREE_PROPERTIES
+} from '../src/docs/verification-tree';
 import type {
   SpecBounds,
   SpecConfig,
   SpecData,
-  SpecProperty
+  SpecProperty,
+  TreeBounds,
+  TreeProperty
 } from '../src/lib/spec';
 
 const ID = 'virtual:iwpc-spec';
@@ -20,13 +26,27 @@ const fail = (message: string): never => {
 /** An issue reference in parentheses: "(#43)", "(#82 finding 23)". */
 const ISSUE = / \(#\d+[^)]*\)/g;
 
-/** The rows of the first Markdown table after `heading`, as cell arrays. */
-function table(readme: string, heading: string): string[][] {
+/**
+ * The rows of the Markdown table number `nth` (from 0) after `heading`, as
+ * cell arrays.
+ */
+function table(readme: string, heading: string, nth = 0): string[][] {
   const start = readme.indexOf(`\n${heading}\n`);
   if (start < 0) fail(`spec/README.md has no "${heading}" section`);
   const rows = [];
   let seen = false;
+  let skip = nth;
+  let inside = false;
   for (const line of readme.slice(start).split('\n').slice(2)) {
+    if (skip > 0) {
+      // Pass over the tables before the one asked for.
+      if (line.startsWith('|')) inside = true;
+      else if (inside) {
+        inside = false;
+        skip--;
+      }
+      continue;
+    }
     if (line.startsWith('|')) {
       seen = true;
       rows.push(
@@ -78,7 +98,9 @@ function read(root: string): SpecData {
           ? undefined
           : lines
               .join(' ')
-              .replace(/^Deep: /, '')
+              .replace(/^(?:Deep|Larger bounds \(nightly\)): /, '')
+              // "(T13)" is a rule number of the design document.
+              .replace(/ \(T\d+\)/g, '')
               .replace(ISSUE, '');
       const ja = CONFIGS_JA[path];
       if (about === undefined) return fail(`${path} has no comment line`);
@@ -93,10 +115,11 @@ function read(root: string): SpecData {
         depth: number(row?.[depth])
       };
     };
-  const rowsByFile = (heading: string) =>
+  const rowsByFile = (heading: string, prefix = '') =>
     new Map(
       table(readme, heading).map((row) => [
-        (row[0] ?? '').replaceAll('`', ''),
+        // "`deep/TreeDeepDrops.cfg` (nightly)" names deep/TreeDeepDrops.cfg.
+        prefix + (/`([^`]+)`/.exec(row[0] ?? '')?.[1] ?? row[0] ?? ''),
         row
       ])
     );
@@ -141,8 +164,22 @@ function read(root: string): SpecData {
   const deepConfigs = ordered('deep', deepBounds).map(
     config(deepBounds, 10, 11)
   );
+  const TREE = '## The window tree (`tree/WindowTree.tla`)';
+  const treeRows = rowsByFile(TREE, 'tree/');
+  const treeConfig = config(treeRows, 10, 11);
+  const treeConfigs = ordered('tree', treeRows).map(treeConfig);
+  const treeDeepConfigs = ordered('tree/deep', treeRows).map(treeConfig);
+  for (const c of [...treeConfigs, ...treeDeepConfigs]) {
+    if (c.states === undefined) {
+      fail(`spec/README.md records no state count for ${c.file}`);
+    }
+  }
   for (const path of Object.keys(CONFIGS_JA)) {
-    if (![...configs, ...deepConfigs].some((c) => c.file === path)) {
+    if (
+      ![...configs, ...deepConfigs, ...treeConfigs, ...treeDeepConfigs].some(
+        (c) => c.file === path
+      )
+    ) {
       fail(`CONFIGS_JA has ${path}, which is not in packages/iwpc/spec`);
     }
   }
@@ -203,6 +240,97 @@ function read(root: string): SpecData {
     return { file: path, expect, flags };
   });
 
+  // The tree model: one README row per mutant, grouped by property.
+  const treeProperties: TreeProperty[] = [];
+  for (const row of table(readme, TREE, 1)) {
+    const name = row[0] ?? '';
+    const mutant = /^`(Mutant\w+)`: (.*)$/.exec(row[2] ?? '');
+    const wording = TREE_PROPERTIES[name];
+    if (mutant === null) return fail(`tree property ${name}: no mutant`);
+    if (wording === undefined) {
+      return fail(`${name} has no entry in TREE_PROPERTIES`);
+    }
+    const flag = mutant[1] ?? '';
+    const ja = TREE_MUTANTS_JA[flag];
+    if (ja === undefined) {
+      return fail(`${flag} has no entry in TREE_MUTANTS_JA`);
+    }
+    const sentence = (cell: string) =>
+      cell.replace(/^./, (c) => c.toUpperCase()).replace(/\.?$/, '.');
+    let property = treeProperties.find((p) => p.name === name);
+    if (property === undefined) {
+      property = {
+        name,
+        kind: row[1] === 'invariant' ? 'invariant' : 'temporal',
+        says: wording,
+        mutants: []
+      };
+      treeProperties.push(property);
+    }
+    property.mutants.push({
+      flag,
+      what: { en: sentence(mutant[2] ?? ''), ja: ja.what },
+      trace: { en: sentence(row[3] ?? ''), ja: ja.trace }
+    });
+  }
+  for (const name of Object.keys(TREE_PROPERTIES)) {
+    if (!treeProperties.some((property) => property.name === name)) {
+      fail(`TREE_PROPERTIES has ${name}, which spec/README.md does not list`);
+    }
+  }
+  const treeFlags = treeProperties.flatMap((p) => p.mutants.map((m) => m.flag));
+  for (const flag of Object.keys(TREE_MUTANTS_JA)) {
+    if (!treeFlags.includes(flag)) {
+      fail(`TREE_MUTANTS_JA has ${flag}, which spec/README.md does not list`);
+    }
+  }
+  const treeMutants = cfgs('tree/mutants').map((path) => {
+    const cfg = file(path);
+    const expect = /^\\\* expect: *(\w+)/m.exec(cfg)?.[1];
+    if (expect === undefined) return fail(`${path} has no expect line`);
+    if (!treeProperties.some((property) => property.name === expect)) {
+      return fail(`${path} expects ${expect}, which is not a listed property`);
+    }
+    const flags = [...cfg.matchAll(/^ +(Mutant\w+) = TRUE$/gm)].map(
+      (match) => match[1] ?? ''
+    );
+    for (const flag of flags) {
+      if (!treeFlags.includes(flag)) {
+        fail(`${path} turns on ${flag}, which spec/README.md does not list`);
+      }
+    }
+    return { file: path, expect, flags };
+  });
+  const treeLargest = (paths: string[]): TreeBounds => {
+    const max = (name: keyof TreeBounds) =>
+      Math.max(
+        ...paths.map((path) => {
+          const value = new RegExp(`^ +${name} = (\\d+)$`, 'm').exec(
+            file(path)
+          )?.[1];
+          return value === undefined
+            ? fail(`${path} does not set ${name}`)
+            : Number(value);
+        })
+      );
+    return {
+      MaxReloads: max('MaxReloads'),
+      MaxRequests: max('MaxRequests'),
+      MaxDrops: max('MaxDrops')
+    };
+  };
+  const treeCore = readFileSync(
+    join(root, 'packages/iwpc/src/core/tree/README.md'),
+    'utf8'
+  );
+  const treeObligations = [
+    ...(
+      /## What the shell must guarantee\n([\s\S]*?)\n##/.exec(treeCore)?.[1] ??
+      ''
+    ).matchAll(/^\d+\. \*\*/gm)
+  ].length;
+  if (treeObligations === 0) fail('core/tree/README.md lists no obligations');
+
   const workflow = (name: string) =>
     readFileSync(join(root, '.github/workflows', name), 'utf8');
   /** The `run:` commands of a job that mention the model. */
@@ -246,6 +374,15 @@ function read(root: string): SpecData {
     deepBounds: largest([...cfgs(''), ...cfgs('deep')]),
     load: { concurrentCalls, reloads },
     shellObligations,
+    tree: {
+      properties: treeProperties,
+      configs: treeConfigs,
+      deepConfigs: treeDeepConfigs,
+      mutants: treeMutants,
+      bounds: treeLargest(cfgs('tree')),
+      deepBounds: treeLargest([...cfgs('tree'), ...cfgs('tree/deep')]),
+      shellObligations: treeObligations
+    },
     requestMemory: number(
       /remembers the last ([\d,]+) ids \(`REQUEST_MEMORY`\)/.exec(readme)?.[1]
     )

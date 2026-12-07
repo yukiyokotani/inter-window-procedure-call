@@ -38,7 +38,7 @@ Calls are not queued or replayed. A call made while the peer is `reconnecting` r
 
 ## When a window closes {#closing}
 
-All peers say goodbye on `pagehide`, and `iwpc.dispose()` closes every peer and bus of the instance.
+All peers say goodbye on `pagehide`, and `iwpc.dispose()` closes every peer and bus of the instance. Which other windows close with a window is decided by [the window tree](doc:window-tree).
 
 A parent that holds a window reference (`open()` without `noopener`, or `attach()`) notices a closed window within 250 ms.
 
@@ -66,7 +66,9 @@ A peer over a custom transport (`connect()`) cannot come back. A transport carri
 
 A parent that reloads or navigates away says goodbye, and its children's peers close with reason `bye`. The new parent page is a different program with its own procedures and state, so it does not adopt the old connections.
 
-A popup outlives the parent page. To connect it to the new page:
+What a popup does then depends on its lifetime in [the window tree](doc:window-tree#lifetimes). A popup opened with `open()` is bound by default: it closes with the parent page, on a reload too. With `onParentReload: 'keep'` it waits for the new page to call `iwpc.adopt()`.
+
+A popup opened with `lifetime: 'detached'` outlives the parent page. To connect it to the new page:
 
 - The child calls `parent()` again once its peer has closed. It returns a new peer.
 - The new parent page gets the popup again with `open('', 'name')`, which needs the name the popup was opened with.
