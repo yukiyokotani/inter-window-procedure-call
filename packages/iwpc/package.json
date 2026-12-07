@@ -1,91 +1,167 @@
 {
   "name": "@silurus/iwpc",
-  "version": "0.2.0",
-  "description": "Type-safe RPC between browser windows, tabs, and popups. Choose postMessage or BroadcastChannel transport.",
+  "version": "0.3.0",
+  "description": "Type-safe RPC between browser windows, tabs, popups and iframes. JSON-RPC 2.0 over MessagePort or BroadcastChannel, with Standard Schema contracts (zod, valibot, arktype) validated on every call.",
+  "keywords": [
+    "angular",
+    "arktype",
+    "broadcastchannel",
+    "cross-window",
+    "iframe",
+    "ipc",
+    "json-rpc",
+    "messagechannel",
+    "popup",
+    "postmessage",
+    "react",
+    "rpc",
+    "solid",
+    "standard-schema",
+    "svelte",
+    "typescript",
+    "valibot",
+    "vue",
+    "window",
+    "zod"
+  ],
+  "homepage": "https://iwpc.silurus.dev",
+  "bugs": {
+    "url": "https://github.com/yukiyokotani/inter-window-procedure-call/issues"
+  },
   "license": "MIT",
   "author": {
     "name": "Yuki Yokotani",
     "email": "silurus.dev@gmail.com",
     "url": "https://github.com/yukiyokotani"
   },
-  "homepage": "https://iwpc.silurus.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/yukiyokotani/inter-window-procedure-call.git",
     "directory": "packages/iwpc"
   },
-  "bugs": {
-    "url": "https://github.com/yukiyokotani/inter-window-procedure-call/issues"
-  },
-  "keywords": [
-    "rpc",
-    "ipc",
-    "postmessage",
-    "broadcastchannel",
-    "window",
-    "popup",
-    "iframe",
-    "cross-window",
-    "react",
-    "typescript"
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "type": "module",
   "sideEffects": false,
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./react": "./src/react/index.ts",
+    "./angular": "./src/angular/index.ts",
+    "./vue": "./src/vue/index.ts",
+    "./solid": "./src/solid/index.ts",
+    "./svelte": "./src/svelte/index.ts",
+    "./testing": "./src/testing.ts"
   },
-  "files": [
-    "dist",
-    "README.md",
-    "LICENSE"
-  ],
   "publishConfig": {
-    "access": "public",
     "main": "./dist/index.js",
     "types": "./dist/index.d.ts",
     "exports": {
       ".": {
         "types": "./dist/index.d.ts",
         "import": "./dist/index.js"
+      },
+      "./react": {
+        "types": "./dist/react.d.ts",
+        "import": "./dist/react.js"
+      },
+      "./vue": {
+        "types": "./dist/vue.d.ts",
+        "import": "./dist/vue.js"
+      },
+      "./solid": {
+        "types": "./dist/solid.d.ts",
+        "import": "./dist/solid.js"
+      },
+      "./svelte": {
+        "types": "./dist/svelte.d.ts",
+        "import": "./dist/svelte.js"
+      },
+      "./angular": {
+        "types": "./dist/angular.d.ts",
+        "import": "./dist/angular.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "import": "./dist/testing.js"
       }
-    }
+    },
+    "access": "public"
   },
   "scripts": {
-    "build": "tsup",
-    "dev": "tsup --watch",
-    "lint": "eslint . --max-warnings 0",
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "lint": "oxlint --type-aware --deny-warnings",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:model": "IWPC_MODEL=large vitest run src/core/model src/core/tree/model",
+    "test:model:deep": "IWPC_MODEL=deep NODE_OPTIONS=--max-old-space-size=12288 vitest run src/core/model/conformance.test.ts src/core/tree/model/conformance.test.ts -t deep",
+    "e2e": "playwright test",
+    "e2e:soak": "IWPC_SOAK=1 playwright test",
+    "check:entries": "node scripts/check-entries.mjs",
+    "check:package": "rm -rf .pack && pnpm pack --pack-destination .pack && publint run .pack/*.tgz --strict && attw .pack/*.tgz --profile esm-only && pnpm run check:entries",
     "prepack": "pnpm run build"
   },
+  "devDependencies": {
+    "@angular/common": "^22.3.2",
+    "@angular/compiler": "^22.3.2",
+    "@angular/core": "^22.3.2",
+    "@angular/platform-browser": "^22.3.2",
+    "@angular/platform-server": "^22.3.2",
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@playwright/test": "^1.65.2",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitest/coverage-v8": "^5.1.2",
+    "arktype": "^3.0.2",
+    "happy-dom": "^21.0.4",
+    "publint": "^0.3.25",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "rxjs": "^7.8.2",
+    "solid-js": "^2.0.4",
+    "solid-js-v1": "npm:solid-js@^1.9.20",
+    "svelte": "^5.60.2",
+    "svelte-v4": "npm:svelte@^4.2.20",
+    "tsdown": "^0.23.8",
+    "typescript": "catalog:",
+    "valibot": "^1.6.0",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2",
+    "vue": "^3.5.47",
+    "zod": "^4.6.7"
+  },
   "peerDependencies": {
-    "react": ">=18"
+    "@angular/core": ">=20.0.0",
+    "react": ">=18",
+    "solid-js": "^1.9.0 || ^2.0.0",
+    "svelte": "^4.0.0 || ^5.0.0",
+    "vue": ">=3.3"
   },
   "peerDependenciesMeta": {
+    "@angular/core": {
+      "optional": true
+    },
     "react": {
       "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
     }
-  },
-  "dependencies": {
-    "nanoid": "^5.0.7"
-  },
-  "devDependencies": {
-    "@silurus/eslint-config": "workspace:*",
-    "@silurus/typescript-config": "workspace:*",
-    "@testing-library/react": "^16.1.0",
-    "@types/eslint": "^8.56.5",
-    "@types/node": "^20.11.24",
-    "@types/react": "^18.2.61",
-    "@types/react-dom": "^18.2.19",
-    "@vitest/coverage-v8": "^2.1.9",
-    "eslint": "^8.57.0",
-    "happy-dom": "^15.11.7",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "tsup": "^8.3.5",
-    "typescript": "^5.3.3",
-    "vitest": "^2.1.9"
   }
 }

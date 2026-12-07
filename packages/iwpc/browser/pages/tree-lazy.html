@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>iwpc window tree test page, created on reload only</title>
+  </head>
+  <body>
+    <!-- A page that creates iwpc only on a reload (as an app that creates it lazily). -->
+    <script type="module">
+      const entry = performance.getEntriesByType('navigation')[0];
+      if (entry?.type === 'reload') import('./tree.ts');
+      else document.body.dataset['plain'] = '';
+    </script>
+  </body>
+</html>

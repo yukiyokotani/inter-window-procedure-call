@@ -1,0 +1,249 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+@font-face {
+  font-family: 'Geist';
+  src: url('./fonts/GeistVF.woff') format('woff');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('./fonts/GeistMonoVF.woff') format('woff');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --font-geist-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
+  --font-geist-mono: 'Geist Mono', ui-monospace, monospace;
+}
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 240 10% 3.9%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 3.9%;
+    --primary: 240 5.9% 10%;
+    --primary-foreground: 0 0% 98%;
+    --secondary: 240 4.8% 95.9%;
+    --secondary-foreground: 240 5.9% 10%;
+    --muted: 240 4.8% 95.9%;
+    --muted-foreground: 240 3.8% 46.1%;
+    --accent: 240 4.8% 95.9%;
+    --accent-foreground: 240 5.9% 10%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 5.9% 90%;
+    --input: 240 5.9% 90%;
+    --ring: 240 5.9% 10%;
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    --background: 240 10% 3.9%;
+    --foreground: 0 0% 98%;
+    --card: 240 10% 5.5%;
+    --card-foreground: 0 0% 98%;
+    --primary: 0 0% 98%;
+    --primary-foreground: 240 5.9% 10%;
+    --secondary: 240 3.7% 15.9%;
+    --secondary-foreground: 0 0% 98%;
+    --muted: 240 3.7% 15.9%;
+    --muted-foreground: 240 5% 64.9%;
+    --accent: 240 3.7% 15.9%;
+    --accent-foreground: 0 0% 98%;
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 3.7% 18%;
+    --input: 240 3.7% 18%;
+    --ring: 240 4.9% 83.9%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  /* Tailwind v4 no longer gives buttons a pointer cursor by default. */
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+  html,
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}
+
+@layer components {
+  /* Strip shiki's own background so the code block inherits the card's. */
+  .code-shiki pre {
+    background-color: transparent !important;
+    margin: 0;
+    padding: 0;
+  }
+  .code-shiki code {
+    font-family: inherit;
+  }
+}
+
+@layer utilities {
+  .bg-grid {
+    background-image:
+      linear-gradient(to right, hsl(var(--border) / 0.4) 1px, transparent 1px),
+      linear-gradient(to bottom, hsl(var(--border) / 0.4) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+
+  .bg-radial-fade {
+    background: radial-gradient(
+      ellipse 80% 50% at 50% 0%,
+      hsl(var(--primary) / 0.08),
+      transparent 70%
+    );
+  }
+}
+
+/*
+ * Japanese pages: Geist has no Japanese glyphs, so name the system's Japanese
+ * fonts after it (nothing is downloaded), and break lines by Japanese rules.
+ */
+:lang(ja) {
+  --font-geist-sans:
+    'Geist', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI',
+    'Yu Gothic', 'Noto Sans JP', 'Noto Sans CJK JP', Meiryo, system-ui,
+    sans-serif;
+  --font-geist-mono:
+    'Geist Mono', ui-monospace, 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP',
+    monospace;
+  line-break: strict;
+  overflow-wrap: break-word;
+  /* No half-width gap before an opening bracket at the start of a line. */
+  text-spacing-trim: trim-start;
+}
+
+/*
+ * Short Japanese text (headings, the hero paragraph) breaks between phrases
+ * where the browser can do it, instead of in the middle of a word.
+ */
+:lang(ja) :is(h1, h2, h3, .wrap-phrase) {
+  word-break: auto-phrase;
+}
+
+@layer components {
+  /* Long-form documentation text: Markdown pages and the Verification page. */
+  .doc-prose {
+    @apply flex flex-col gap-4 text-base leading-7 text-muted-foreground;
+  }
+  :lang(ja) .doc-prose {
+    line-height: 1.85;
+  }
+  .doc-prose h2 {
+    @apply mt-6 scroll-mt-10 text-xl font-semibold tracking-tight text-foreground sm:text-2xl;
+  }
+  .doc-prose h3 {
+    @apply mt-2 scroll-mt-10 text-base font-semibold text-foreground;
+  }
+  .doc-prose a {
+    @apply text-foreground underline decoration-muted-foreground/60 underline-offset-4 transition-colors hover:decoration-foreground;
+  }
+  .doc-prose strong {
+    @apply font-semibold text-foreground;
+  }
+  .doc-prose code {
+    @apply font-mono text-[0.875em] text-foreground;
+  }
+  .doc-prose ul,
+  .doc-prose ol {
+    @apply flex flex-col gap-2 pl-5;
+  }
+  .doc-prose ul {
+    @apply list-disc;
+  }
+  .doc-prose ol {
+    @apply list-decimal;
+  }
+  .doc-prose li::marker {
+    @apply text-muted-foreground/70;
+  }
+  .doc-prose li > ul {
+    @apply mt-2;
+  }
+
+  .doc-table {
+    @apply overflow-x-auto rounded-lg border border-border bg-card/40 outline-none focus-visible:ring-2 focus-visible:ring-ring;
+  }
+  /* Below these widths the table scrolls in its box instead of squeezing. */
+  .doc-table table {
+    @apply w-full min-w-[30rem] border-collapse text-left text-sm leading-relaxed;
+  }
+  .doc-table table:has(th:nth-child(3)) {
+    @apply min-w-[40rem];
+  }
+  .doc-table table:has(th:nth-child(4)) {
+    @apply min-w-[44rem];
+  }
+  .doc-table th {
+    @apply border-b border-border bg-muted/40 px-4 py-2 font-mono text-xs font-medium uppercase tracking-wider whitespace-nowrap text-muted-foreground;
+  }
+  .doc-table td {
+    @apply border-b border-border px-4 py-3 align-top;
+  }
+  .doc-table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+  .doc-table td:first-child {
+    @apply min-w-28 text-foreground;
+  }
+  .doc-table td.num,
+  .doc-table th.num {
+    @apply text-right font-mono tabular-nums whitespace-nowrap;
+  }
+}
+
+@layer components {
+  /* Label and value pairs under a property on the Verification page. */
+  .doc-facts {
+    @apply grid grid-cols-1 gap-x-4 gap-y-1 text-sm leading-relaxed text-muted-foreground sm:grid-cols-[6.5rem_minmax(0,1fr)] sm:gap-y-2;
+  }
+  .doc-facts dt {
+    @apply font-mono text-xs leading-[1.625rem] uppercase tracking-wider;
+  }
+  .doc-facts dt:not(:first-child) {
+    @apply mt-2 sm:mt-0;
+  }
+  .doc-facts code {
+    @apply font-mono text-[0.9em] text-foreground;
+  }
+}
