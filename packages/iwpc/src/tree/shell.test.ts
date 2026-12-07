@@ -2472,3 +2472,93 @@ describe('no unhandled rejections (#92 round 2, finding 8)', () => {
     expect(node.children).toHaveLength(1);
   });
 });
+
+describe('a noopener child that comes back over a page without iwpc', () => {
+  for (const locks of [false, true]) {
+    it(`finds its parent again: the parent lists it, its path names the parent (${locks ? 'with' : 'without'} Web Locks)`, async () => {
+      world.dispose();
+      newWorld(locks);
+      const root = world.tab(`${A}/root`);
+      const { window } = await open(root, '/child', { noopener: true });
+      const id = of(window).windowId;
+      await settle(1_000);
+      expect(of(root).children.map((c) => c.windowId)).toEqual([id]);
+      // The next page's URL has no connection id: the tab kept it.
+      window.navigate(`${A}/plain`);
+      await settle(1_000);
+      window.navigate(`${A}/child`);
+      await settle(30_000);
+      expect(window.closed).toBe(false);
+      expect(of(window).windowId).toBe(id);
+      expect(of(window).path).toEqual([of(root).windowId, id]);
+      expect(of(root).children.map((c) => c.windowId)).toEqual([id]);
+      root.closeFromOutside();
+      await settle(2_000);
+      expect(window.closed).toBe(true);
+    });
+
+    it(`away longer than anything waits: the old link drops on both sides; the next page links anew only where the parent still listens (${locks ? 'with' : 'without'} Web Locks)`, async () => {
+      world.dispose();
+      newWorld(locks);
+      const root = world.tab(`${A}/root`);
+      const { window } = await open(root, '/child', {
+        noopener: true,
+        lifetime: 'detached'
+      });
+      const id = of(window).windowId;
+      await settle(1_000);
+      window.navigate(`${A}/plain`);
+      await settle(60_000);
+      expect(of(root).children).toEqual([]);
+      window.navigate(`${A}/child`);
+      await settle(30_000);
+      const now = of(window).windowId;
+      expect(now).not.toBe(id);
+      expect(window.closed).toBe(false);
+      if (locks) {
+        // The parent let the connection go (the child's lock stayed free):
+        // the next page finds no one on it and stays a root.
+        expect(of(window).path).toEqual([now]);
+        expect(of(root).children).toEqual([]);
+      } else {
+        // The parent still listens on the connection: a new child.
+        expect(of(window).path).toEqual([of(root).windowId, now]);
+        expect(of(root).children.map((c) => c.windowId)).toEqual([now]);
+      }
+    });
+  }
+
+  it('a bound child that lost its parent names no parent once its page ended', async () => {
+    world.dispose();
+    newWorld(true);
+    const root = world.tab(`${A}/root`);
+    const { window } = await open(root, '/child', {
+      noopener: true,
+      handshakeTimeout: 2_000
+    });
+    const id = of(window).windowId;
+    await settle(1_000);
+    // Away longer than the parent waits on the connection, shorter than
+    // the child's adopt timeout: its next page is the same window, and
+    // nobody answers on its connection any more.
+    window.navigate(`${A}/plain`);
+    await settle(5_000);
+    window.navigate(`${A}/child`);
+    await settle(30_000);
+    expect(of(window).windowId).toBe(id);
+    expect(window.closed).toBe(true);
+    expect(of(window).path).toEqual([id]);
+    expect(of(root).children).toEqual([]);
+  });
+
+  it('a disposed child names no parent, and its parent lists it no more', async () => {
+    const root = world.tab(`${A}/root`);
+    const { window } = await open(root, '/child', { noopener: true });
+    const id = of(window).windowId;
+    await settle(1_000);
+    of(window).dispose();
+    await settle(2_000);
+    expect(of(window).path).toEqual([id]);
+    expect(of(root).children).toEqual([]);
+  });
+});

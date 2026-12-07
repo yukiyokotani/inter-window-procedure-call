@@ -1519,12 +1519,20 @@ function isPrerendering(host: Window): boolean {
   }
 }
 
+/** Where a `noopener` child's tab keeps its connection id (`sessionStorage`). */
+const CONNECTION_KEY = 'iwpc:noopener:connection';
+
 /**
- * The `noopener` connection id in this page's URL, if any. Only a window
- * with neither an opener nor a parent frame is a `noopener` child: anyone
- * can put the parameter in a URL, and in a popup with an opener or in a
- * frame it would otherwise replace the window handshake (and its origin
- * check) with a same-origin `BroadcastChannel` (#82, finding 1).
+ * The `noopener` connection id of this window: in this page's URL, or kept
+ * by an earlier page of the tab. Only a window with neither an opener nor
+ * a parent frame is a `noopener` child: anyone can put the parameter in a
+ * URL, and in a popup with an opener or in a frame it would otherwise
+ * replace the window handshake (and its origin check) with a same-origin
+ * `BroadcastChannel` (#82, finding 1). The id is kept in the tab's
+ * `sessionStorage`, so a page reached by a navigation (whose URL has no
+ * parameter) still finds its parent, as a window child does through its
+ * opener; a duplicated tab copies it, and the connection's Web Lock keeps
+ * one live tab per child.
  */
 function noopenerConnectionId(host: Window): string | null {
   if (host.opener !== null && host.opener !== undefined) return null;
@@ -1537,7 +1545,18 @@ function noopenerConnectionId(host: Window): string | null {
     return null;
   }
   const id = new URL(host.location.href).searchParams.get(CONNECTION_PARAM);
-  return id === null || id === '' ? null : id;
+  try {
+    const storage = host.sessionStorage;
+    if (id !== null && id !== '') {
+      storage.setItem(CONNECTION_KEY, id);
+      return id;
+    }
+    const kept = storage.getItem(CONNECTION_KEY);
+    return kept === null || kept === '' ? null : kept;
+  } catch {
+    // No usable storage: the URL only.
+    return id === null || id === '' ? null : id;
+  }
 }
 
 /** The page's connection to its parent, shared by every `parent()` call. */

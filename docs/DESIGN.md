@@ -235,8 +235,11 @@ which `step` ignores (its handshake timer, or a newer `$/connect`, ends
 the wait).
 
 **Broadcast handshake (`noopener`).** The parent generates a connection id and
-adds it to the child URL as the `__iwpc` query parameter. Both sides open the
-handshake channel `<channelName>:<connectionId>`, which carries only
+adds it to the child URL as the `__iwpc` query parameter. The child's tab
+keeps it in `sessionStorage` (`iwpc:noopener:connection`), so a later page of
+that tab whose URL has no parameter (a navigation over a page without iwpc
+and back) still reaches its parent, as a window child does through its
+opener. Both sides open the handshake channel `<channelName>:<connectionId>`, which carries only
 `$/connect` and its result. Each accepted `$/connect` gets its own session
 channel (R1).
 
@@ -966,7 +969,8 @@ for (const kept of iwpc.keptWindows) await iwpc.adopt(kept.windowId, { remote: e
   instance.
 - **One live page per `noopener` connection** (#39). The model has one live
   child page per connection; in window mode the window reference makes that
-  so. A `noopener` connection id is in the child's URL, so a duplicated tab
+  so. A `noopener` connection id is in the child's URL and its tab's
+  `sessionStorage`, so a duplicated tab
   (or the URL opened twice) is a second live page on the same handshake
   channel, and each would heal the other away (R7) for as long as both are
   open. `parent()` holds a Web Lock named after the handshake channel for as
