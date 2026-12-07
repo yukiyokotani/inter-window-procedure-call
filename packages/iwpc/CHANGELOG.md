@@ -1,10 +1,10 @@
 # Changelog
 
-## 1.0.0
+## 0.3.0
 
 A ground-up rewrite. The concept is unchanged (type-safe RPC between browser
 windows); the API, the wire format and the guarantees are new, and there is
-**no backward compatibility with 0.x**. See "Migrating from 0.x" in the README.
+**no backward compatibility with 0.2 and earlier**. See "Migrating from 0.2" in the README.
 
 ### Added
 
@@ -25,7 +25,7 @@ windows); the API, the wire format and the guarantees are new, and there is
 - Optional `$/ping` heartbeat, `handshakeTimeout`, `onProtocolError`.
 - Errors: `IwpcConnectionLostError`, `IwpcInvalidParamsError`,
   `IwpcInvalidResultError`, `IwpcMethodNotFoundError`, `IwpcTransportError`,
-  `IwpcProtocolError` (and the 0.x classes `IwpcTimeoutError`,
+  `IwpcProtocolError` (and the 0.2 classes `IwpcTimeoutError`,
   `IwpcAbortError`, `IwpcRemoteError`, `IwpcDisposedError`,
   `IwpcHandshakeError`).
 - `@silurus/iwpc/react`: `useIwpc`, `useParent`, `usePeerState`, `useBus`,
@@ -155,5 +155,5 @@ windows); the API, the wire format and the guarantees are new, and there is
 
 ## 0.2.0 and earlier
 
-The 0.x line (`new IwpcWindow(window)`, `register` / `invoke`). See the git
+The first line (`new IwpcWindow(window)`, `register` / `invoke`). See the git
 history.
